@@ -979,55 +979,27 @@ fn record(
     Value::Object(out)
 }
 
-/// For how long a session's reviews are kept after its latest: as long as
-/// `macos_verdicts` keeps the session's story, which they are part of.
-const REVIEWS_TTL_MS: u64 = 7_200_000;
+/// For how long a session's review mark is kept: as long as
+/// `macos_verdicts` keeps the session's story, which it is a mark on.
+/// `macos_sessions` keeps it again each time it reads it, so it lasts while
+/// the session goes on.
+const REVIEWED_TTL_MS: u64 = 7_200_000;
 
-/// The most of a review's finding, and of what it was about, that is kept.
-const REVIEWS_TEXT: usize = 500;
-
-/// How many of a session's latest reviews are kept.
-const REVIEWS_KEPT: usize = 5;
-
-/// The state key a session's reviews are kept under, which
+/// The state key a session's review mark is kept under, which
 /// `macos_sessions` reads for the session's next summary.
-fn reviews_key(record: &Value) -> String {
+fn reviewed_key(record: &Value) -> String {
     let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
-    format!("reviews:{}:{}", at("/session/id"), at("/session/entry"))
+    format!("reviewed:{}:{}", at("/session/id"), at("/session/entry"))
 }
 
-/// A session's reviews with this one added, the latest few: for each, when
-/// it was made, what the judge had marked and why (`about`), its verdict
-/// and the start of its finding. They are the session's memory of what was
-/// learned about something that happened, for the judge to read with its
-/// own summary: a review explains what it looked into, and neither clears
-/// what comes after nor takes anything out of the summary. None for a
-/// review that reached no verdict.
-fn remembered(earlier: Value, record: &Value) -> Option<Value> {
-    let review = record.get("review")?;
-    let verdict = review.get("verdict")?.as_str()?;
-    let cut = |v: &Value| -> String {
-        v.as_str().unwrap_or("").chars().take(REVIEWS_TEXT).collect()
-    };
-    let judge = &record["judge"];
-    let about = match judge["why"].as_str() {
-        Some(why) if !why.is_empty() => cut(&judge["why"]),
-        _ => cut(&judge["assessment"]),
-    };
-    let mut kept = match earlier {
-        Value::Array(kept) => kept,
-        _ => Vec::new(),
-    };
-    kept.push(json!({
-        "at": record["ts"],
-        "about": about,
-        "verdict": verdict,
-        "finding": cut(&review["finding"]),
-    }));
-    if kept.len() > REVIEWS_KEPT {
-        kept.drain(..kept.len() - REVIEWS_KEPT);
-    }
-    Some(Value::Array(kept))
+/// The mark a review that reached a verdict leaves on its session's memory:
+/// the verdict and when. Nothing of what the reviewer wrote: the judge is
+/// told that what its summary holds was looked into and how it came out,
+/// not given a finding to read and weigh. None for a review that reached
+/// no verdict.
+fn reviewed_mark(record: &Value) -> Option<Value> {
+    let verdict = record.pointer("/review/verdict")?.as_str()?;
+    Some(json!({"at": record["ts"], "verdict": verdict}))
 }
 
 impl Guest for Component {
@@ -1059,13 +1031,12 @@ impl Guest for Component {
                 continue;
             };
             let record = reviewed(&alert);
-            let key = reviews_key(&record);
-            let earlier = match state::get(&key) {
-                Ok(Some(Scalar::Str(v))) => serde_json::from_str(&v).unwrap_or(Value::Null),
-                _ => Value::Null,
-            };
-            if let Some(kept) = remembered(earlier, &record) {
-                let _ = state::set(&key, &Scalar::Str(kept.to_string()), Some(REVIEWS_TTL_MS));
+            if let Some(mark) = reviewed_mark(&record) {
+                let _ = state::set(
+                    &reviewed_key(&record),
+                    &Scalar::Str(mark.to_string()),
+                    Some(REVIEWED_TTL_MS),
+                );
             }
             out.extend(record.to_string().into_bytes());
             out.push(b'\n');
@@ -1078,33 +1049,23 @@ impl Guest for Component {
 mod tests {
     use super::*;
 
-    /// A review that reached a verdict joins its session's reviews, with
-    /// what it was about; the latest few are kept, and one that failed adds
-    /// nothing.
+    /// A review that reached a verdict leaves its verdict and time on the
+    /// session, and none of its text; one that failed leaves nothing.
     #[test]
-    fn a_review_is_remembered_with_what_it_was_about() {
-        let review = |n: usize| {
-            json!({
-                "ts": format!("2026-03-02T10:0{n}:00Z"),
-                "session": {"id": "501", "entry": "/bin/zsh"},
-                "judge": {"assessment": "it read a key", "why": format!("why {n}")},
-                "review": {"verdict": "benign", "finding": "x".repeat(REVIEWS_TEXT + 50)},
-            })
-        };
-        assert_eq!(reviews_key(&review(1)), "reviews:501:/bin/zsh");
-        let mut kept = Value::Null;
-        for n in 1..=REVIEWS_KEPT + 2 {
-            kept = remembered(kept, &review(n)).unwrap();
-        }
-        let kept = kept.as_array().unwrap();
-        assert_eq!(kept.len(), REVIEWS_KEPT, "the latest few");
-        assert_eq!(kept[0]["about"], "why 3");
-        let last = kept.last().unwrap();
-        assert_eq!(last["about"], format!("why {}", REVIEWS_KEPT + 2));
-        assert_eq!(last["verdict"], "benign");
-        assert_eq!(last["finding"].as_str().unwrap().len(), REVIEWS_TEXT);
+    fn a_review_leaves_its_verdict_on_the_session_and_none_of_its_text() {
+        let record = json!({
+            "ts": "2026-03-02T10:07:00Z",
+            "session": {"id": "501", "entry": "/bin/zsh"},
+            "judge": {"why": "it read a key"},
+            "review": {"verdict": "benign", "finding": "The key was its own.", "check": "nothing"},
+        });
+        assert_eq!(reviewed_key(&record), "reviewed:501:/bin/zsh");
+        assert_eq!(
+            reviewed_mark(&record).unwrap(),
+            json!({"at": "2026-03-02T10:07:00Z", "verdict": "benign"})
+        );
         let failed = json!({"session": {"id": "501"}, "review": {"error": "no reply"}});
-        assert!(remembered(json!([]), &failed).is_none());
+        assert!(reviewed_mark(&failed).is_none());
     }
 
     fn alert() -> Value {
