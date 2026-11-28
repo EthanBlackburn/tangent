@@ -58,7 +58,7 @@ use exports::tangent::logs::mapper::{Guest, Meta, Pred, Selector};
 use paths::Group;
 use serde_json::{json, Map, Value};
 use tangent::logs::log::{Logview, Scalar};
-use tangent::logs::{config, lake, model};
+use tangent::logs::{config, lake, model, state};
 
 struct Component;
 
@@ -979,6 +979,40 @@ fn record(
     Value::Object(out)
 }
 
+/// For how long a review is kept for the judge: as long as `macos_verdicts`
+/// keeps the session's story.
+const REVIEWED_TTL_MS: u64 = 7_200_000;
+
+/// The most of a review's finding the judge is shown.
+const REVIEWED_FINDING: usize = 600;
+
+/// What the judge is told of a review that reached a verdict, and the
+/// state key it is kept under for the session's next summary
+/// (`macos_sessions` reads it): when it was made, how far into the session
+/// it reached, its verdict and its finding. Without it the judge's own
+/// account of the session still calls unsettled what a review has settled,
+/// and marks each piece after for it, each of which is reviewed again. None
+/// for a review that reached no verdict.
+fn for_the_judge(record: &Value) -> Option<(String, String)> {
+    let review = record.get("review")?;
+    let verdict = review.get("verdict")?.as_str()?;
+    let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
+    let key = format!("reviewed:{}:{}", at("/session/id"), at("/session/entry"));
+    let finding: String = review["finding"]
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .take(REVIEWED_FINDING)
+        .collect();
+    let kept = json!({
+        "at": record["ts"],
+        "up_to": record.pointer("/session/to"),
+        "verdict": verdict,
+        "finding": finding,
+    });
+    Some((key, kept.to_string()))
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -1007,7 +1041,11 @@ impl Guest for Component {
             let Ok(alert) = serde_json::from_str::<Value>(&lv.log()) else {
                 continue;
             };
-            out.extend(reviewed(&alert).to_string().into_bytes());
+            let record = reviewed(&alert);
+            if let Some((key, kept)) = for_the_judge(&record) {
+                let _ = state::set(&key, &Scalar::Str(kept), Some(REVIEWED_TTL_MS));
+            }
+            out.extend(record.to_string().into_bytes());
             out.push(b'\n');
         }
         Ok(out)
@@ -1017,6 +1055,26 @@ impl Guest for Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A review that reached a verdict is kept for the judge under its
+    /// session, its finding cut; one that failed is not.
+    #[test]
+    fn a_review_s_verdict_is_kept_for_the_judge() {
+        let record = json!({
+            "ts": "2026-03-02T10:07:00Z",
+            "session": {"id": "501", "entry": "/bin/zsh", "to": "2026-03-02T10:05:00.250Z"},
+            "review": {"verdict": "benign", "finding": "x".repeat(REVIEWED_FINDING + 50)},
+        });
+        let (key, kept) = for_the_judge(&record).unwrap();
+        assert_eq!(key, "reviewed:501:/bin/zsh");
+        let kept: Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["verdict"], "benign");
+        assert_eq!(kept["at"], "2026-03-02T10:07:00Z");
+        assert_eq!(kept["up_to"], "2026-03-02T10:05:00.250Z");
+        assert_eq!(kept["finding"].as_str().unwrap().len(), REVIEWED_FINDING);
+        let failed = json!({"session": {"id": "501"}, "review": {"error": "no reply"}});
+        assert!(for_the_judge(&failed).is_none());
+    }
 
     fn alert() -> Value {
         json!({"source": "macos_session",

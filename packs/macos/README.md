@@ -406,6 +406,13 @@ start of what came back. While a review runs, `tangent watch mac` writes the
 same turns as they happen to `agent.ndjson`, which the app shows under an
 alert being reviewed.
 
+A review that reached a verdict is also kept for the judge, for two hours:
+the session's next summary carries it as `last_review`, with when it was
+made, how far into the session it reached, its verdict and the start of its
+finding. The judge's own account of a session (`so_far`) would otherwise go
+on calling unsettled what a review has cleared, and every piece after would
+be marked for it and reviewed again.
+
 An alert's own records are the table's once the sink has written them,
 before it seals their file. The plugin is grouped by an alert's session and
 window with `expire_after_ms: 10000`: each alert waits ten seconds before
