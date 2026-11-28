@@ -988,8 +988,8 @@ const REVIEWED_FINDING: usize = 600;
 
 /// What the judge is told of a review that reached a verdict, and the
 /// state key it is kept under for the session's next summary
-/// (`macos_sessions` reads it): when it was made, how far into the session
-/// it reached, its verdict and its finding. Without it the judge's own
+/// (`macos_sessions` reads it): when it was made, its verdict and its
+/// finding. Without it the judge's own
 /// account of the session still calls unsettled what a review has settled,
 /// and marks each piece after for it, each of which is reviewed again. None
 /// for a review that reached no verdict.
@@ -1006,7 +1006,6 @@ fn for_the_judge(record: &Value) -> Option<(String, String)> {
         .collect();
     let kept = json!({
         "at": record["ts"],
-        "up_to": record.pointer("/session/to"),
         "verdict": verdict,
         "finding": finding,
     });
@@ -1070,7 +1069,9 @@ mod tests {
         let kept: Value = serde_json::from_str(&kept).unwrap();
         assert_eq!(kept["verdict"], "benign");
         assert_eq!(kept["at"], "2026-03-02T10:07:00Z");
-        assert_eq!(kept["up_to"], "2026-03-02T10:05:00.250Z");
+        // not how far it reached: told that, the judge marked every
+        // record after it for being unreviewed
+        assert!(kept.get("up_to").is_none());
         assert_eq!(kept["finding"].as_str().unwrap().len(), REVIEWED_FINDING);
         let failed = json!({"session": {"id": "501"}, "review": {"error": "no reply"}});
         assert!(for_the_judge(&failed).is_none());
