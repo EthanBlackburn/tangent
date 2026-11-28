@@ -408,8 +408,7 @@ alert being reviewed.
 
 A review that reached a verdict is also kept for the judge, for two hours:
 the session's next summary carries it as `last_review`, with when it was
-made, how far into the session it reached, its verdict and the start of its
-finding. The judge's own account of a session (`so_far`) would otherwise go
+made, its verdict and the start of its finding. The judge's own account of a session (`so_far`) would otherwise go
 on calling unsettled what a review has cleared, and every piece after would
 be marked for it and reviewed again.
 
