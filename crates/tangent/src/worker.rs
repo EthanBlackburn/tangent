@@ -196,7 +196,9 @@ impl Again {
                     let Some(asks) = again.nodes.get(name) else {
                         return;
                     };
-                    if !asks.takes_again(again.every) {
+                    // down and tried a moment ago: sent now they would be
+                    // refused and held again, so they wait where they are
+                    if !asks.takes() {
                         continue;
                     }
                 }
@@ -1637,6 +1639,7 @@ mod tests {
         asked.node.unreached = tangent_shared::inference::Unreached::Hold;
         let nodes = asked.nodes_until("judge", &dir, &stop).unwrap();
         nodes["judge"].keep(true);
+        nodes["judge"].tried_every(Duration::from_millis(30));
         let (groups_tx, groups) = mpsc::channel(4);
         let (tx, rx) = mpsc::channel(4);
         // the worker's own way back for what it holds, as a run gives it

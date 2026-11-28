@@ -365,10 +365,16 @@ impl InferenceNode {
         self.model.down()
     }
 
-    /// Whether held records may go back to it now: all of them once its
-    /// model answers, and while it is down one request in `every`.
-    pub fn takes_again(&self, every: std::time::Duration) -> bool {
-        !self.model.down() || self.model.probe(every)
+    /// Whether records held for it would be asked about now: its model
+    /// answers, or is down and due to be tried.
+    pub fn takes(&self) -> bool {
+        self.model.takes()
+    }
+
+    /// Sets how often its model is tried while down.
+    #[cfg(test)]
+    pub fn tried_every(&self, every: std::time::Duration) {
+        self.model.tried_every(every);
     }
 
     pub async fn annotate_unsent(&self, records: Vec<Value>) -> Vec<Option<Value>> {
@@ -1866,15 +1872,21 @@ mod tests {
             [None, None],
             "held, with no error in the answer's place"
         );
-        // down, it takes back one request in a while, and not the rest
-        let every = std::time::Duration::from_secs(60);
-        assert!(holds.down());
-        assert!(holds.takes_again(every), "the one that tries it");
-        assert!(!holds.takes_again(every), "the rest wait behind it");
-        assert!(
-            holds.takes_again(std::time::Duration::ZERO),
-            "and once the while is over"
-        );
+        // Down, it is not asked by each request that reaches it: they
+        // fail at once, and say why, until it is due to be tried.
+        assert!(passes.down() && !passes.takes());
+        let began = std::time::Instant::now();
+        let out = passes.annotate_unsent(vec![json!({"id": 3})]).await;
+        let said = out[0].as_ref().unwrap()["judge"]["error"].as_str().unwrap().to_string();
+        assert!(said.contains("the model is down"), "{said}");
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
+        // due, one request tries it: sent, and refused by the server again
+        passes.tried_every(std::time::Duration::ZERO);
+        assert!(passes.takes());
+        let out = passes.annotate_unsent(vec![json!({"id": 4})]).await;
+        let said = out[0].as_ref().unwrap()["judge"]["error"].as_str().unwrap().to_string();
+        assert!(!said.contains("the model is down"), "sent: {said}");
+        assert!(passes.down());
         let _ = std::fs::remove_dir_all(dir);
     }
 
