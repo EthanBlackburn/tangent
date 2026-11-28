@@ -979,37 +979,55 @@ fn record(
     Value::Object(out)
 }
 
-/// For how long a review is kept for the judge: as long as `macos_verdicts`
-/// keeps the session's story.
-const REVIEWED_TTL_MS: u64 = 7_200_000;
+/// For how long a session's reviews are kept after its latest: as long as
+/// `macos_verdicts` keeps the session's story, which they are part of.
+const REVIEWS_TTL_MS: u64 = 7_200_000;
 
-/// The most of a review's finding the judge is shown.
-const REVIEWED_FINDING: usize = 600;
+/// The most of a review's finding, and of what it was about, that is kept.
+const REVIEWS_TEXT: usize = 500;
 
-/// What the judge is told of a review that reached a verdict, and the
-/// state key it is kept under for the session's next summary
-/// (`macos_sessions` reads it): when it was made, its verdict and its
-/// finding. Without it the judge's own
-/// account of the session still calls unsettled what a review has settled,
-/// and marks each piece after for it, each of which is reviewed again. None
-/// for a review that reached no verdict.
-fn for_the_judge(record: &Value) -> Option<(String, String)> {
+/// How many of a session's latest reviews are kept.
+const REVIEWS_KEPT: usize = 5;
+
+/// The state key a session's reviews are kept under, which
+/// `macos_sessions` reads for the session's next summary.
+fn reviews_key(record: &Value) -> String {
+    let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
+    format!("reviews:{}:{}", at("/session/id"), at("/session/entry"))
+}
+
+/// A session's reviews with this one added, the latest few: for each, when
+/// it was made, what the judge had marked and why (`about`), its verdict
+/// and the start of its finding. They are the session's memory of what was
+/// learned about something that happened, for the judge to read with its
+/// own summary: a review explains what it looked into, and neither clears
+/// what comes after nor takes anything out of the summary. None for a
+/// review that reached no verdict.
+fn remembered(earlier: Value, record: &Value) -> Option<Value> {
     let review = record.get("review")?;
     let verdict = review.get("verdict")?.as_str()?;
-    let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
-    let key = format!("reviewed:{}:{}", at("/session/id"), at("/session/entry"));
-    let finding: String = review["finding"]
-        .as_str()
-        .unwrap_or("")
-        .chars()
-        .take(REVIEWED_FINDING)
-        .collect();
-    let kept = json!({
+    let cut = |v: &Value| -> String {
+        v.as_str().unwrap_or("").chars().take(REVIEWS_TEXT).collect()
+    };
+    let judge = &record["judge"];
+    let about = match judge["why"].as_str() {
+        Some(why) if !why.is_empty() => cut(&judge["why"]),
+        _ => cut(&judge["assessment"]),
+    };
+    let mut kept = match earlier {
+        Value::Array(kept) => kept,
+        _ => Vec::new(),
+    };
+    kept.push(json!({
         "at": record["ts"],
+        "about": about,
         "verdict": verdict,
-        "finding": finding,
-    });
-    Some((key, kept.to_string()))
+        "finding": cut(&review["finding"]),
+    }));
+    if kept.len() > REVIEWS_KEPT {
+        kept.drain(..kept.len() - REVIEWS_KEPT);
+    }
+    Some(Value::Array(kept))
 }
 
 impl Guest for Component {
@@ -1041,8 +1059,13 @@ impl Guest for Component {
                 continue;
             };
             let record = reviewed(&alert);
-            if let Some((key, kept)) = for_the_judge(&record) {
-                let _ = state::set(&key, &Scalar::Str(kept), Some(REVIEWED_TTL_MS));
+            let key = reviews_key(&record);
+            let earlier = match state::get(&key) {
+                Ok(Some(Scalar::Str(v))) => serde_json::from_str(&v).unwrap_or(Value::Null),
+                _ => Value::Null,
+            };
+            if let Some(kept) = remembered(earlier, &record) {
+                let _ = state::set(&key, &Scalar::Str(kept.to_string()), Some(REVIEWS_TTL_MS));
             }
             out.extend(record.to_string().into_bytes());
             out.push(b'\n');
@@ -1055,26 +1078,33 @@ impl Guest for Component {
 mod tests {
     use super::*;
 
-    /// A review that reached a verdict is kept for the judge under its
-    /// session, its finding cut; one that failed is not.
+    /// A review that reached a verdict joins its session's reviews, with
+    /// what it was about; the latest few are kept, and one that failed adds
+    /// nothing.
     #[test]
-    fn a_review_s_verdict_is_kept_for_the_judge() {
-        let record = json!({
-            "ts": "2026-03-02T10:07:00Z",
-            "session": {"id": "501", "entry": "/bin/zsh", "to": "2026-03-02T10:05:00.250Z"},
-            "review": {"verdict": "benign", "finding": "x".repeat(REVIEWED_FINDING + 50)},
-        });
-        let (key, kept) = for_the_judge(&record).unwrap();
-        assert_eq!(key, "reviewed:501:/bin/zsh");
-        let kept: Value = serde_json::from_str(&kept).unwrap();
-        assert_eq!(kept["verdict"], "benign");
-        assert_eq!(kept["at"], "2026-03-02T10:07:00Z");
-        // not how far it reached: told that, the judge marked every
-        // record after it for being unreviewed
-        assert!(kept.get("up_to").is_none());
-        assert_eq!(kept["finding"].as_str().unwrap().len(), REVIEWED_FINDING);
+    fn a_review_is_remembered_with_what_it_was_about() {
+        let review = |n: usize| {
+            json!({
+                "ts": format!("2026-03-02T10:0{n}:00Z"),
+                "session": {"id": "501", "entry": "/bin/zsh"},
+                "judge": {"assessment": "it read a key", "why": format!("why {n}")},
+                "review": {"verdict": "benign", "finding": "x".repeat(REVIEWS_TEXT + 50)},
+            })
+        };
+        assert_eq!(reviews_key(&review(1)), "reviews:501:/bin/zsh");
+        let mut kept = Value::Null;
+        for n in 1..=REVIEWS_KEPT + 2 {
+            kept = remembered(kept, &review(n)).unwrap();
+        }
+        let kept = kept.as_array().unwrap();
+        assert_eq!(kept.len(), REVIEWS_KEPT, "the latest few");
+        assert_eq!(kept[0]["about"], "why 3");
+        let last = kept.last().unwrap();
+        assert_eq!(last["about"], format!("why {}", REVIEWS_KEPT + 2));
+        assert_eq!(last["verdict"], "benign");
+        assert_eq!(last["finding"].as_str().unwrap().len(), REVIEWS_TEXT);
         let failed = json!({"session": {"id": "501"}, "review": {"error": "no reply"}});
-        assert!(for_the_judge(&failed).is_none());
+        assert!(remembered(json!([]), &failed).is_none());
     }
 
     fn alert() -> Value {

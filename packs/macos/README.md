@@ -406,11 +406,15 @@ start of what came back. While a review runs, `tangent watch mac` writes the
 same turns as they happen to `agent.ndjson`, which the app shows under an
 alert being reviewed.
 
-A review that reached a verdict is also kept for the judge, for two hours:
-the session's next summary carries it as `last_review`, with when it was
-made, its verdict and the start of its finding. The judge's own account of a session (`so_far`) would otherwise go
-on calling unsettled what a review has cleared, and every piece after would
-be marked for it and reviewed again.
+A review that reached a verdict is also kept as part of its session's memory:
+the session's next summaries carry the latest few as `reviews`, each with
+what the judge had marked, the verdict and the start of the finding. The
+judge's `so_far` is that memory's other part: what the session did, kept so
+that a record can be joined to what came before it. A review explains
+something that happened. It takes nothing out of `so_far` and clears nothing
+that comes after: a credential read a review explained is still there when
+a later record sends something out. And a record that adds nothing to an
+earlier concern is not marked for it again.
 
 An alert's own records are the table's once the sink has written them,
 before it seals their file. The plugin is grouped by an alert's session and

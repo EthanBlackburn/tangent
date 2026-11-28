@@ -1076,13 +1076,15 @@ impl Guest for Component {
                     rec["so_far"] = story["so_far"].clone();
                 }
             }
-            // The latest review of the session, when one reached a verdict
-            // (macos_review keeps it): without it the judge's own summary
-            // still calls unsettled what a review settled, and each piece
-            // after is marked for it and reviewed again.
-            if let Ok(Some(Scalar::Str(v))) = state::get(&format!("reviewed:{who}")) {
-                if let Ok(reviewed @ Value::Object(_)) = serde_json::from_str::<Value>(&v) {
-                    rec["last_review"] = reviewed;
+            // What reviews of the session's earlier alerts found
+            // (macos_review keeps them): part of the session's memory, with
+            // the judge's summary. They explain what happened, and clear
+            // nothing that comes after.
+            if let Ok(Some(Scalar::Str(v))) = state::get(&format!("reviews:{who}")) {
+                if let Ok(Value::Array(reviews)) = serde_json::from_str::<Value>(&v) {
+                    if !reviews.is_empty() {
+                        rec["reviews"] = Value::Array(reviews);
+                    }
                 }
             }
             if let Some(turn) = s(&rec, "/session/turn").map(str::to_string) {
