@@ -59,6 +59,24 @@ const AFTER_BYTES: usize = 1300;
 /// agent runs for an hour was asked for once, at the start.
 const ASKED_TTL_MS: u64 = 7_200_000;
 
+/// A review's mark as the judge is shown it: `benign so far, as of <when>`,
+/// or the other verdicts as they are. "So far" because a benign verdict is
+/// on what the session had done by then, and what it does next can still
+/// be joined to it.
+fn reviewed(mark: &str) -> Option<String> {
+    let mark: Value = serde_json::from_str(mark).ok()?;
+    let verdict = match mark["verdict"].as_str()? {
+        "benign" => "benign so far",
+        "malicious" => "malicious",
+        "unresolved" => "unresolved",
+        _ => return None,
+    };
+    Some(match mark["at"].as_str() {
+        Some(at) => format!("{verdict}, as of {at}"),
+        None => verdict.to_string(),
+    })
+}
+
 /// Where macOS keeps its own programs: the sealed system volume, which
 /// nothing a person or their programs run can write to.
 const SYSTEM: [&str; 2] = ["/System/", "/usr/libexec/"];
@@ -1076,15 +1094,15 @@ impl Guest for Component {
                     rec["so_far"] = story["so_far"].clone();
                 }
             }
-            // What reviews of the session's earlier alerts found
-            // (macos_review keeps them): part of the session's memory, with
-            // the judge's summary. They explain what happened, and clear
-            // nothing that comes after.
-            if let Ok(Some(Scalar::Str(v))) = state::get(&format!("reviews:{who}")) {
-                if let Ok(Value::Array(reviews)) = serde_json::from_str::<Value>(&v) {
-                    if !reviews.is_empty() {
-                        rec["reviews"] = Value::Array(reviews);
-                    }
+            // The reviewer's verdict on the session so far, when it has
+            // looked into it (macos_review leaves the mark): a status on
+            // the memory above, in a few words and none of the reviewer's.
+            // Kept again here, so it lasts while the session goes on.
+            let reviewed_key = format!("reviewed:{who}");
+            if let Ok(Some(Scalar::Str(v))) = state::get(&reviewed_key) {
+                if let Some(said) = reviewed(&v) {
+                    rec["reviewed"] = json!(said);
+                    let _ = state::set(&reviewed_key, &Scalar::Str(v), Some(ASKED_TTL_MS));
                 }
             }
             if let Some(turn) = s(&rec, "/session/turn").map(str::to_string) {
