@@ -279,6 +279,10 @@ enum Commands {
     /// compromise or hygiene notes. Nothing is modified, and credentials in
     /// anything shown are masked.
     Scan {
+        /// Specific workspace directories to scan instead of auto-discovering
+        /// developer folders under `$HOME`.
+        #[arg(long = "path", value_name = "DIR")]
+        paths: Vec<PathBuf>,
         /// Print machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -286,6 +290,10 @@ enum Commands {
         /// `Tangent.app` displays it immediately.
         #[arg(long)]
         save: bool,
+        /// Skip scanning workspace folders (check only user/system dotfiles,
+        /// SSH, LaunchAgents, global agent/MCP configs, and Python site hooks).
+        #[arg(long)]
+        no_workspaces: bool,
         /// Exit with status 1 when the scan finds a sign of compromise.
         /// Hygiene notes never change the status.
         #[arg(long)]
@@ -563,10 +571,12 @@ async fn main() -> Result<()> {
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
 
         Commands::Scan {
+            paths,
             json,
             save,
+            no_workspaces,
             exit_code,
-        } => scan::run(json, save, exit_code)?,
+        } => scan::run(paths, json, save, no_workspaces, exit_code)?,
 
         Commands::Simulate { attack } => simulate::run(attack)?,
 
@@ -795,10 +805,20 @@ mod tests {
     }
 
     #[test]
-    fn scan_accepts_json_save_and_exit_code() {
+    fn scan_accepts_json_save_paths_and_no_workspaces() {
         assert!(Cli::try_parse_from(["tangent", "scan"]).is_ok());
         assert!(Cli::try_parse_from(["tangent", "scan", "--json", "--save"]).is_ok());
-        assert!(Cli::try_parse_from(["tangent", "scan", "--exit-code"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "tangent",
+            "scan",
+            "--path",
+            "/tmp/a",
+            "--path",
+            "/tmp/b",
+            "--no-workspaces",
+            "--exit-code"
+        ])
+        .is_ok());
     }
 
     #[test]
