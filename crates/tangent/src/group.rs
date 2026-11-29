@@ -18,7 +18,8 @@
 //! ahead of what its key has gathered since, and go again as one group.
 //! From then until a group is through, what the groups go on to is taken
 //! to be down: they stay open, gathering, and the oldest is sent each
-//! `probe_every` to try it.
+//! `probe_every` to try it. Once one is through they go oldest first, and a
+//! group that came back is as old as when it first opened.
 //!
 //! Groups live in memory: records are acked once they are in one, and a
 //! crash loses the groups still open, those that came back among them.
@@ -220,6 +221,9 @@ struct Key {
     /// How many times running a group of this key has failed: none once
     /// one is through.
     tries: usize,
+    /// When the oldest group of this key that is not yet through opened:
+    /// one that comes back is that old, and keeps its place among the rest.
+    since: Option<Instant>,
 }
 
 struct Task {
@@ -346,11 +350,12 @@ impl Task {
                 .then(|| (o.opened, Arc::clone(key)))
             })
             .collect();
+        // oldest first: a session's minutes reach its plugin in their order
+        due.sort();
         if self.down {
             if due.is_empty() || self.probed.elapsed() < cfg.probe_every {
                 return;
             }
-            due.sort();
             due.truncate(1);
             self.probed = Instant::now();
         }
@@ -393,9 +398,13 @@ impl Task {
         let Some(k) = self.keys.get_mut(&key) else {
             return;
         };
-        let Some(Open { records, .. }) = k.open.take() else {
+        let Some(Open {
+            records, opened, ..
+        }) = k.open.take()
+        else {
             return;
         };
+        k.since.get_or_insert(opened);
         if k.out {
             k.waiting.push_back(records);
         } else {
@@ -441,7 +450,10 @@ impl Task {
         for waiting in k.waiting.drain(..) {
             records.extend(waiting);
         }
+        let now = Instant::now();
+        let mut opened = k.since.take().unwrap_or(now);
         if let Some(open) = k.open.take() {
+            opened = opened.min(open.opened);
             records.extend(open.records);
         }
         let Some(first) = records.first() else {
@@ -452,10 +464,9 @@ impl Task {
         for _ in 1..records.len() {
             mark.more();
         }
-        let now = Instant::now();
         k.open = Some(Open {
             records,
-            opened: now,
+            opened,
             last: now,
             mark,
         });
@@ -488,6 +499,11 @@ impl Task {
         }
         if !records.is_empty() {
             self.remember(&key, &records).await;
+        }
+        if let Some(k) = self.keys.get_mut(&key) {
+            if k.waiting.is_empty() {
+                k.since = None;
+            }
         }
         // while down the groups that waited behind it wait on, open
         if self.down && self.keys.get(&key).is_some_and(|k| !k.waiting.is_empty()) {
@@ -772,6 +788,38 @@ mod tests {
         out.ack(2).await;
         settle().await;
         assert_eq!(g.held(), 0);
+    }
+
+    /// After what the groups go on to has been down, they go oldest first,
+    /// and a group that failed is as old as when it first opened: a
+    /// session's minutes reach its plugin in their order.
+    #[tokio::test]
+    async fn held_groups_go_oldest_first_and_a_failed_one_keeps_its_place() {
+        let (g, out) = start_with(GroupConfig {
+            group_by: vec!["actor".into()],
+            max_events: None,
+            expire_after: Duration::from_millis(30),
+            max_age: None,
+            history: 0,
+            probe_every: Duration::from_millis(300),
+        });
+        g.add(vec![rec("a", 1)]).await.unwrap();
+        out.handed(1).await;
+        // b's opens while a's is out; a's then fails and comes back
+        g.add(vec![rec("b", 2)]).await.unwrap();
+        settle().await;
+        out.fail(0, true).await;
+        for (actor, id) in [("z", 3), ("m", 4), ("c", 5)] {
+            tokio::time::sleep(Duration::from_millis(3)).await;
+            g.add(vec![rec(actor, id)]).await.unwrap();
+        }
+        // a's is the oldest still, and is the one sent to try
+        out.handed(2).await;
+        assert_eq!(out.ids()[1], [1]);
+        // it is through: the rest go in the order they opened
+        out.ack(1).await;
+        out.handed(6).await;
+        assert_eq!(out.ids()[2..], [vec![2], vec![3], vec![4], vec![5]]);
     }
 
     /// A group whose tries are spent goes on, and its key starts over; what
