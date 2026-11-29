@@ -31,11 +31,27 @@ pub struct Model {
     /// The run's stop: once it is finishing, a request sent is not sent
     /// again, and the nodes send no new one.
     stop: Stop,
-    /// Whether its last request ended [`Unreached`]. What waits for it is
-    /// then asked again one request at a time, not all at once.
+    /// Whether its last request ended [`Unreached`]. While it is, a
+    /// request to it fails at once, and one each `tried_every` is let
+    /// through to try it ([`Self::admit`]).
     down: std::sync::atomic::AtomicBool,
-    /// When it was last tried while down ([`Self::probe`]).
+    /// When it was last tried while down.
     probed: parking_lot::Mutex<Option<std::time::Instant>>,
+    /// How often it is tried while down, in milliseconds.
+    tried_every: std::sync::atomic::AtomicU64,
+}
+
+/// How often a model that is down is tried.
+const TRIED_EVERY: Duration = Duration::from_secs(60);
+
+/// What becomes of a request, by whether its model is down.
+enum Admit {
+    /// The model is not known to be down: asked, with its retries.
+    Asked,
+    /// The model is down and this is the request that tries it: once.
+    Tries,
+    /// The model is down and was tried a moment ago: not sent.
+    Refused,
 }
 
 /// A request that got no answer to read, for a reason another time may not
@@ -219,6 +235,7 @@ impl Model {
             stop,
             down: std::sync::atomic::AtomicBool::new(false),
             probed: parking_lot::Mutex::new(None),
+            tried_every: std::sync::atomic::AtomicU64::new(TRIED_EVERY.as_millis() as u64),
         })
     }
 
@@ -227,16 +244,41 @@ impl Model {
         self.down.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Whether the caller is the one to try a model that is down: true once
-    /// in `every`, so an outage of hours is a request each `every` and not
-    /// one for each record that waits.
-    pub fn probe(&self, every: Duration) -> bool {
+    fn every(&self) -> Duration {
+        Duration::from_millis(self.tried_every.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether a request sent now would be asked of the model: it is not
+    /// down, or it is and is due to be tried. Records held for it wait
+    /// until then rather than be refused and held again.
+    pub fn takes(&self) -> bool {
+        !self.down() || (*self.probed.lock()).is_none_or(|at| at.elapsed() >= self.every())
+    }
+
+    /// What becomes of a request now. A model that is down is not asked by
+    /// everything that reaches it, each waiting out its retries: a worker
+    /// would stand at a dead model for a minute a record, and the pipeline
+    /// behind it with it. One request each `tried_every` tries it, once,
+    /// and the rest fail at once, as unreached as the last that was sent.
+    fn admit(&self) -> Admit {
+        if !self.down() {
+            return Admit::Asked;
+        }
         let mut probed = self.probed.lock();
-        if probed.is_some_and(|at| at.elapsed() < every) {
-            return false;
+        if probed.is_some_and(|at| at.elapsed() < self.every()) {
+            return Admit::Refused;
         }
         *probed = Some(std::time::Instant::now());
-        true
+        Admit::Tries
+    }
+
+    /// Sets how often it is tried while down.
+    #[cfg(test)]
+    pub fn tried_every(&self, every: Duration) {
+        self.tried_every.store(
+            every.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     pub fn stop(&self) -> &Stop {
@@ -327,6 +369,16 @@ impl Model {
         node: &str,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse> {
+        let tries = match self.admit() {
+            Admit::Asked => false,
+            Admit::Tries => true,
+            Admit::Refused => {
+                return Err(anyhow::Error::new(Unreached(format!(
+                    "the model is down, and is tried again every {} s",
+                    self.every().as_secs().max(1)
+                ))));
+            }
+        };
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -334,7 +386,9 @@ impl Model {
             let (e, again) = match tokio::time::timeout(timeout, client.call(request.clone())).await
             {
                 Ok(Ok(reply)) => {
-                    self.down.store(false, std::sync::atomic::Ordering::Relaxed);
+                    if self.down.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        tracing::info!(node, model = %self.name, "the model answers again");
+                    }
                     return Ok(reply);
                 }
                 Ok(Err(e)) => (anyhow!("{e}"), e.is_retryable()),
@@ -342,12 +396,20 @@ impl Model {
             };
             // A run that is stopping waits for the requests it sent, and
             // sends none again.
-            if !again || attempt > self.cfg.retries || self.stop.finishing() {
+            // The request that tries a model that is down is sent once.
+            if !again || tries || attempt > self.cfg.retries || self.stop.finishing() {
                 // One that would be answered another time is told apart
                 // from one the provider refuses for what it says.
                 let said = format!("{e:#}");
                 if again || refuses_the_key(&said) {
-                    self.down.store(true, std::sync::atomic::Ordering::Relaxed);
+                    if !self.down.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        *self.probed.lock() = Some(std::time::Instant::now());
+                        tracing::warn!(
+                            node, model = %self.name,
+                            "the model is down: requests to it fail at once, and one every {} s tries it: {said}",
+                            self.every().as_secs().max(1)
+                        );
+                    }
                     return Err(anyhow::Error::new(Unreached(said)));
                 }
                 return Err(e);
