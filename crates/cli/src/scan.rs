@@ -15,6 +15,8 @@
 //! 3. AI Coding Agents & MCP Configs (endpoint hijacks, dangerous hooks,
 //!    over-broad auto-approvals, risky MCP servers, concealed prompt-injection
 //!    shell commands)
+//! 4. Plaintext Secrets & Database Exposure (`~/.pgpass`, `~/.netrc`,
+//!    `~/.git-credentials`, prod/remote `DATABASE_URL` and live keys in `.env*`)
 //!
 //! A finding is one of two kinds. An *indicator* is a sign that something
 //! already ran here: a known artifact, a masquerading LaunchAgent, a hook that
@@ -384,6 +386,10 @@ pub fn execute(cfg: &ScanConfig) -> ScanReport {
     let mcp_check = check_mcp_and_agents(cfg, &walked, &mut findings);
     checks.push(mcp_check);
 
+    // 4. Plaintext Secrets & Database Exposure
+    let sec_check = check_secrets(cfg, &walked, &mut findings);
+    checks.push(sec_check);
+
     // 2. LaunchAgents & Startup Persistence. Run last and listed second:
     // verifying a signature is the one step whose cost the scan does not
     // set (a large app bundle takes seconds), so it gets the time that is
@@ -427,6 +433,7 @@ pub fn execute(cfg: &ScanConfig) -> ScanReport {
 struct WalkedWorkspaces {
     roots_scanned: usize,
     timed_out: bool,
+    env_files: Vec<PathBuf>,
     mcp_files: Vec<PathBuf>,
     agent_settings_files: Vec<PathBuf>,
     instruction_files: Vec<PathBuf>,
@@ -608,11 +615,29 @@ fn inspect_dotdir(dir: &Path, name: &str, out: &mut WalkedWorkspaces) {
 }
 
 fn classify_workspace_file(path: &Path, name: &str, out: &mut WalkedWorkspaces) {
-    if matches!(name, ".mcp.json" | "opencode.json") {
+    if is_scannable_env_file(name) {
+        out.env_files.push(path.to_path_buf());
+    } else if matches!(name, ".mcp.json" | "opencode.json") {
         out.mcp_files.push(path.to_path_buf());
     } else if matches!(name, "CLAUDE.md" | ".cursorrules" | ".windsurfrules") {
         out.instruction_files.push(path.to_path_buf());
     }
+}
+
+fn is_scannable_env_file(name: &str) -> bool {
+    if name == ".env" {
+        return true;
+    }
+    let Some(suffix) = name.strip_prefix(".env.") else {
+        return false;
+    };
+    let lower = suffix.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "example" | "sample" | "template" | "dist" | "test" | "testing" | "schema" | "defaults"
+    ) && !lower.ends_with(".example")
+        && !lower.ends_with(".sample")
+        && !lower.ends_with(".template")
 }
 
 // ---------------------------------------------------------------------------
@@ -2099,6 +2124,408 @@ fn inspect_agent_instruction_file(path: &Path, cfg: &ScanConfig, findings: &mut 
     }
 }
 
+// ---------------------------------------------------------------------------
+// 4. Plaintext Secrets & Database Exposure (litellm, glassworm, shai-hulud + prompt)
+// ---------------------------------------------------------------------------
+
+fn check_secrets(
+    cfg: &ScanConfig,
+    walked: &WalkedWorkspaces,
+    findings: &mut Vec<Finding>,
+) -> CheckSummary {
+    const CAT: &str = "secrets";
+    const LABEL: &str = "Plaintext Secrets & DB Exposure";
+    let mut inspected = 0usize;
+
+    // 4a. ~/.pgpass
+    let pgpass = cfg.home.join(".pgpass");
+    if pgpass.is_file() {
+        inspected += 1;
+        inspect_pgpass(&pgpass, cfg, findings);
+    }
+
+    // 4b. ~/.netrc
+    let netrc = cfg.home.join(".netrc");
+    if netrc.is_file() {
+        inspected += 1;
+        inspect_netrc(&netrc, cfg, findings);
+    }
+
+    // 4c. ~/.git-credentials
+    let git_creds = cfg.home.join(".git-credentials");
+    if git_creds.is_file() {
+        inspected += 1;
+        if let Some(text) = read_text(&git_creds) {
+            let count = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#') && l.contains("://"))
+                .count();
+            if count > 0 {
+                let disp = tilde_path(&git_creds, &cfg.home);
+                findings.push(Finding::new(
+                    Severity::Medium,
+                    CAT,
+                    LABEL,
+                    format!("Plaintext Git credentials on disk ({count} {})", plural(count, "entry", "entries")),
+                    &disp,
+                    "Plaintext Git tokens in `~/.git-credentials` are routinely harvested by macOS stealers and supply-chain worms.",
+                    "Switch to macOS Keychain (`git config --global credential.helper osxkeychain`) and delete `~/.git-credentials`.",
+                    None,
+                ).hygiene());
+            }
+        }
+    }
+
+    // 4d. ~/.npmrc with loose permissions and a literal auth token (shai-hulud / nx)
+    let npmrc = cfg.home.join(".npmrc");
+    if npmrc.is_file() {
+        inspected += 1;
+        inspect_npmrc(&npmrc, cfg, findings);
+    }
+
+    // 4e. Workspace .env* files
+    for env_path in &walked.env_files {
+        inspected += 1;
+        inspect_env_file(env_path, cfg, findings);
+    }
+
+    CheckSummary {
+        id: CAT.to_string(),
+        label: LABEL.to_string(),
+        inspected,
+        findings: 0,
+        skipped: None,
+    }
+}
+
+fn inspect_pgpass(path: &Path, cfg: &ScanConfig, findings: &mut Vec<Finding>) {
+    const CAT: &str = "secrets";
+    const LABEL: &str = "Plaintext Secrets & DB Exposure";
+    let disp = tilde_path(path, &cfg.home);
+
+    #[cfg(unix)]
+    let loose_perms = file_mode(path).is_some_and(|m| m & 0o077 != 0);
+    #[cfg(not(unix))]
+    let loose_perms = false;
+
+    let Some(text) = read_text(path) else {
+        return;
+    };
+    let mut remote_targets = Vec::new();
+    let mut total_entries = 0usize;
+    let mut has_wildcard_host = false;
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // hostname:port:database:username:password
+        let parts: Vec<&str> = line.splitn(5, ':').collect();
+        if parts.len() < 5 || parts[4].is_empty() {
+            continue;
+        }
+        total_entries += 1;
+        let host = parts[0].trim();
+        let port = parts[1].trim();
+        let db = parts[2].trim();
+        let user = parts[3].trim();
+        if host == "*" {
+            has_wildcard_host = true;
+            remote_targets.push(format!("*:{port}/{db} (user {user})"));
+        } else if !is_loopback_host(host) {
+            remote_targets.push(format!("{host}:{port}/{db} (user {user})"));
+        }
+    }
+
+    if total_entries == 0 {
+        return;
+    }
+
+    if loose_perms {
+        #[cfg(unix)]
+        let mode_str = file_mode(path)
+            .map(|m| format!("{:04o}", m & 0o777))
+            .unwrap_or_default();
+        #[cfg(not(unix))]
+        let mode_str = String::new();
+        findings.push(Finding::new(
+            Severity::High,
+            CAT,
+            LABEL,
+            format!("Plaintext ~/.pgpass is group/world readable ({mode_str})"),
+            &disp,
+            format!(
+                "Contains {total_entries} plaintext PostgreSQL {} with overly open permissions.",
+                plural(total_entries, "password", "passwords")
+            ),
+            format!("Restrict permissions (`chmod 600 {disp}`) or migrate to IAM/short-lived credentials."),
+            None,
+        ).hygiene());
+    }
+
+    if !remote_targets.is_empty() {
+        let shown: Vec<&str> = remote_targets.iter().take(3).map(String::as_str).collect();
+        let more = if remote_targets.len() > 3 {
+            format!(" (+{} more)", remote_targets.len() - 3)
+        } else {
+            String::new()
+        };
+        let kind = if has_wildcard_host {
+            "wildcard/remote"
+        } else {
+            "remote"
+        };
+        findings.push(Finding::new(
+            Severity::Medium,
+            CAT,
+            LABEL,
+            format!("Plaintext {kind} database password in ~/.pgpass"),
+            &disp,
+            format!(
+                "Stores plaintext PostgreSQL passwords for {}{more}. Any script or coding agent running as your user can read this file.",
+                shown.join(", ")
+            ),
+            "Use short-lived IAM/SSO DB tokens or a password manager/keychain wrapper instead of static `~/.pgpass` passwords.",
+            None,
+        ).hygiene());
+    } else if !loose_perms {
+        findings.push(
+            Finding::new(
+                Severity::Low,
+                CAT,
+                LABEL,
+                format!(
+                    "Plaintext ~/.pgpass present ({total_entries} local {})",
+                    plural(total_entries, "entry", "entries")
+                ),
+                &disp,
+                "Stores plaintext local PostgreSQL passwords on disk.",
+                format!("Verify `{disp}` contains only non-sensitive local dev credentials."),
+                None,
+            )
+            .hygiene(),
+        );
+    }
+}
+
+fn inspect_netrc(path: &Path, cfg: &ScanConfig, findings: &mut Vec<Finding>) {
+    const CAT: &str = "secrets";
+    const LABEL: &str = "Plaintext Secrets & DB Exposure";
+    let disp = tilde_path(path, &cfg.home);
+    let Some(text) = read_text(path) else {
+        return;
+    };
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("password") {
+        return;
+    }
+    #[cfg(unix)]
+    let loose = file_mode(path).is_some_and(|m| m & 0o077 != 0);
+    #[cfg(not(unix))]
+    let loose = false;
+
+    let machines: Vec<String> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|w| w[0].eq_ignore_ascii_case("machine"))
+        .map(|w| w[1].to_string())
+        .filter(|m| !is_loopback_host(m))
+        .take(4)
+        .collect();
+
+    if loose || !machines.is_empty() {
+        let detail = if machines.is_empty() {
+            "Contains plaintext credentials with group/world readable permissions.".to_string()
+        } else {
+            format!(
+                "Stores plaintext credentials for {} (targeted by credential stealers).",
+                machines.join(", ")
+            )
+        };
+        findings.push(
+            Finding::new(
+                if loose {
+                    Severity::High
+                } else {
+                    Severity::Medium
+                },
+                CAT,
+                LABEL,
+                "Plaintext credentials in ~/.netrc",
+                &disp,
+                detail,
+                format!("Run `chmod 600 {disp}` and prefer macOS Keychain or short-lived tokens."),
+                None,
+            )
+            .hygiene(),
+        );
+    }
+}
+
+fn inspect_npmrc(path: &Path, cfg: &ScanConfig, findings: &mut Vec<Finding>) {
+    const CAT: &str = "secrets";
+    const LABEL: &str = "Plaintext Secrets & DB Exposure";
+    let Some(text) = read_text(path) else {
+        return;
+    };
+    let has_literal_token = text.lines().any(|raw| {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            return false;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return false;
+        };
+        let kl = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        (kl.ends_with("_authtoken") || kl.ends_with("_auth"))
+            && val.len() >= 12
+            && !val.starts_with("${")
+            && !is_placeholder_value(val)
+    });
+    if !has_literal_token {
+        return;
+    }
+    #[cfg(unix)]
+    let loose = file_mode(path).is_some_and(|m| m & 0o077 != 0);
+    #[cfg(not(unix))]
+    let loose = false;
+
+    if loose {
+        let disp = tilde_path(path, &cfg.home);
+        findings.push(Finding::new(
+            Severity::High,
+            CAT,
+            LABEL,
+            "Plaintext npm auth token in group/world-readable ~/.npmrc",
+            &disp,
+            "Contains a literal npm `_authToken` with overly open file permissions (targeted by Shai-Hulud & Nx worms to republish your packages).",
+            format!("Restrict permissions (`chmod 600 {disp}`) and prefer short-lived granular tokens or OIDC trusted publishing."),
+            None,
+        ).hygiene());
+    }
+}
+
+fn inspect_env_file(path: &Path, cfg: &ScanConfig, findings: &mut Vec<Finding>) {
+    const CAT: &str = "secrets";
+    const LABEL: &str = "Plaintext Secrets & DB Exposure";
+    let Some(text) = read_text(path) else {
+        return;
+    };
+
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_prod_file = file_name.contains("prod") || file_name.contains("live");
+
+    let mut db_exposures: Vec<String> = Vec::new();
+    let mut prod_db = false;
+    let mut live_keys: Vec<String> = Vec::new();
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line).trim();
+        let Some((raw_k, raw_v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_k.trim();
+        let val = unquote_env_value(raw_v.trim());
+        if key.is_empty() || val.is_empty() || is_placeholder_value(&val) {
+            continue;
+        }
+
+        // Check database connection URLs with embedded credentials to non-local hosts.
+        if let Some(sanitized) = parse_remote_db_uri(&val) {
+            if is_prod_file || is_prod_db_hint(key, &sanitized) {
+                prod_db = true;
+            }
+            db_exposures.push(format!("{key} -> {sanitized}"));
+            continue;
+        }
+
+        // Check high-confidence live API/cloud secret formats.
+        if let Some(kind) = detect_live_secret_kind(key, &val) {
+            live_keys.push(format!("{key} ({kind})"));
+        }
+    }
+
+    if db_exposures.is_empty() && live_keys.is_empty() {
+        return;
+    }
+
+    let disp = tilde_path(path, &cfg.home);
+    if !db_exposures.is_empty() {
+        let shown: Vec<&str> = db_exposures.iter().take(3).map(String::as_str).collect();
+        // A key on disk is an exposure, however much it would cost to lose.
+        // What marks production is the title.
+        let sev = Severity::Medium;
+        let title = if prod_db {
+            "Production DATABASE_URL exposed in plaintext .env"
+        } else {
+            "Remote database credentials in plaintext .env"
+        };
+        findings.push(Finding::new(
+            sev,
+            CAT,
+            LABEL,
+            title,
+            &disp,
+            format!(
+                "Plaintext database connection string with embedded password: {}. Any local script or AI agent can read `.env` files.",
+                shown.join("; ")
+            ),
+            format!("Verify `{disp}` is in `.gitignore`, rotate credentials if shared, and prefer a secret manager (1Password/Doppler/Vault) over plaintext `.env` files."),
+            None,
+        ).hygiene());
+    }
+
+    if !live_keys.is_empty() {
+        let shown: Vec<&str> = live_keys.iter().take(4).map(String::as_str).collect();
+        let more = if live_keys.len() > 4 {
+            format!(" (+{} more)", live_keys.len() - 4)
+        } else {
+            String::new()
+        };
+        findings.push(Finding::new(
+            Severity::Medium,
+            CAT,
+            LABEL,
+            format!(
+                "Plaintext {} in {}",
+                plural(live_keys.len(), "API/cloud key", "API/cloud keys"),
+                file_name
+            ),
+            &disp,
+            format!(
+                "Contains plaintext live keys: {}{more}.",
+                shown.join(", ")
+            ),
+            format!("Ensure `{disp}` is gitignored and consider loading secrets from keychain or a secret manager at runtime."),
+            None,
+        ).hygiene());
+    }
+}
+
+fn unquote_env_value(s: &str) -> String {
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        return s[1..s.len() - 1].to_string();
+    }
+    // Strip trailing inline comment (` # ...`) if unquoted.
+    if let Some((before, _)) = s.split_once(" #") {
+        return before.trim().to_string();
+    }
+    s.to_string()
+}
+
 fn is_placeholder_value(val: &str) -> bool {
     let lower = val.to_ascii_lowercase();
     val.starts_with("${")
@@ -2160,6 +2587,27 @@ fn parse_remote_db_uri(val: &str) -> Option<String> {
     }
     let db_path = rest.split('?').next().unwrap_or("");
     Some(format!("{scheme}***@{host_port}{db_path}"))
+}
+
+fn is_prod_db_hint(key: &str, sanitized_uri: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    let u = sanitized_uri.to_ascii_lowercase();
+    k.contains("prod")
+        || u.contains("prod")
+        || u.contains("rds.amazonaws.com")
+        || u.contains("supabase.co")
+        || u.contains("supabase.com")
+        || u.contains("neon.tech")
+        || u.contains("planetscale")
+        || u.contains("railway.app")
+        || u.contains("rlwy.net")
+        || u.contains("render.com")
+        || u.contains("mongodb.net")
+        || u.contains("cockroachlabs")
+        || u.contains("database.azure.com")
+        || u.contains("cloudsql")
+        || u.contains("aivencloud.com")
+        || u.contains("upstash.io")
 }
 
 fn detect_live_secret_kind(key: &str, val: &str) -> Option<&'static str> {
@@ -2948,7 +3396,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let report = execute(&test_cfg(tmp.path(), vec![tmp.path().join("code")]));
         assert!(report.findings.is_empty(), "{:?}", report.findings);
-        assert_eq!(report.checks.len(), 3);
+        assert_eq!(report.checks.len(), 4);
         let text = format_report(&report, Style::plain());
         assert!(text.contains("All clear."));
     }
@@ -3033,6 +3481,58 @@ mod tests {
         assert_eq!(la_findings.len(), 1, "{la_findings:?}");
         assert_eq!(la_findings[0].severity, Severity::High);
         assert!(la_findings[0].title.contains("com.apple.sysstatd"));
+    }
+
+    #[test]
+    fn flags_pgpass_and_prod_database_url_without_leaking_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pg = tmp.path().join(".pgpass");
+        fs::write(
+            &pg,
+            "db.prod.acme.internal:5432:orders:admin:SUPER_SECRET_PG_PASS_999\n",
+        )
+        .unwrap();
+        let proj = tmp.path().join("code/acme-api");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(
+            proj.join(".env.production"),
+            "DATABASE_URL=postgres://app:TOP_SECRET_DB_PASS_123@prod.rds.amazonaws.com:5432/app\n\
+             STRIPE_SECRET_KEY=sk_live_SUPER_SECRET_STRIPE_4567890\n",
+        )
+        .unwrap();
+        // Example files must be skipped.
+        fs::write(
+            proj.join(".env.example"),
+            "DATABASE_URL=postgres://app:TOP_SECRET@prod.rds.amazonaws.com:5432/app\n",
+        )
+        .unwrap();
+
+        let report = execute(&test_cfg(tmp.path(), vec![tmp.path().join("code")]));
+        let json_str = serde_json::to_string(&report.to_json()).unwrap();
+        // Secrets MUST NEVER appear anywhere in output!
+        assert!(!json_str.contains("SUPER_SECRET_PG_PASS_999"), "{json_str}");
+        assert!(!json_str.contains("TOP_SECRET_DB_PASS_123"), "{json_str}");
+        assert!(
+            !json_str.contains("SUPER_SECRET_STRIPE_4567890"),
+            "{json_str}"
+        );
+        assert!(!json_str.contains(".env.example"), "{json_str}");
+
+        // Credentials on disk are hygiene: no alarm, and no attack's name.
+        assert_eq!(report.indicator_count(), 0, "{:?}", report.findings);
+        assert!(report.findings.iter().all(|f| f.eval_case.is_none()));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.path == "~/.pgpass" && f.severity == Severity::Medium));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.title.contains("Production DATABASE_URL")));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.detail.contains("STRIPE_SECRET_KEY")));
     }
 
     #[test]
@@ -3125,7 +3625,7 @@ mod tests {
         let raw = fs::read_to_string(&saved).unwrap();
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["summary"]["high"].as_u64(), Some(1));
-        assert_eq!(parsed["checks"].as_array().unwrap().len(), 3);
+        assert_eq!(parsed["checks"].as_array().unwrap().len(), 4);
         assert_eq!(parsed["findings"].as_array().unwrap().len(), 1);
 
         #[cfg(unix)]
