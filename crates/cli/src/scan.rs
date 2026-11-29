@@ -336,6 +336,16 @@ impl ScanConfig {
             budget: DEFAULT_BUDGET,
         })
     }
+
+    /// The scan nobody asked for, run once after install. It stays out of
+    /// the folders macOS asks about (Desktop, Documents, Downloads), so the
+    /// first thing Tangent does is not a permission prompt.
+    pub fn for_first_launch() -> Result<Self> {
+        let mut cfg = Self::for_host(Vec::new(), true)?;
+        cfg.workspaces = default_workspace_roots(&cfg.home, false);
+        cfg.scan_workspaces = true;
+        Ok(cfg)
+    }
 }
 
 /// Runs `tangent scan` from the CLI.
@@ -364,6 +374,55 @@ pub fn run(
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The claim a first-launch scan holds while it runs, beside `scan.json`.
+const CLAIM_FILE: &str = "scan.claim";
+
+/// How long a claim stands with no report beside it before another run may
+/// take it: a scan that died leaves its claim behind.
+const CLAIM_STALE: Duration = Duration::from_secs(120);
+
+/// Whether this process is the one to run the first-launch scan. `tangent
+/// up` and the watcher it starts both ask at once, and only one is told yes.
+fn claim_first_launch(dir: &Path) -> bool {
+    if dir.join(FILE).is_file() || fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let claim = dir.join(CLAIM_FILE);
+    let take = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&claim)
+            .is_ok()
+    };
+    if take() {
+        return true;
+    }
+    let stale = fs::metadata(&claim)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age > CLAIM_STALE);
+    stale && fs::remove_file(&claim).is_ok() && take()
+}
+
+/// Runs the first-launch scan if `scan.json` does not yet exist in `dir`
+/// and no other process is already running it, saves the report for
+/// `Tangent.app`, and prints a concise terminal summary.
+pub fn run_first_launch(dir: &Path) {
+    if !claim_first_launch(dir) {
+        return;
+    }
+    let Ok(cfg) = ScanConfig::for_first_launch() else {
+        return;
+    };
+    let report = execute(&cfg);
+    if report.save_to(dir).is_ok() {
+        let _ = fs::remove_file(dir.join(CLAIM_FILE));
+    }
+    print!("{}", format_first_launch(&report, Style::detect()));
 }
 
 /// Executes all read-only audit checks within `cfg.budget`.
@@ -4048,6 +4107,76 @@ fn format_report(report: &ScanReport, style: Style) -> String {
     out
 }
 
+/// The few lines `tangent up` and the watcher print after the first scan.
+/// Only signs of compromise are listed. Hygiene is one line: nearly every
+/// developer's Mac has some, and none of it is news on day one.
+fn format_first_launch(report: &ScanReport, style: Style) -> String {
+    let mut out = String::new();
+    let dur = format_duration_ms(report.duration_ms);
+    let indicators = report.of_kind(Kind::Indicator);
+    let hygiene = report.hygiene_count();
+    if indicators.is_empty() && report.timed_out {
+        out.push_str(&format!(
+            "\n{} First-launch audit ({dur}): no signs of compromise in what was scanned.\n",
+            style.bold_yellow("!")
+        ));
+    } else if indicators.is_empty() {
+        out.push_str(&format!(
+            "\n{} First-launch audit ({dur}): no signs of compromise across {} checks.\n",
+            style.green("✓"),
+            report.checks.len()
+        ));
+    } else {
+        out.push_str(&format!(
+            "\n{} First-launch audit ({dur}): {} {} ({})\n",
+            style.bold_yellow("!"),
+            indicators.len(),
+            plural(
+                indicators.len(),
+                "sign of compromise",
+                "signs of compromise"
+            ),
+            severity_counts(&indicators)
+        ));
+        for f in indicators.iter().take(5) {
+            out.push_str(&format!(
+                "  {}  {}  {}\n",
+                severity_badge(f, style),
+                f.title,
+                style.dim(&f.path)
+            ));
+        }
+        if indicators.len() > 5 {
+            out.push_str(&format!(
+                "  {}\n",
+                style.dim(&format!("...and {} more", indicators.len() - 5))
+            ));
+        }
+    }
+    if hygiene > 0 {
+        out.push_str(&format!(
+            "  {}\n",
+            style.dim(&format!(
+                "{hygiene} hygiene {} (plaintext keys, file modes and the like).",
+                plural(hygiene, "note", "notes")
+            ))
+        ));
+    }
+    if report.timed_out {
+        out.push_str(&format!(
+            "  {}\n",
+            style.dim("The scan ran out of its time budget and is incomplete.")
+        ));
+    }
+    if !report.findings.is_empty() || report.timed_out {
+        out.push_str(&format!(
+            "  {}\n",
+            style.dim("Run `tangent scan` or open the Scan tab in Tangent.app for full details.")
+        ));
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -4205,6 +4334,9 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.title.contains("Production DATABASE_URL")));
+        let first = format_first_launch(&report, Style::plain());
+        assert!(first.contains("no signs of compromise"), "{first}");
+        assert!(first.contains("hygiene notes"), "{first}");
         assert!(report
             .findings
             .iter()
@@ -4433,6 +4565,10 @@ mod tests {
         assert_eq!(parsed["summary"]["high"].as_u64(), Some(1));
         assert_eq!(parsed["checks"].as_array().unwrap().len(), 7);
         assert_eq!(parsed["findings"].as_array().unwrap().len(), 1);
+
+        let first_txt = format_first_launch(&report, Style::plain());
+        assert!(first_txt.contains("First-launch audit"));
+        assert!(first_txt.contains("1 sign of compromise (1 high)"));
 
         #[cfg(unix)]
         {
@@ -4750,6 +4886,34 @@ mod tests {
         let signer = Signer::new(true, Instant::now());
         assert_eq!(signer.status(Path::new("/bin/ls")), None);
         assert_eq!(signer.unverified.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn the_first_launch_scan_is_claimed_once_and_stays_out_of_asked_about_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        assert!(claim_first_launch(&dir));
+        assert!(!claim_first_launch(&dir), "a second process is told no");
+        fs::remove_file(dir.join(CLAIM_FILE)).unwrap();
+        fs::write(dir.join(FILE), "{}").unwrap();
+        assert!(!claim_first_launch(&dir), "a report is already there");
+
+        let home = tmp.path().join("home");
+        for name in ["code", "Desktop"] {
+            fs::create_dir_all(home.join(name)).unwrap();
+        }
+        let names = |roots: Vec<PathBuf>| -> Vec<String> {
+            roots
+                .iter()
+                .filter(|p| p.starts_with(&home))
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(default_workspace_roots(&home, true)),
+            ["code", "Desktop"]
+        );
+        assert_eq!(names(default_workspace_roots(&home, false)), ["code"]);
     }
 
     #[test]

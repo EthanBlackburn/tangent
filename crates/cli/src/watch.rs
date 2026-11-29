@@ -670,6 +670,13 @@ async fn start(pipeline: Pipeline) -> Result<()> {
             "A review that upholds an alert is a notification on this Mac too, once you allow Tangent's (--no-notify shows none)."
         );
     }
+    if pipeline.what == "mac" {
+        // The scan reads files and waits on `codesign` for seconds, which
+        // is not for a thread the runtime's tasks are polled on.
+        let dir = dir.clone();
+        let _ = tokio::task::spawn_blocking(move || crate::scan::run_first_launch(&dir)).await;
+    }
+
     if let Some(shown) = pipeline.shown {
         println!("{shown}");
     }

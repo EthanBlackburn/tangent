@@ -446,6 +446,7 @@ pub async fn up(
             println!("  System Settings -> Privacy & Security -> Full Disk Access is open.");
             println!("  Toggle Tangent on — watching starts automatically within seconds.");
             println!("  Check anytime with `tangent status`.");
+            crate::scan::run_first_launch(&dir);
             return Ok(());
         }
         if snap.state == "error" {
@@ -461,7 +462,8 @@ pub async fn up(
     println!("  Menu bar   Tangent icon in your top bar");
     println!("  Models     {model_label}");
     println!("  Logs       {}", dir.join("watch.log").display());
-    println!("\nTry `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");
+    crate::scan::run_first_launch(&dir);
+    println!("\nTry `tangent simulate agent` to see it catch an attack, or `tangent scan` anytime.");
     Ok(())
 }
 
