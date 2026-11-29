@@ -16,12 +16,13 @@ mod mac;
 mod notify;
 use tangent_runtime::query;
 mod scaffold;
+mod scan;
 mod service;
 mod simulate;
 mod state;
 mod status;
-mod trust;
 mod test;
+mod trust;
 mod watch;
 mod wit_assets;
 
@@ -267,6 +268,28 @@ enum Commands {
         /// Also delete `~/.local/share/tangent/mac` (alerts, reviews, lake).
         #[arg(long)]
         purge: bool,
+    },
+
+    /// Run a fast, read-only security hygiene audit of this Mac.
+    ///
+    /// Checks `~/.ssh/authorized_keys`, unsigned or masquerading
+    /// `LaunchAgents`, risky MCP & AI coding-agent configs, plaintext
+    /// `.pgpass` / `.env` credentials, auto-run editor tasks, shell startup
+    /// tampering, and Python `.pth` hooks. Findings are either signs of
+    /// compromise or hygiene notes. Nothing is modified, and credentials in
+    /// anything shown are masked.
+    Scan {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Save the report to `~/.local/share/tangent/mac/scan.json` so
+        /// `Tangent.app` displays it immediately.
+        #[arg(long)]
+        save: bool,
+        /// Exit with status 1 when the scan finds a sign of compromise.
+        /// Hygiene notes never change the status.
+        #[arg(long)]
+        exit_code: bool,
     },
 
     /// Run an attack on this Mac, for `tangent watch mac` to catch, in a
@@ -539,6 +562,12 @@ async fn main() -> Result<()> {
         }
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
 
+        Commands::Scan {
+            json,
+            save,
+            exit_code,
+        } => scan::run(json, save, exit_code)?,
+
         Commands::Simulate { attack } => simulate::run(attack)?,
 
         Commands::Model {
@@ -766,6 +795,13 @@ mod tests {
     }
 
     #[test]
+    fn scan_accepts_json_save_and_exit_code() {
+        assert!(Cli::try_parse_from(["tangent", "scan"]).is_ok());
+        assert!(Cli::try_parse_from(["tangent", "scan", "--json", "--save"]).is_ok());
+        assert!(Cli::try_parse_from(["tangent", "scan", "--exit-code"]).is_ok());
+    }
+
+    #[test]
     fn config_fails_on_a_required_table_without_its_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("profile")).unwrap();
@@ -868,6 +904,12 @@ mod tests {
         assert!(ok(&["status", "--json"]));
         assert!(ok(&["uninstall"]));
         assert!(ok(&["uninstall", "--purge"]));
-        assert!(ok(&["watch", "mac", "--provider", "anthropic", "--keychain"]));
+        assert!(ok(&[
+            "watch",
+            "mac",
+            "--provider",
+            "anthropic",
+            "--keychain"
+        ]));
     }
 }
