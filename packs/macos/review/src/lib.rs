@@ -58,7 +58,7 @@ use exports::tangent::logs::mapper::{Guest, Meta, Pred, Selector};
 use paths::Group;
 use serde_json::{json, Map, Value};
 use tangent::logs::log::{Logview, Scalar};
-use tangent::logs::{config, lake, model};
+use tangent::logs::{config, lake, model, state};
 
 struct Component;
 
@@ -979,6 +979,29 @@ fn record(
     Value::Object(out)
 }
 
+/// For how long a session's review mark is kept: as long as
+/// `macos_verdicts` keeps the session's story, which it is a mark on.
+/// `macos_sessions` keeps it again each time it reads it, so it lasts while
+/// the session goes on.
+const REVIEWED_TTL_MS: u64 = 7_200_000;
+
+/// The state key a session's review mark is kept under, which
+/// `macos_sessions` reads for the session's next summary.
+fn reviewed_key(record: &Value) -> String {
+    let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
+    format!("reviewed:{}:{}", at("/session/id"), at("/session/entry"))
+}
+
+/// The mark a review that reached a verdict leaves on its session's memory:
+/// the verdict and when. Nothing of what the reviewer wrote: the judge is
+/// told that what its summary holds was looked into and how it came out,
+/// not given a finding to read and weigh. None for a review that reached
+/// no verdict.
+fn reviewed_mark(record: &Value) -> Option<Value> {
+    let verdict = record.pointer("/review/verdict")?.as_str()?;
+    Some(json!({"at": record["ts"], "verdict": verdict}))
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -1007,7 +1030,15 @@ impl Guest for Component {
             let Ok(alert) = serde_json::from_str::<Value>(&lv.log()) else {
                 continue;
             };
-            out.extend(reviewed(&alert).to_string().into_bytes());
+            let record = reviewed(&alert);
+            if let Some(mark) = reviewed_mark(&record) {
+                let _ = state::set(
+                    &reviewed_key(&record),
+                    &Scalar::Str(mark.to_string()),
+                    Some(REVIEWED_TTL_MS),
+                );
+            }
+            out.extend(record.to_string().into_bytes());
             out.push(b'\n');
         }
         Ok(out)
@@ -1017,6 +1048,25 @@ impl Guest for Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A review that reached a verdict leaves its verdict and time on the
+    /// session, and none of its text; one that failed leaves nothing.
+    #[test]
+    fn a_review_leaves_its_verdict_on_the_session_and_none_of_its_text() {
+        let record = json!({
+            "ts": "2026-03-02T10:07:00Z",
+            "session": {"id": "501", "entry": "/bin/zsh"},
+            "judge": {"why": "it read a key"},
+            "review": {"verdict": "benign", "finding": "The key was its own.", "check": "nothing"},
+        });
+        assert_eq!(reviewed_key(&record), "reviewed:501:/bin/zsh");
+        assert_eq!(
+            reviewed_mark(&record).unwrap(),
+            json!({"at": "2026-03-02T10:07:00Z", "verdict": "benign"})
+        );
+        let failed = json!({"session": {"id": "501"}, "review": {"error": "no reply"}});
+        assert!(reviewed_mark(&failed).is_none());
+    }
 
     fn alert() -> Value {
         json!({"source": "macos_session",
