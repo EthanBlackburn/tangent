@@ -204,8 +204,109 @@ struct FlaggedEntry: Identifiable, Equatable {
 
 enum AppTab: String, CaseIterable {
     case activity = "Activity"
+    case scan = "Scan"
     case models = "Models & Keys"
     case health = "Health"
+}
+
+// MARK: Read-only Mac audit (`tangent scan --json` / `scan.json`)
+
+struct ScanFinding: Identifiable, Equatable {
+    let id: String
+    /// "indicator" (a sign something already ran here) or "hygiene" (how
+    /// the Mac is set up). Only indicators raise a badge.
+    let kind: String
+    let severity: String
+    let category: String
+    let categoryLabel: String
+    let title: String
+    let path: String
+    let detail: String
+    let check: String
+    let evalCase: String?
+
+    static func parse(_ dict: [String: Any]) -> ScanFinding? {
+        let s = { (k: String) in dict[k] as? String ?? "" }
+        let id = s("id")
+        let title = s("title")
+        guard !id.isEmpty, !title.isEmpty else { return nil }
+        return ScanFinding(
+            id: id,
+            // A report saved before kinds existed has none: its findings
+            // were all shown as alarms, so they stay indicators.
+            kind: s("kind").isEmpty ? "indicator" : s("kind"),
+            severity: s("severity"),
+            category: s("category"),
+            categoryLabel: s("category_label"),
+            title: title,
+            path: s("path"),
+            detail: s("detail"),
+            check: s("check"),
+            evalCase: dict["eval_case"] as? String
+        )
+    }
+
+    var isIndicator: Bool { kind != "hygiene" }
+}
+
+struct ScanCheckSummary: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let inspected: Int
+    let findings: Int
+    /// Why the check is incomplete, when it ran out of time.
+    let skipped: String?
+
+    static func parse(_ dict: [String: Any]) -> ScanCheckSummary? {
+        guard let id = dict["id"] as? String, !id.isEmpty else { return nil }
+        return ScanCheckSummary(
+            id: id,
+            label: dict["label"] as? String ?? id,
+            inspected: dict["inspected"] as? Int ?? 0,
+            findings: dict["findings"] as? Int ?? 0,
+            skipped: dict["skipped"] as? String
+        )
+    }
+}
+
+struct ScanReport: Equatable {
+    let scannedAt: String
+    let durationMs: Int
+    let timedOut: Bool
+    let workspacesScanned: Int
+    let checks: [ScanCheckSummary]
+    let findings: [ScanFinding]
+
+    var indicators: [ScanFinding] { findings.filter { $0.isIndicator } }
+    var hygiene: [ScanFinding] { findings.filter { !$0.isIndicator } }
+    var hasHighIndicator: Bool { indicators.contains { $0.severity == "high" } }
+
+    var durationLabel: String {
+        if durationMs < 1000 { return "\(durationMs)ms" }
+        return String(format: "%.1fs", Double(durationMs) / 1000.0)
+    }
+
+    static func parse(_ dict: [String: Any]) -> ScanReport? {
+        guard let scannedAt = dict["scanned_at"] as? String else { return nil }
+        let checks = (dict["checks"] as? [[String: Any]] ?? []).compactMap(ScanCheckSummary.parse)
+        let findings = (dict["findings"] as? [[String: Any]] ?? []).compactMap(ScanFinding.parse)
+        return ScanReport(
+            scannedAt: scannedAt,
+            durationMs: dict["duration_ms"] as? Int ?? 0,
+            timedOut: dict["timed_out"] as? Bool ?? false,
+            workspacesScanned: dict["workspaces_scanned"] as? Int ?? 0,
+            checks: checks,
+            findings: findings
+        )
+    }
+
+    static func load(in dir: String) -> ScanReport? {
+        let path = (dir as NSString).appendingPathComponent("scan.json")
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        return parse(dict)
+    }
 }
 
 /// The Activity list's parts, in the order shown. The first two are for a
@@ -643,6 +744,9 @@ final class TangentStore: ObservableObject {
     @Published var choices: [ModelChoice] = []
     @Published var answered: [String: String] = [:]
     @Published var events: [FlaggedEntry] = []
+    @Published var scanReport: ScanReport?
+    @Published var scanning: Bool = false
+    @Published var scanError: String?
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
 
@@ -656,6 +760,7 @@ final class TangentStore: ObservableObject {
 
     var onRunCLI: (([String], String) -> Void)?
     var onSimulate: ((String) -> Void)?
+    var onScan: (() -> Void)?
     var onOpenFDA: (() -> Void)?
     var onOpenLog: (() -> Void)?
     var onOpenFolder: (() -> Void)?
@@ -680,6 +785,29 @@ final class TangentStore: ObservableObject {
 
     var unreviewedAlertCount: Int {
         events.filter { $0.kind.isAlert && answered[$0.feedbackKey] == nil }.count
+    }
+
+    /// Signs of compromise only. Hygiene notes are on nearly every
+    /// developer's Mac and never raise the badge.
+    var scanAttentionCount: Int {
+        scanReport?.indicators.count ?? 0
+    }
+
+    var scanHasHigh: Bool {
+        scanReport?.hasHighIndicator ?? false
+    }
+
+    func reloadScan() {
+        let dir = watchDir
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let loaded = ScanReport.load(in: dir)
+            DispatchQueue.main.async {
+                guard let self, let loaded else { return }
+                if self.scanReport != loaded {
+                    self.scanReport = loaded
+                }
+            }
+        }
     }
 
     /// Which part of the list an entry is in: one a person has answered
@@ -842,6 +970,8 @@ struct TangentAppView: View {
                         switch store.selectedTab {
                         case .activity:
                             ActivityDetailStage(store: store)
+                        case .scan:
+                            ScanStage(store: store)
                         case .models:
                             ModelsAndKeysStage(store: store)
                         case .health:
@@ -903,12 +1033,24 @@ private struct SidebarColumn: View {
                         }
 
                         SidebarNavButton(
+                            title: "Scan",
+                            symbol: "shield.lefthalf.filled",
+                            badgeCount: store.scanAttentionCount,
+                            badgeColor: store.scanHasHigh ? Theme.crimson : Theme.amber,
+                            isSelected: store.selectedTab == .scan,
+                            shortcutKey: "2"
+                        ) {
+                            store.selectedTab = .scan
+                            store.reloadScan()
+                        }
+
+                        SidebarNavButton(
                             title: "Models & Keys",
                             symbol: "key.horizontal",
                             badgeCount: store.authError != nil ? 1 : 0,
                             badgeColor: Theme.amber,
                             isSelected: store.selectedTab == .models,
-                            shortcutKey: "2"
+                            shortcutKey: "3"
                         ) {
                             store.selectedTab = .models
                         }
@@ -919,7 +1061,7 @@ private struct SidebarColumn: View {
                             badgeCount: store.needsFda || (store.isAlive && !sensorConnected()) ? 1 : 0,
                             badgeColor: Theme.amber,
                             isSelected: store.selectedTab == .health,
-                            shortcutKey: "3"
+                            shortcutKey: "4"
                         ) {
                             store.selectedTab = .health
                         }
@@ -1944,26 +2086,74 @@ private struct QuietEmptyStage: View {
                 .lineSpacing(4)
                 .frame(maxWidth: 360)
 
-            Menu {
-                Button("AI coding agent takeover") { store.onSimulate?("agent") }
-                Button("Credentials sweep") { store.onSimulate?("credentials") }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bolt.shield")
-                        .font(.system(size: 12))
-                    Text("Run a safe attack simulation")
-                        .font(.system(size: 12.5, weight: .medium))
+            HStack(spacing: 10) {
+                Button {
+                    store.selectedTab = .scan
+                    store.onScan?()
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.scanning {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.7)
+                        } else {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 12))
+                        }
+                        Text(store.scanning ? "Scanning…" : "Scan this Mac")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundColor(Theme.primaryBtnFg)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.primaryBtnBg)
+                    .cornerRadius(7)
                 }
-                .foregroundColor(Theme.ink)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Theme.surface)
-                .cornerRadius(7)
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
+                .buttonStyle(.plain)
+                .disabled(store.scanning)
+
+                Menu {
+                    Button("AI coding agent takeover") { store.onSimulate?("agent") }
+                    Button("Credentials sweep") { store.onSimulate?("credentials") }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.shield")
+                            .font(.system(size: 12))
+                        Text("Run attack simulation")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundColor(Theme.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.surface)
+                    .cornerRadius(7)
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
             .padding(.top, 6)
+
+            if let report = store.scanReport, !report.findings.isEmpty {
+                let signs = report.indicators.count
+                let notes = report.hygiene.count
+                Button {
+                    store.selectedTab = .scan
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(signs == 0 ? Theme.inkTertiary : (report.hasHighIndicator ? Theme.crimson : Theme.amber))
+                            .frame(width: 6, height: 6)
+                        Text(signs > 0
+                            ? "Last audit found \(signs) \(signs == 1 ? "sign" : "signs") of compromise · View report"
+                            : "Last audit: no signs of compromise, \(notes) hygiene \(notes == 1 ? "note" : "notes") · View report")
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.inkSecondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1973,6 +2163,397 @@ private struct QuietEmptyStage: View {
             return "Tangent has checked \(s.checked) session\(s.checked == 1 ? "" : "s") with no confirmed threats. Trigger a safe simulation to see an alert land here in real time."
         }
         return "Flagged sessions and confirmed reviews appear here as Tangent watches your Mac."
+    }
+}
+
+// MARK: Tab 2 Stage — 1-Click Read-Only Mac Audit (`tangent scan`)
+
+private struct ScanStage: View {
+    @ObservedObject var store: TangentStore
+    @State private var selectedCategory: String? = nil
+    @State private var copiedId: String? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                headerRow
+
+                if let err = store.scanError, !err.isEmpty {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.amber)
+                            .padding(.top, 1)
+                        Text(err)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Theme.ink)
+                            .textSelection(.enabled)
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Theme.amber.opacity(0.08))
+                    .cornerRadius(8)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.amber.opacity(0.25), lineWidth: 1))
+                }
+
+                if let report = store.scanReport {
+                    checkSummarySection(report)
+                    findingsSection(report)
+                } else if store.scanning {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .controlSize(.regular)
+                        Text("Scanning this Mac…")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(Theme.ink)
+                        Text("Checking SSH keys, LaunchAgents, MCP & AI agents, credentials, editor tasks, shell configs, and Python hooks.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Theme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 400)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 64)
+                } else {
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill(Theme.surface)
+                                .frame(width: 52, height: 52)
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 22))
+                                .foregroundColor(Theme.inkSecondary)
+                        }
+                        Text("Run a 5-second read-only audit")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Theme.ink)
+                        Text("Checks ~/.ssh/authorized_keys, masquerading or unsigned LaunchAgents, risky MCP & coding-agent configs, plaintext .pgpass / .env credentials, auto-run editor tasks, shell startup files, and Python .pth hooks.")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
+                            .frame(maxWidth: 420)
+                        scanButton(label: "Scan Now")
+                            .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                }
+            }
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 36)
+            .padding(.top, 34)
+            .padding(.bottom, 36)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Mac Audit")
+                    .font(.system(size: 22, weight: .semibold))
+                    .tracking(-0.3)
+                    .foregroundColor(Theme.ink)
+
+                if let report = store.scanReport {
+                    Text(statusSubtitle(report))
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Theme.inkSecondary)
+                } else {
+                    Text("Read-only hygiene check across SSH, LaunchAgents, AI agents & MCP, credentials, editor tasks, shell configs, and Python hooks.")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+            }
+            Spacer()
+            scanButton(label: store.scanReport == nil ? "Scan Now" : "Scan Again")
+        }
+    }
+
+    private func statusSubtitle(_ report: ScanReport) -> String {
+        let when = relativeTime(report.scannedAt)
+        let tail = "scanned \(when) (\(report.durationLabel))" + (report.timedOut ? " · incomplete" : "")
+        if report.findings.isEmpty {
+            return "Clean across \(report.checks.count) checks · \(tail)"
+        }
+        let signs = report.indicators.count
+        let notes = report.hygiene.count
+        var parts: [String] = []
+        parts.append(signs == 0 ? "No signs of compromise" : "\(signs) \(signs == 1 ? "sign" : "signs") of compromise")
+        if notes > 0 { parts.append("\(notes) hygiene \(notes == 1 ? "note" : "notes")") }
+        return "\(parts.joined(separator: " · ")) · \(tail)"
+    }
+
+    private func scanButton(label: String) -> some View {
+        Button {
+            store.onScan?()
+        } label: {
+            HStack(spacing: 6) {
+                if store.scanning {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                Text(store.scanning ? "Scanning…" : label)
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .foregroundColor(Theme.primaryBtnFg)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(Theme.primaryBtnBg)
+            .cornerRadius(7)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.scanning)
+    }
+
+    private func checkSummarySection(_ report: ScanReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Checks")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(Theme.inkTertiary)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 8)], alignment: .leading, spacing: 8) {
+                filterPill(
+                    title: "All findings",
+                    subtitle: report.findings.isEmpty ? "All clear" : "\(report.findings.count) total",
+                    dot: pillColor(report.findings),
+                    isClean: report.indicators.isEmpty,
+                    selected: selectedCategory == nil
+                ) {
+                    selectedCategory = nil
+                }
+
+                ForEach(report.checks) { check in
+                    let mine = report.findings.filter { $0.category == check.id }
+                    let signs = mine.filter { $0.isIndicator }.count
+                    let notes = mine.count - signs
+                    // An incomplete check is never shown as clean.
+                    let sub: String = {
+                        if let why = check.skipped, signs == 0 { return "Incomplete · \(why)" }
+                        if signs > 0 { return "\(signs) \(signs == 1 ? "sign" : "signs") of compromise" }
+                        if notes > 0 { return "\(notes) hygiene \(notes == 1 ? "note" : "notes")" }
+                        return "Clean · \(check.inspected) checked"
+                    }()
+                    filterPill(
+                        title: check.label,
+                        subtitle: sub,
+                        dot: check.skipped != nil && signs == 0 ? Theme.amber : pillColor(mine),
+                        isClean: signs == 0 && check.skipped == nil,
+                        selected: selectedCategory == check.id
+                    ) {
+                        selectedCategory = (selectedCategory == check.id) ? nil : check.id
+                    }
+                }
+            }
+        }
+    }
+
+    /// Red or amber for signs of compromise, grey for hygiene alone, green
+    /// for nothing.
+    private func pillColor(_ findings: [ScanFinding]) -> Color {
+        let signs = findings.filter { $0.isIndicator }
+        if signs.contains(where: { $0.severity == "high" }) { return Theme.crimson }
+        if !signs.isEmpty { return Theme.amber }
+        return findings.isEmpty ? Theme.emerald : Theme.inkTertiary
+    }
+
+    private func filterPill(
+        title: String,
+        subtitle: String,
+        dot: Color,
+        isClean: Bool,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: isClean ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(dot)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(Theme.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.inkSecondary)
+                        .lineLimit(1)
+                        .help(subtitle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(selected ? Theme.selection : Theme.surface)
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(selected ? Theme.hairlineStrong : Theme.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func findingsSection(_ report: ScanReport) -> some View {
+        let visible = report.findings.filter { selectedCategory == nil || $0.category == selectedCategory }
+
+        if visible.isEmpty {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(Theme.emerald)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(selectedCategory == nil ? "No hygiene issues found" : "No findings in this category")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Theme.ink)
+                    Text("Everything inspected in this read-only audit looks clean.")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(Theme.emerald.opacity(0.07))
+            .cornerRadius(10)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.emerald.opacity(0.20), lineWidth: 1))
+        } else {
+            let signs = visible.filter { $0.isIndicator }
+            let notes = visible.filter { !$0.isIndicator }
+            VStack(alignment: .leading, spacing: 12) {
+                if !signs.isEmpty {
+                    Text("Signs of compromise (\(signs.count))")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(Theme.inkTertiary)
+                    ForEach(signs) { finding in
+                        findingCard(finding)
+                    }
+                }
+                if !notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hygiene (\(notes.count))")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(Theme.inkTertiary)
+                        Text("How this Mac is set up, not evidence of an attack.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Theme.inkTertiary)
+                    }
+                    .padding(.top, signs.isEmpty ? 0 : 8)
+                    ForEach(notes) { finding in
+                        findingCard(finding)
+                    }
+                }
+            }
+        }
+    }
+
+    private func findingCard(_ finding: ScanFinding) -> some View {
+        // Alarm colours are for signs of compromise.
+        let accent: Color = {
+            guard finding.isIndicator else { return Theme.inkSecondary }
+            switch finding.severity {
+            case "high": return Theme.crimson
+            case "medium": return Theme.amber
+            default: return Theme.inkSecondary
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(finding.severity.uppercased())
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundColor(accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(accent.opacity(0.12))
+                    .cornerRadius(4)
+
+                Text(finding.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.ink)
+
+                Spacer()
+
+                if let evalCase = finding.evalCase, !evalCase.isEmpty {
+                    Text(evalCase)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(Theme.inkTertiary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.codeBg)
+                        .cornerRadius(4)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text(finding.path)
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundColor(Theme.inkSecondary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer()
+
+                if let fileURL = resolvedFileURL(finding.path) {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                    } label: {
+                        Label("Reveal", systemImage: "folder")
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text(formattedBriefText(finding.detail, baseSize: 13, color: Theme.ink))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+
+            HStack(alignment: .top, spacing: 8) {
+                Text("check:")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.inkSecondary)
+                Text(formattedBriefText(finding.check, baseSize: 12.5, color: Theme.inkSecondary))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString("\(finding.title)\nPath: \(finding.path)\n\(finding.detail)\nCheck: \(finding.check)", forType: .string)
+                    copiedId = finding.id
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        if copiedId == finding.id { copiedId = nil }
+                    }
+                } label: {
+                    Image(systemName: copiedId == finding.id ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11))
+                        .foregroundColor(copiedId == finding.id ? Theme.emerald : Theme.inkTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Copy finding")
+            }
+            .padding(.top, 2)
+        }
+        .padding(14)
+        .background(Theme.surface)
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    private func resolvedFileURL(_ path: String) -> URL? {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard FileManager.default.fileExists(atPath: expanded) else { return nil }
+        return URL(fileURLWithPath: expanded)
     }
 }
 
@@ -2490,6 +3071,7 @@ final class TangentWindowController: NSWindowController {
 
     func show() {
         store.reloadHistory()
+        store.reloadScan()
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

@@ -311,6 +311,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onSimulate = { [weak self] name in
             self?.launchSimulation(name)
         }
+        store.onScan = { [weak self] in
+            self?.runScan(openWindow: false)
+        }
         store.onOpenFDA = { [weak self] in
             self?.openFullDiskAccess()
         }
@@ -363,6 +366,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         startWatchingDirectory()
         reload()
         refreshModelChoices()
+        // The first scan is `tangent up`'s and the watcher's to run
+        // (`scan::run_first_launch`): one of them claims it, and its
+        // `scan.json` arrives through the directory watch like any other.
+        // Running it here as well made a second scan of the same Mac.
+        if let existing = ScanReport.load(in: watchDir) {
+            store.scanReport = existing
+        }
 
         // Lightweight liveness + relative-time refresh (5s).
         timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
@@ -456,6 +466,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         if windowController?.window?.isVisible == true {
             store.reloadHistory()
         }
+        store.reloadScan()
         updateIcon()
     }
 
@@ -707,6 +718,25 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             menu.addItem(resume)
         }
 
+        // 1-Click Mac audit
+        let scanTitle: String
+        if store.scanning {
+            scanTitle = "Scanning this Mac…"
+        } else if let report = store.scanReport, !report.indicators.isEmpty {
+            let n = report.indicators.count
+            scanTitle = "Scan this Mac (\(n) \(n == 1 ? "sign" : "signs") of compromise)"
+        } else {
+            scanTitle = "Scan this Mac"
+        }
+        let scanItem = NSMenuItem(title: scanTitle, action: #selector(scanThisMac), keyEquivalent: "")
+        scanItem.target = self
+        scanItem.isEnabled = !store.scanning
+        if let report = store.scanReport, !report.indicators.isEmpty {
+            let color: NSColor = report.hasHighIndicator ? .systemRed : .systemOrange
+            scanItem.image = symbolImage("shield.lefthalf.filled", color: color)
+        }
+        menu.addItem(scanItem)
+
         // Attack simulation submenu
         let simItem = NSMenuItem(title: "Run Attack Simulation", action: nil, keyEquivalent: "")
         let simMenu = NSMenu()
@@ -775,6 +805,72 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
 
     @objc private func resumeWatching() {
         runTangentCLI(["up"], busyLabel: "Starting…")
+    }
+
+    @objc private func scanThisMac() {
+        runScan(openWindow: true)
+    }
+
+    private func runScan(openWindow: Bool) {
+        if openWindow {
+            store.selectedTab = .scan
+            openMainWindow()
+        }
+        guard !store.scanning else { return }
+        store.scanning = true
+        store.scanError = nil
+        let bin = tangentBin
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["scan", "--json", "--save"]
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+            var parsed: ScanReport?
+            var failure: String?
+            do {
+                try proc.run()
+                // Drain stdout and stderr concurrently to avoid pipe deadlocks.
+                var errData = Data()
+                let errGroup = DispatchGroup()
+                errGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    errGroup.leave()
+                }
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                errGroup.wait()
+                proc.waitUntilExit()
+                if proc.terminationStatus != 0 {
+                    let why = String(decoding: errData, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    failure = why.isEmpty
+                        ? "`tangent scan` exited with status \(proc.terminationStatus)."
+                        : String(why.suffix(500))
+                } else if let dict = (try? JSONSerialization.jsonObject(with: outData)) as? [String: Any],
+                          let report = ScanReport.parse(dict)
+                {
+                    parsed = report
+                } else {
+                    failure = "Could not parse `tangent scan --json` output."
+                }
+            } catch {
+                failure = "\(bin) could not be started: \(error.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.store.scanning = false
+                if let parsed {
+                    self.store.scanReport = parsed
+                    self.store.scanError = nil
+                } else if let failure {
+                    self.store.scanError = failure
+                }
+            }
+        }
     }
 
     private func runTangentCLI(_ args: [String], busyLabel: String) {
