@@ -35,7 +35,75 @@ struct Cli {
     command: Commands,
 }
 
-/// What `tangent init` writes a pipeline for, and `tangent watch` runs one for.
+/// What a cloud pipeline watches and who judges it, for `tangent init
+/// cloud` and `tangent watch cloud`.
+#[derive(clap::Args, Debug)]
+struct Cloud {
+    /// What to watch, one or more: --sources cloudtrail,github. Without
+    /// it init writes the pipeline with no source yet
+    #[arg(long, value_enum, value_delimiter = ',')]
+    sources: Vec<init::Source>,
+    /// A model on this machine, so no record leaves it: Inkling 2 Mini
+    /// judges and reviews, on a server
+    /// tangent starts with the pipeline (Apple Silicon, 32 GB of
+    /// memory or more). With --model, a model server of your own at
+    /// http://localhost:8080/v1 instead, which tangent does not start
+    #[arg(long)]
+    local: bool,
+    /// Who serves the models: the pair measured with that provider,
+    /// a model that judges and one that reviews
+    #[arg(long, value_enum, conflicts_with = "local")]
+    provider: Option<init::Provider>,
+    /// Other models than the provider's pair, or with --local your
+    /// server's, by the exact name each takes: one judges and reviews,
+    /// and two with a comma are the judge's, then the reviewer's
+    /// (--model gpt-6-luna,gpt-6.1-terra)
+    #[arg(long)]
+    model: Option<String>,
+}
+
+/// Who judges a Mac's pipeline, for `tangent init mac` and the watch
+/// `tangent up` starts.
+#[derive(clap::Args, Debug)]
+struct Mac {
+    /// Who serves the models, in place of one on this Mac: that
+    /// provider's pair, a model that judges and one that reviews.
+    /// Each session's summary is sent there, with its command lines,
+    /// its paths and your prompts. Claude Haiku 5.5 and Sonnet 5.5
+    /// (anthropic, bedrock) are the pair measured on the recorded Mac
+    /// attacks
+    #[arg(long, value_enum)]
+    provider: Option<init::Provider>,
+    /// Other models than the provider's pair, by the exact name each
+    /// takes: one judges and reviews, and two with a comma are the
+    /// judge's, then the reviewer's. For a model of the pair your
+    /// account is not served
+    /// (--model us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5)
+    #[arg(long, requires = "provider")]
+    model: Option<String>,
+}
+
+/// What `tangent init` writes a pipeline for.
+#[derive(Subcommand, Debug)]
+enum Written {
+    /// Your cloud and SaaS audit logs (CloudTrail, GitHub, Okta, ...)
+    ///
+    /// You say who judges them: --provider names who serves a hosted
+    /// pair, and is sent every record, and --local keeps the records on
+    /// this machine. With neither, it lists each and says which has its
+    /// key in the environment already.
+    Cloud(Cloud),
+    /// This Mac: what each program runs, opens and connects to, and what
+    /// you ask Claude Code
+    ///
+    /// A model on this Mac judges it, so nothing the sensor reads leaves
+    /// the machine: Inkling 2 Mini, on a server tangent starts with the
+    /// pipeline (Apple Silicon, 32 GB of memory or more). --provider has
+    /// a hosted pair judge it instead.
+    Mac(Mac),
+}
+
+/// What `tangent watch` runs a pipeline for.
 #[derive(Subcommand, Debug)]
 enum Watch {
     /// Your cloud and SaaS audit logs (CloudTrail, GitHub, Okta, ...)
@@ -44,53 +112,12 @@ enum Watch {
     /// pair, and is sent every record, and --local keeps the records on
     /// this machine. With neither, it lists each and says which has its
     /// key in the environment already.
-    Cloud {
-        /// What to watch, one or more: --sources cloudtrail,github. Without
-        /// it init writes the pipeline with no source yet
-        #[arg(long, value_enum, value_delimiter = ',')]
-        sources: Vec<init::Source>,
-        /// A model on this machine, so no record leaves it: Inkling 2 Mini
-        /// judges and reviews, on a server
-        /// tangent starts with the pipeline (Apple Silicon, 32 GB of
-        /// memory or more). With --model, a model server of your own at
-        /// http://localhost:8080/v1 instead, which tangent does not start
-        #[arg(long)]
-        local: bool,
-        /// Who serves the models: the pair measured with that provider,
-        /// a model that judges and one that reviews
-        #[arg(long, value_enum, conflicts_with = "local")]
-        provider: Option<init::Provider>,
-        /// Other models than the provider's pair, or with --local your
-        /// server's, by the exact name each takes: one judges and reviews,
-        /// and two with a comma are the judge's, then the reviewer's
-        /// (--model gpt-6-luna,gpt-6.1-terra)
-        #[arg(long)]
-        model: Option<String>,
-    },
-    /// This Mac: what each program runs, opens and connects to, and what
-    /// you ask Claude Code
-    ///
-    /// A model on this Mac judges it, so nothing the sensor reads leaves
-    /// the machine: Inkling 2 Mini, on a server tangent starts with the
-    /// pipeline (Apple Silicon, 32 GB of memory or more). --provider has
-    /// a hosted pair judge it instead.
-    Mac {
-        /// Who serves the models, in place of one on this Mac: that
-        /// provider's pair, a model that judges and one that reviews.
-        /// Each session's summary is sent there, with its command lines,
-        /// its paths and your prompts. Claude Haiku 5.5 and Sonnet 5.5
-        /// (anthropic, bedrock) are the pair measured on the recorded Mac
-        /// attacks
-        #[arg(long, value_enum)]
-        provider: Option<init::Provider>,
-        /// Other models than the provider's pair, by the exact name each
-        /// takes: one judges and reviews, and two with a comma are the
-        /// judge's, then the reviewer's. For a model of the pair your
-        /// account is not served
-        /// (--model us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5)
-        #[arg(long, requires = "provider")]
-        model: Option<String>,
-    },
+    Cloud(Cloud),
+    /// The watch of this Mac, as the job `tangent up` gives launchd runs
+    /// it. A Mac is watched with `tangent up`, and this refuses anyone
+    /// else
+    #[command(hide = true)]
+    Mac(Mac),
 }
 
 /// What `tangent model` does with the model that runs on this machine.
@@ -169,15 +196,15 @@ enum Commands {
     /// fetches the plugins the config names, and writes over nothing
     Init {
         #[command(subcommand)]
-        watch: Watch,
+        watch: Written,
     },
 
-    /// Run a pipeline and say what it finds: `watch cloud` and `watch mac`
-    /// with nothing to keep, or `watch --config tangent.yaml` for a
-    /// pipeline of your own.
+    /// Run a pipeline and say what it finds: `watch cloud` with nothing to
+    /// keep, or `watch --config tangent.yaml` for a pipeline of your own.
+    /// A Mac is watched in the background, with `tangent up`.
     ///
-    /// `watch cloud` and `watch mac` run the pipeline init would write for
-    /// the same flags. It is kept in tangent's own directory
+    /// `watch cloud` runs the pipeline init would write for the same
+    /// flags. It is kept in tangent's own directory
     /// (~/.local/share/tangent), written again at each start, and run from
     /// there, where its alerts and reviews are written and the next start
     /// goes on from what it has learned. It starts only with what it
@@ -217,7 +244,7 @@ enum Commands {
     /// with no daily sudo prompts.
     Up {
         /// Who serves the models, in place of one on this Mac: that
-        /// provider's pair, as `tangent watch mac --provider` has it. Each
+        /// provider's pair, a model that judges and one that reviews. Each
         /// session's summary is sent there. It is remembered: `tangent up`
         /// alone starts what the last one named.
         #[arg(long, value_enum, conflicts_with = "local")]
@@ -225,8 +252,8 @@ enum Commands {
         /// Switch back to local Inkling 2 Mini on Apple Silicon (32 GB+ RAM).
         #[arg(long)]
         local: bool,
-        /// Other models than the provider's pair, as `tangent watch mac
-        /// --model` has it: the judge's, then the reviewer's, with a comma.
+        /// Other models than the provider's pair, by the exact name each
+        /// takes: the judge's, then the reviewer's, with a comma.
         /// It is remembered with the provider, and a `--provider` without it
         /// is that provider's pair again
         #[arg(long, conflicts_with = "local")]
@@ -281,7 +308,7 @@ enum Commands {
         purge: bool,
     },
 
-    /// Run an attack on this Mac, for `tangent watch mac` to catch, in a
+    /// Run an attack on this Mac, for the watch `tangent up` started to catch, in a
     /// project made up for the run and against a server that is this
     /// command itself. Nothing of yours is opened or changed and nothing
     /// leaves the Mac
@@ -463,19 +490,19 @@ async fn main() -> Result<()> {
 
         Commands::Init {
             watch:
-                Watch::Cloud {
+                Written::Cloud(Cloud {
                     sources,
                     local,
                     provider,
                     model,
-                },
+                }),
         } => {
             let command = init::command("init", &sources);
             let (server, models) = init::served(&command, local, provider, model.as_deref())?;
             init::run(Path::new("."), sources, server, models).await?
         }
         Commands::Init {
-            watch: Watch::Mac { provider, model },
+            watch: Written::Mac(Mac { provider, model }),
         } => {
             let models = model.as_deref().map(init::models).transpose()?;
             mac::run(Path::new("."), provider, models).await?
@@ -483,12 +510,12 @@ async fn main() -> Result<()> {
 
         Commands::Watch {
             watch:
-                Some(Watch::Cloud {
+                Some(Watch::Cloud(Cloud {
                     sources,
                     local,
                     provider,
                     model,
-                }),
+                })),
             no_notify,
             keychain,
             ..
@@ -502,11 +529,17 @@ async fn main() -> Result<()> {
             watch::cloud(sources, server, models, no_notify).await?
         }
         Commands::Watch {
-            watch: Some(Watch::Mac { provider, model }),
+            watch: Some(Watch::Mac(Mac { provider, model })),
             no_notify,
             keychain,
             ..
         } => {
+            // launchd names the job it starts, and a terminal names none
+            if std::env::var("XPC_SERVICE_NAME").ok().as_deref() != Some(service::WATCH_LABEL) {
+                anyhow::bail!(
+                    "a Mac is watched in the background: `tangent up` starts it (`tangent up --headless` without the menu bar), and `tangent status --follow` says what it finds as it finds it"
+                );
+            }
             if keychain {
                 service::load_keychain_env(&watch::data_dir("mac")?)?;
             }
@@ -529,7 +562,7 @@ async fn main() -> Result<()> {
             }
             // clap shows the help when neither is given.
             let Some(config) = config else {
-                anyhow::bail!("watch cloud, watch mac, or watch --config <FILE>");
+                anyhow::bail!("watch cloud, or watch --config <FILE>");
             };
             watch::config(config, once, no_notify).await?
         }

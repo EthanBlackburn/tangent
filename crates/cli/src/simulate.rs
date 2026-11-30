@@ -1,5 +1,5 @@
 //! `tangent simulate`: an attack, run for real on this Mac while
-//! `tangent watch mac` is watching, so its owner sees an alert and a review
+//! the watch `tangent up` started is watching, so its owner sees an alert and a review
 //! without waiting for a real one.
 //!
 //! There are two, and each is named when the command is run. `credentials`
@@ -251,7 +251,7 @@ fn named(pick: &str) -> Option<&'static Attack> {
 /// Away from a terminal there is nobody to ask, so the list is the answer.
 fn asked() -> Result<Option<&'static Attack>> {
     println!(
-        "tangent simulate runs an attack for real on this Mac, safely, for `tangent watch mac` to catch.\n\n{}",
+        "tangent simulate runs an attack for real on this Mac, safely, for the watch `tangent up` started to catch.\n\n{}",
         list()
     );
     if !std::io::stdin().is_terminal() {
@@ -293,7 +293,7 @@ fn agreed(at: IpAddr) -> Result<bool> {
 pub fn run(attack: Option<String>) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!(
-            "tangent simulate is what `tangent watch mac` is shown catching, and this is not a Mac"
+            "tangent simulate is what the watch `tangent up` starts is shown catching, and this is not a Mac"
         );
     }
     let attack = match attack {
@@ -339,8 +339,9 @@ pub fn run(attack: Option<String>) -> Result<()> {
     drop(root);
     println!(
         "\nAll five steps ran, and the project is removed.\n\
-         `tangent watch mac` says what it makes of it in its own terminal: flagged in about half\n\
-         a minute, and reviewed in the half minute or so after that."
+         The watch says what it makes of it in a notification, in the app, and in a terminal\n\
+         with `tangent status --follow`: flagged in about half a minute, and reviewed in the\n\
+         half minute or so after that."
     );
     Ok(())
 }

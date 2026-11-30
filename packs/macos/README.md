@@ -403,7 +403,7 @@ The alert goes on with its review, with the SQL it ran, the files it read and th
 tokens it took; examples/macos writes them to `reviews.ndjson`. `steps` is
 how the review went, a turn each: the reasoning the model showed
 (`thinking`), what it said, and each query or file it asked for with the
-start of what came back. While a review runs, `tangent watch mac` writes the
+start of what came back. While a review runs, the watch `tangent up` starts writes the
 same turns as they happen to `agent.ndjson`, which the app shows under an
 alert being reviewed.
 

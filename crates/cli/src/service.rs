@@ -10,7 +10,7 @@
 //!   The copy in `/Applications` is never run as root: an administrator's
 //!   programs can replace what is there without a password.
 //! - `~/Library/LaunchAgents/com.ethanblackburn.tangent.watch.plist` (user):
-//!   runs `tangent watch mac` unprivileged, connecting to the daemon sockets
+//!   runs the watch (`tangent watch mac`, which only launchd may start) unprivileged, connecting to the daemon sockets
 //!   with zero sudo prompts.
 //! - `~/Library/LaunchAgents/com.ethanblackburn.tangent.app.plist` (user Aqua):
 //!   runs `/Applications/Tangent.app/Contents/MacOS/tangent-sensor menubar`.
@@ -322,7 +322,7 @@ pub async fn up(
                 }
             }
         }
-        // As `tangent watch mac` asks it: a variable the file has a fallback
+        // As the watch asks it: a variable the file has a fallback
         // for, as Bedrock's profile has `default`, is not missing.
         let missing = watch::unset(&mac.config(), &mac.needs(), |name| {
             available
