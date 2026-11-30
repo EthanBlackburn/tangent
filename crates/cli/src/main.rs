@@ -301,6 +301,11 @@ enum Commands {
         /// them. `agent`: a script takes over the project's AI coding
         /// agent. With neither, the two are listed and you pick one
         attack: Option<String>,
+        /// For a program that asks in the terminal's place, as Tangent's
+        /// app does: the attack's steps as a JSON line, then nothing until
+        /// `run` is written to its input, then a line as each step is done
+        #[arg(long)]
+        json: bool,
     },
 
     /// The model that runs on this machine with `--local`
@@ -568,7 +573,7 @@ async fn main() -> Result<()> {
             json,
         } => report::run(&last, program.as_deref(), json).await?,
 
-        Commands::Simulate { attack } => simulate::run(attack)?,
+        Commands::Simulate { attack, json } => simulate::run(attack, json)?,
 
         Commands::Model {
             command: ModelCommand::Fetch,
