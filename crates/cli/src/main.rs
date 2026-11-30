@@ -250,7 +250,10 @@ enum Commands {
         /// alone starts what the last one named.
         #[arg(long, value_enum, conflicts_with = "local")]
         provider: Option<init::Provider>,
-        /// Switch back to local Inkling 2 Mini on Apple Silicon (32 GB+ RAM).
+        /// Inkling 2 Mini on this Mac, so no record leaves it (Apple
+        /// Silicon, 32 GB of memory or more). `tangent up` alone starts it
+        /// on a Mac with 64 GB or more; with less, pass this to run it
+        /// anyway (it may not keep up). The choice is remembered
         #[arg(long)]
         local: bool,
         /// Other models than the provider's pair, by the exact name each

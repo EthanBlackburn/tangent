@@ -31,7 +31,7 @@ install-success-msg = """
 
 tangent is installed. Start with one of:
 
-    tangent up             this Mac, judged by a model that runs on it
+    tangent up             this Mac: what each program runs, opens and connects to
     tangent watch cloud    AWS, GitHub, Okta, Google Workspace, Supabase
     tangent --help         everything else"""
 # Every binary attested with GitHub's artifact attestations

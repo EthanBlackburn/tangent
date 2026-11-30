@@ -818,6 +818,13 @@ pub fn names<T: clap::ValueEnum>(sep: &str) -> String {
 /// The memory under which tangent does not start Inkling, in GiB.
 const INKLING_MEMORY: u64 = 32;
 
+/// The memory from which `tangent up` starts Inkling for whoever names
+/// nobody to judge, in GiB. Under it Inkling still fits, down to
+/// [`INKLING_MEMORY`], and is started when it is asked for with `--local`:
+/// on a Mac with 36 GB it held two thirds of the memory and fell behind
+/// what the Mac did.
+const INKLING_UNASKED: u64 = 64;
+
 /// The pair `tangent init cloud`'s flags name, and the models named with
 /// it. `--provider` is that provider's pair as it was measured, or with
 /// `--model` its models by name; `--local` is Inkling on a server tangent
@@ -1020,6 +1027,25 @@ fn unfit(memory: Option<u64>) -> Option<String> {
     let memory = memory.filter(|gib| *gib < INKLING_MEMORY)?;
     Some(format!(
         "this Mac has {memory} GB of memory, and Inkling 2 Mini needs {INKLING_MEMORY}"
+    ))
+}
+
+/// Why Inkling is not what a `tangent up` that names nobody starts on this
+/// Mac, where it would have to be asked for: a Mac it fits in, with less
+/// memory than [`INKLING_UNASKED`].
+pub fn inkling_is_asked_for() -> Option<String> {
+    asked_for(memory_gib())
+}
+
+/// [`inkling_is_asked_for`] for a machine with `memory` GiB, or one that
+/// does not say.
+fn asked_for(memory: Option<u64>) -> Option<String> {
+    if unfit(memory).is_some() {
+        return None;
+    }
+    let memory = memory.filter(|gib| *gib < INKLING_UNASKED)?;
+    Some(format!(
+        "this Mac has {memory} GB of memory, and the local model (Inkling 2 Mini) runs by default only with {INKLING_UNASKED} GB or more"
     ))
 }
 
@@ -1452,6 +1478,24 @@ pub(crate) mod tests {
         assert_eq!(unfit(Some(INKLING_MEMORY)), None);
         assert_eq!(unfit(Some(64)), None);
         assert_eq!(unfit(None), None);
+    }
+
+    /// A Mac that Inkling fits in, with less memory than it is started
+    /// unasked on, is one where it has to be asked for. A Mac it does not
+    /// fit in has its own reason, and one that does not say its memory is
+    /// taken at its word.
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn inkling_is_asked_for_under_what_it_is_started_on() {
+        assert_eq!(
+            asked_for(Some(36)).as_deref(),
+            Some("this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more")
+        );
+        assert!(asked_for(Some(INKLING_MEMORY)).is_some());
+        assert!(asked_for(Some(INKLING_UNASKED - 1)).is_some());
+        assert_eq!(asked_for(Some(INKLING_UNASKED)), None);
+        assert_eq!(asked_for(Some(16)), None);
+        assert_eq!(asked_for(None), None);
     }
 
     /// `--provider` is that provider's pair, or with `--model` its models

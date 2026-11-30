@@ -134,7 +134,7 @@ It watches the Mac it runs on, in the background: what each program runs, opens 
 
 | | judges and reviews | where your records go | it needs |
 |---|---|---|---|
-| alone | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | Apple Silicon with 32 GB of memory or more; the model (20 GB) is downloaded first, after asking. On another Mac tangent stops before it downloads anything and lists the command for each provider, with whether its key is in your environment already: it does not send your records to a hosted model unasked |
+| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | Apple Silicon with 64 GB of memory or more, or with 32 and `--local`: under 64 it may not keep up with a busy Mac, so `tangent up` alone asks you to choose a model the first time, and remembers the choice. The model (20 GB) is downloaded first, after asking. On another Mac tangent stops before it downloads anything and lists the command for each provider, with whether its key is in your environment already: it does not send your records to a hosted model unasked |
 | `--provider anthropic` | Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews, through Anthropic's API | each session's summary is sent there, with its command lines, its paths and your prompts; a review sends the records it queries and the files it reads | `ANTHROPIC_API_KEY` |
 | `--provider bedrock` | the same two on Amazon Bedrock | the same, to Bedrock | an AWS profile with Bedrock access to both models in the US regions (`AWS_PROFILE`, or `default`) |
 | `--provider openai` | GPT-6 Luna judges, GPT-6.1 Terra reviews, through OpenAI's API. Not measured on the recorded Mac attacks | the same, to OpenAI | `OPENAI_API_KEY` |
