@@ -2319,6 +2319,8 @@ private struct ProviderSettingsRow: View {
     @ObservedObject var store: TangentStore
     let choice: ModelChoice
     @State private var hovered = false
+    /// Whether this row has put the hand pointer up, to take it down once.
+    @State private var pointing = false
 
     /// A choice that cannot run on this Mac and has nothing to set that
     /// would let it (Inkling without the memory): shown, and greyed out.
@@ -2415,16 +2417,36 @@ private struct ProviderSettingsRow: View {
                 ? Theme.selection
                 : (hovered && !unavailable ? Theme.selection.opacity(0.45) : Color.clear)
         )
-        .onHover { hovered = $0 }
         // The row is the choice: clicking one that can start starts it,
-        // and one that waits for a key asks for the key.
+        // and one that waits for a key asks for the key. The pointer is a
+        // hand over a row a click does something to.
+        .onHover { inside in
+            hovered = inside
+            let point = inside && selectable
+            if point != pointing {
+                pointing = point
+                if point { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        }
+        .onDisappear {
+            if pointing {
+                pointing = false
+                NSCursor.pop()
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { select() }
         .accessibilityAddTraits(.isButton)
     }
 
+    /// Whether a click on the row does something: it is not the one in
+    /// use, and it can start or has a key to ask for.
+    private var selectable: Bool {
+        store.busyAction == nil && !choice.current && (choice.ready || !choice.envVars.isEmpty)
+    }
+
     private func select() {
-        guard store.busyAction == nil, !choice.current else { return }
+        guard selectable else { return }
         if choice.ready {
             store.onRunCLI?(choice.args, "Switching…")
         } else if !choice.envVars.isEmpty {
