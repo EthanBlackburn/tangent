@@ -633,16 +633,31 @@ fn health_lines(
     (lines.iter().all(|(_, _, wrong)| !wrong), lines)
 }
 
+/// Whether the sensor is connected, for `tangent health`. A watch that runs
+/// says so itself: it is `watching` once its sensor has started, and ends
+/// when the sensor does. The daemon serves one connection and ends the one
+/// it has for a new one, so `probe`, which connects, would take the sensor
+/// from that watch, which then stops and is started again by launchd. It
+/// is only asked when no watch runs.
+fn sensor_connected(running: Option<&status::Snapshot>, probe: impl FnOnce() -> bool) -> bool {
+    match running {
+        Some(watch) => watch.state == "watching",
+        None => probe(),
+    }
+}
+
 /// `tangent health`: says whether the Mac's watch is working and how fast,
 /// and whether all of it is well.
 pub fn health(as_json: bool) -> Result<bool> {
     let dir = watch::data_dir("mac")?;
     let snap = status::read(&dir);
-    let sensor = listening(&tangent_shared::sensor::es_socket(
-        &tangent_shared::sensor::daemon_dir(),
-    ));
     let alive = snap.as_ref().is_some_and(|s| {
         (s.state == "watching" || s.state == "starting") && s.pid.is_some_and(pid_alive)
+    });
+    let sensor = sensor_connected(snap.as_ref().filter(|_| alive), || {
+        listening(&tangent_shared::sensor::es_socket(
+            &tangent_shared::sensor::daemon_dir(),
+        ))
     });
     let (healthy, lines) = health_lines(snap.as_ref(), alive, sensor);
     if as_json {
@@ -1438,6 +1453,21 @@ mod tests {
         let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
         assert_eq!(said("Cost per day"), "measuring, ready in about 4 min");
         assert_eq!(said("Cost per activity"), "measuring, ready in about 4 min");
+    }
+
+    /// The sensor's socket is not connected to while a watch runs: the
+    /// daemon would end the watch's connection for it.
+    #[test]
+    fn a_running_watch_is_not_probed_for_its_sensor() {
+        let snap = |state: &str| {
+            status::Snapshot::from_json(&json!({"state": state, "pid": 1})).unwrap()
+        };
+        let never = || -> bool { panic!("the socket was connected to while a watch runs") };
+        assert!(sensor_connected(Some(&snap("watching")), never));
+        assert!(!sensor_connected(Some(&snap("starting")), never));
+        // with no watch running the socket is asked
+        assert!(sensor_connected(None, || true));
+        assert!(!sensor_connected(None, || false));
     }
 
     #[test]
