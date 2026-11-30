@@ -179,6 +179,12 @@ lazy_static::lazy_static! {
     pub static ref CONSUMER_OBJECTS_TOTAL: IntCounter =
         register_int_counter!("tangent_consumer_objects_total", "Objects consumed (raw input)").unwrap();
 
+    pub static ref SENSOR_DROPPED_TOTAL: IntCounter = register_int_counter!(
+        "tangent_sensor_dropped_total",
+        "Events the kernel dropped before a macos source's sensor took them"
+    )
+    .unwrap();
+
     pub static ref WAL_SEALED_BYTES_TOTAL: IntCounter =
         register_int_counter!("tangent_wal_sealed_bytes_total", "Bytes sealed to WAL files").unwrap();
 

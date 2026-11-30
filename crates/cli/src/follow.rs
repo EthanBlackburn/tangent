@@ -465,6 +465,8 @@ pub struct Follow {
     began: Instant,
     /// What the models were asked and what it cost, by the hour.
     ledger: status::Ledger,
+    /// The last minute's records read and sessions judged, for their rates.
+    rates: status::Rates,
     /// The run's cost, tokens and sessions checked as last added to it.
     counted: (f64, f64, f64),
     /// The same for the alerts the review being read settles.
@@ -519,6 +521,7 @@ impl Follow {
             reviewed: Vec::new(),
             began: Instant::now(),
             ledger: status::Ledger::open(dir),
+            rates: status::Rates::default(),
             counted: (0.0, 0.0, 0.0),
             settled: Vec::new(),
             judge_auth: None,
@@ -744,10 +747,22 @@ impl Follow {
                 status::percentiles(&tangent_runtime::inference_recent("judge")),
                 status::percentiles(&self.reviewed),
             );
-            status.set_underway(status::underway(
-                &tangent_runtime::underway::underway(),
+            let held = tangent_runtime::underway::underway();
+            status.set_underway(status::underway(&held, "macos_sessions", "judge"));
+            let dropped = tangent_runtime::SENSOR_DROPPED_TOTAL.get();
+            self.rates.add(
+                Instant::now(),
+                tangent_runtime::CONSUMER_OBJECTS_TOTAL.get(),
+                self.judged,
+                dropped,
+            );
+            status.set_flow(status::flow(
+                &held,
                 "macos_sessions",
                 "judge",
+                std::time::SystemTime::now(),
+                self.rates.per_minute(),
+                dropped,
             ));
             let alerts = std::mem::take(&mut self.new_alerts);
             status.update(self.judged, self.flagged, self.pending.len() as u64, alerts);
@@ -755,6 +770,7 @@ impl Follow {
             status.set_auth_error(self.review_auth.clone().or_else(|| self.judge_auth.clone()));
             if std::mem::take(&mut self.judge_answered) {
                 status.set_refused(None);
+                status.set_down(None);
             }
         } else {
             self.new_alerts.clear();

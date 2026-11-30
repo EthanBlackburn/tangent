@@ -221,6 +221,7 @@ impl Again {
                     }),
                     saved: true,
                     tries: saved.tries,
+                    waiting: None,
                 };
                 let queues: Vec<_> = again.queues.iter().filter_map(|q| q.upgrade()).collect();
                 let start = again.rr.fetch_add(1, Ordering::Relaxed);
@@ -562,7 +563,9 @@ impl Worker {
     /// A group through the node its walk starts at, and on through the DAG
     /// from there: a closed group through its plugin, on the plugin's own
     /// workers, or records a stop saved through the node they waited for.
-    async fn walk_group(&mut self, g: Group, _done: Done) -> Result<()> {
+    async fn walk_group(&mut self, mut g: Group, _done: Done) -> Result<()> {
+        // told as waiting until this walk is over, however it ends
+        let _waiting = g.waiting.take();
         let out = match &g.node {
             NodeRef::Plugin { name } => {
                 let mut taken = vec![false; g.records.len()];
@@ -1581,6 +1584,7 @@ mod tests {
             done: done.clone() as Arc<dyn Ack>,
             saved: false,
             tries: 0,
+            waiting: None,
         };
         groups_tx
             .send((group, Done(router.in_flight_counter(), 1)))
@@ -1886,6 +1890,7 @@ mod tests {
                 }),
                 saved: true,
                 tries,
+                waiting: None,
             };
             groups_tx.send((group, done)).await.ok().unwrap();
         }
