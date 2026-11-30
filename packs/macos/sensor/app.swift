@@ -698,6 +698,10 @@ final class TangentStore: ObservableObject {
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
+    /// Tangent is installed and nobody has been picked to judge: `tangent
+    /// up` named none, on a Mac where the model here is not started
+    /// unasked. Nothing is watched until one is picked, here.
+    var nobodyJudges: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
     var needsFda: Bool { status?.needsFda ?? false }
     /// What is wrong with a running watch's models apart from their
     /// credentials: the judge's is down, or is not keeping up.
@@ -1022,6 +1026,8 @@ private struct SidebarColumn: View {
                     Button {
                         if store.isAlive {
                             store.onRunCLI?(["down"], "Pausing…")
+                        } else if store.nobodyJudges {
+                            store.selectedTab = .models
                         } else {
                             store.onRunCLI?(["up"], "Starting…")
                         }
@@ -1029,7 +1035,7 @@ private struct SidebarColumn: View {
                         HStack(spacing: 5) {
                             Image(systemName: store.isAlive ? "pause.fill" : "play.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(store.isAlive ? "Pause" : "Resume")
+                            Text(store.isAlive ? "Pause" : (store.nobodyJudges ? "Choose" : "Resume"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundColor(Theme.ink)
@@ -1102,6 +1108,7 @@ private struct SidebarColumn: View {
         if store.needsFda || store.authError != nil { return Theme.amber }
         if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
+        if store.nobodyJudges { return Theme.amber }
         return Theme.inkTertiary
     }
 
@@ -1113,6 +1120,7 @@ private struct SidebarColumn: View {
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
+        if store.nobodyJudges { return "Not watching yet" }
         return "Paused"
     }
 }
@@ -1454,10 +1462,10 @@ private struct ModelsSidebarSummary: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 } else {
-                    Text("Watcher paused")
+                    Text(store.nobodyJudges ? "Not watching yet" : "Watcher paused")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
-                    Text("Zero CPU while paused")
+                    Text(store.nobodyJudges ? "Pick who judges in Models & Keys" : "Zero CPU while paused")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                 }
@@ -2244,6 +2252,30 @@ private struct ModelsAndKeysStage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if store.nobodyJudges {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.amber)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Nobody judges this Mac yet")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Theme.ink)
+                            Text("Tangent is installed and is not watching. Pick who judges below: a provider is sent each session's summary, and the model on this Mac sends nothing. Watching starts when you do.")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(Theme.inkSecondary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.amber.opacity(0.10))
+                    .cornerRadius(9)
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.amber.opacity(0.35), lineWidth: 1))
+                }
+
                 // Single clean grouped list container (Linear / Raycast settings feel)
                 VStack(spacing: 0) {
                     ForEach(Array(store.choices.enumerated()), id: \.element.id) { idx, choice in
@@ -2408,7 +2440,8 @@ private struct ProviderSettingsRow: View {
     private var statusLine: some View {
         if choice.provider == "local" {
             if choice.ready {
-                Text("Runs locally via Ollama — nothing leaves your Mac")
+                // where it fits and may not keep up, it says so
+                Text(["Runs locally via Ollama — nothing leaves your Mac", choice.note].compactMap { $0 }.joined(separator: ". "))
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.inkTertiary)
             } else {
