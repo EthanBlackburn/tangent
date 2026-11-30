@@ -182,6 +182,8 @@ One program's own report, by the name the rankings give it: the same jewels unde
 
 It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints either for a program.
 
+Tangent's app shows the rankings under This Mac, the files a jewel's name stands for when it is pointed at, and a program's own report when its row is clicked.
+
 ### See it catch something: `tangent simulate`
 
 ```bash
