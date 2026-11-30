@@ -684,6 +684,14 @@ final class TangentStore: ObservableObject {
 
     var isAlive: Bool { status?.isAlive ?? false }
     var needsFda: Bool { status?.needsFda ?? false }
+    /// What is wrong with a running watch's models apart from their
+    /// credentials: the judge's is down, or is not keeping up.
+    var modelsTrouble: (short: String, why: String)? { isAlive ? status?.modelsTrouble : nil }
+    /// What is wrong with a running watch's sensor while it is connected:
+    /// the kernel is dropping events.
+    var sensorTrouble: (short: String, why: String)? { isAlive ? status?.sensorTrouble : nil }
+    /// What the status beside the name says of the two: the models' first.
+    var trouble: (short: String, why: String)? { modelsTrouble ?? sensorTrouble }
     var authError: String? {
         guard isAlive, let err = status?.authError, !err.isEmpty else { return nil }
         return err
@@ -942,8 +950,9 @@ private struct SidebarColumn: View {
                         SidebarNavButton(
                             title: "Health",
                             symbol: "heart.text.square",
-                            badgeCount: store.needsFda || (store.isAlive && !sensorConnected()) ? 1 : 0,
-                            badgeColor: Theme.amber,
+                            badgeCount: store.trouble != nil || store.needsFda
+                                || (store.isAlive && !sensorConnected()) ? 1 : 0,
+                            badgeColor: store.trouble != nil ? Theme.crimson : Theme.amber,
                             isSelected: store.selectedTab == .health,
                             shortcutKey: "3"
                         ) {
@@ -1027,7 +1036,7 @@ private struct SidebarColumn: View {
     private var liveStatusPill: some View {
         HStack(spacing: 6) {
             ZStack {
-                if store.isAlive && !store.needsFda && store.authError == nil {
+                if store.isAlive && !store.needsFda && store.authError == nil && store.trouble == nil {
                     Circle()
                         .fill(statusColor.opacity(pulse ? 0.12 : 0.30))
                         .frame(width: pulse ? 14 : 10, height: pulse ? 14 : 10)
@@ -1052,6 +1061,7 @@ private struct SidebarColumn: View {
     private var statusColor: Color {
         if store.busyAction != nil { return Theme.amber }
         if store.needsFda || store.authError != nil { return Theme.amber }
+        if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
         return Theme.inkTertiary
     }
@@ -1060,6 +1070,7 @@ private struct SidebarColumn: View {
         if let busy = store.busyAction { return busy }
         if store.needsFda { return "Needs access" }
         if let err = store.authError { return AuthProblem(err).short }
+        if let trouble = store.trouble { return trouble.short }
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
@@ -2023,19 +2034,47 @@ private struct HealthStage: View {
                     .foregroundColor(Theme.ink)
 
                 group("Running") {
-                    row("Watcher", alive ? "Watching" : "Paused", alive ? Theme.emerald : Theme.inkTertiary)
+                    // each is healthy or it is not, and says why
+                    if alive {
+                        health("Watcher", nil)
+                    } else if s?.state == "error" {
+                        health("Watcher", "Stopped: \(s?.error ?? "unknown error")")
+                    } else {
+                        health("Watcher", "Paused: nothing is being watched", Theme.inkTertiary)
+                    }
                     if alive, let since = s?.startedAt.flatMap(ISO8601DateFormatter.flexible) {
                         row("Since", since.formatted(date: .abbreviated, time: .shortened))
                     }
-                    row("Sensor", sensorConnected() ? "Connected" : "Not connected",
-                        sensorConnected() ? Theme.emerald : Theme.amber)
+                    if !sensorConnected() {
+                        health("Sensor", "Not connected: the watcher has nothing to read")
+                    } else if let trouble = store.sensorTrouble {
+                        health("Sensor", trouble.why, Theme.crimson)
+                    } else {
+                        health("Sensor", nil)
+                    }
                     if store.needsFda {
                         row("Full Disk Access", "Needed", Theme.amber)
                     }
                     if let err = store.authError {
-                        row("Models", AuthProblem(err).short, Theme.amber)
+                        health("Models", AuthProblem(err).short)
+                    } else if let trouble = store.modelsTrouble {
+                        health("Models", trouble.why, Theme.crimson)
                     } else if alive {
-                        row("Models", "Answering", Theme.emerald)
+                        health("Models", nil)
+                    }
+                }
+
+                if alive, let s {
+                    group("Keeping up · the last minute") {
+                        row("Log input", s.recordsPerMinute.map { "\(aMinute($0)) records/min" } ?? "Measuring")
+                        row("Dropped by the kernel",
+                            s.droppedPerMinute.map { $0 > 0 ? "\(aMinute($0)) events/min" : "None" } ?? "Measuring",
+                            (s.droppedPerMinute ?? 0) > 0 ? Theme.crimson : nil)
+                        row("Judged", s.judgedPerMinute.map { "\(aMinute($0)) sessions/min" } ?? "Measuring")
+                        row("Waiting for the judge",
+                            s.waiting == 0 ? "None"
+                                : "\(s.waiting) session\(s.waiting == 1 ? "" : "s")  ·  oldest \(spokenSeconds(Double(s.behindSeconds)))",
+                            s.behind ? Theme.crimson : nil)
                     }
                 }
 
@@ -2100,21 +2139,40 @@ private struct HealthStage: View {
         }
     }
 
-    private func row(_ name: String, _ value: String, _ dot: Color? = nil) -> some View {
-        HStack(spacing: 8) {
-            Text(name)
-                .foregroundColor(Theme.inkSecondary)
-            Spacer()
-            if let dot {
-                Circle().fill(dot).frame(width: 7, height: 7)
+    private func row(_ name: String, _ value: String, _ dot: Color? = nil, why: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(name)
+                    .foregroundColor(Theme.inkSecondary)
+                Spacer()
+                if let dot {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+                Text(value)
+                    .foregroundColor(Theme.ink)
+                    .monospacedDigit()
             }
-            Text(value)
-                .foregroundColor(Theme.ink)
-                .monospacedDigit()
+            if let why {
+                Text(why)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
         .font(.system(size: 13))
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    /// A part of the watch, healthy or not: `trouble` is why it is not.
+    private func health(_ name: String, _ trouble: String?, _ color: Color = Theme.amber) -> some View {
+        row(name, trouble == nil ? "Healthy" : "Not healthy", trouble == nil ? Theme.emerald : color, why: trouble)
+    }
+
+    /// A rate a minute: a whole number once it is a hundred.
+    private func aMinute(_ n: Double) -> String {
+        n >= 100 ? counted(n) : String(format: "%.1f", n)
     }
 
     private func link(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {

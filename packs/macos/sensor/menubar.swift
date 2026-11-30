@@ -102,6 +102,51 @@ struct WatchStatus {
     let grouping: Int
     let judging: Int
     let underway: [UnderwaySession]
+    /// How much comes in and whether the judge keeps up with it, as the
+    /// watcher works it out (`flow` in status.rs): the records read and the
+    /// sessions judged, each a minute, nil until there is a rate; how many
+    /// sessions have closed and are not judged, and how long ago the oldest
+    /// of them closed; and whether that is too long.
+    let recordsPerMinute: Double?
+    let judgedPerMinute: Double?
+    let waiting: Int
+    let behindSeconds: Int
+    let behind: Bool
+    /// The events the kernel dropped because the sensor's reader was too
+    /// slow to take them, which are in no session: a minute over the last
+    /// minute, nil until there is a rate, and in all this run.
+    let droppedPerMinute: Double?
+    let dropped: Int
+    /// Why the judge's model does not answer, while it is down.
+    let modelDown: String?
+
+    /// What is wrong with a sensor that is connected: events are being
+    /// dropped. Two words for the status pill, and why. Nil when none are.
+    var sensorTrouble: (short: String, why: String)? {
+        guard let droppedPerMinute, droppedPerMinute > 0 else { return nil }
+        return (
+            "Dropping events",
+            "Dropping events: \(counted(droppedPerMinute)) in the last minute, \(counted(Double(dropped))) in this run"
+        )
+    }
+
+    /// How many sessions wait for the judge and for how long, in words.
+    var withTheJudge: String {
+        "\(waiting) session\(waiting == 1 ? "" : "s") waiting for the judge, the oldest for \(spokenSeconds(Double(behindSeconds)))"
+    }
+
+    /// What is wrong with the models when it is not their credentials: the
+    /// judge's is down, or answers slower than sessions come in. Two words
+    /// for the status pill, and why. Nil when neither.
+    var modelsTrouble: (short: String, why: String)? {
+        if let modelDown, !modelDown.isEmpty {
+            return ("Model down", "Not responding: \(modelDown)")
+        }
+        if behind {
+            return ("Falling behind", "Not keeping up: \(withTheJudge)")
+        }
+        return nil
+    }
 
     /// True if the watch process is actually alive right now.
     var isAlive: Bool {
@@ -125,6 +170,7 @@ struct WatchStatus {
         let n = { (k: String) in dict[k] as? Int ?? 0 }
         let recent = (dict["recent_alerts"] as? [[String: Any]] ?? []).compactMap(AlertItem.parse)
         let pidVal = (dict["pid"] as? Int).map { Int32($0) }
+        let flow = dict["flow"] as? [String: Any] ?? [:]
         return WatchStatus(
             state: s("state"),
             pid: pidVal,
@@ -155,7 +201,15 @@ struct WatchStatus {
             grouping: (dict["underway"] as? [String: Any])?["grouping"] as? Int ?? 0,
             judging: (dict["underway"] as? [String: Any])?["judging"] as? Int ?? 0,
             underway: ((dict["underway"] as? [String: Any])?["sessions"] as? [[String: Any]] ?? [])
-                .compactMap(UnderwaySession.parse)
+                .compactMap(UnderwaySession.parse),
+            recordsPerMinute: (flow["records_per_minute"] as? NSNumber)?.doubleValue,
+            judgedPerMinute: (flow["judged_per_minute"] as? NSNumber)?.doubleValue,
+            waiting: flow["waiting"] as? Int ?? 0,
+            behindSeconds: flow["behind_seconds"] as? Int ?? 0,
+            behind: flow["behind"] as? Bool ?? false,
+            droppedPerMinute: (flow["dropped_per_minute"] as? NSNumber)?.doubleValue,
+            dropped: flow["dropped"] as? Int ?? 0,
+            modelDown: dict["model_down"] as? String
         )
     }
 }
@@ -484,6 +538,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let hasAuthErr = activeAuthError != nil
         let hasError = (status?.state == "error") && !alive
         let unread = unacknowledgedAlerts
+        // a judge that is down or behind, or a sensor that drops events,
+        // while the watch runs
+        let trouble = alive ? (status?.modelsTrouble ?? status?.sensorTrouble) : nil
 
         button.appearsDisabled = !alive && unread.isEmpty && !needsFda && !hasError && !hasAuthErr
 
@@ -500,6 +557,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             } else {
                 button.toolTip = "Tangent — Attention needed"
             }
+        } else if let trouble {
+            dotColor = .systemOrange
+            button.toolTip = "Tangent — \(trouble.why)"
         } else if alive {
             dotColor = nil
             let count = status?.checked ?? 0
