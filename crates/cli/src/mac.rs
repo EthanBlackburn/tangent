@@ -384,10 +384,10 @@ fn ask(why: &str, command: &str, set: impl Fn(&str) -> bool) -> String {
     let mut ways = init::providers(command, set);
     ways.push((
         format!("{command} --local"),
-        "Inkling 2 Mini on this Mac: no record leaves it, and it may not keep up".to_string(),
+        "Inkling 2 Mini on this Mac: nothing leaves it, but it may not keep up".to_string(),
     ));
     format!(
-        "{why}.\nSay who judges this Mac:\n\n{}\n\n{SENT}",
+        "{why}.\nChoose a model for this Mac:\n\n{}\n\n{SENT}",
         init::table(&ways)
     )
 }
@@ -631,12 +631,12 @@ mod tests {
     /// provider's and, last, the one that asks for Inkling.
     #[test]
     fn a_mac_where_inkling_is_asked_for_is_given_its_command_too() {
-        let why = "this Mac has 36 GB of memory, and with under 64 Inkling 2 Mini is started only when it is asked for";
+        let why = "this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more";
         let said = ask(why, "tangent up", |var| var == "OPENAI_API_KEY");
         assert!(
             said.starts_with(
-                "this Mac has 36 GB of memory, and with under 64 Inkling 2 Mini is started only when it is asked for.\n\
-                 Say who judges this Mac:\n\n\
+                "this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more.\n\
+                 Choose a model for this Mac:\n\n\
                  \x20 tangent up --provider openai "
             ),
             "{said}"
@@ -645,7 +645,7 @@ mod tests {
             said.contains("\n  tangent up --local "),
             "{said}"
         );
-        assert!(said.contains("Inkling 2 Mini on this Mac: no record leaves it, and it may not keep up"));
+        assert!(said.contains("Inkling 2 Mini on this Mac: nothing leaves it, but it may not keep up"));
         assert!(said.contains("Each session's summary is sent to the one you pick"));
     }
 

@@ -1045,7 +1045,7 @@ fn asked_for(memory: Option<u64>) -> Option<String> {
     }
     let memory = memory.filter(|gib| *gib < INKLING_UNASKED)?;
     Some(format!(
-        "this Mac has {memory} GB of memory, and with under {INKLING_UNASKED} Inkling 2 Mini is started only when it is asked for"
+        "this Mac has {memory} GB of memory, and the local model (Inkling 2 Mini) runs by default only with {INKLING_UNASKED} GB or more"
     ))
 }
 
@@ -1489,7 +1489,7 @@ pub(crate) mod tests {
     fn inkling_is_asked_for_under_what_it_is_started_on() {
         assert_eq!(
             asked_for(Some(36)).as_deref(),
-            Some("this Mac has 36 GB of memory, and with under 64 Inkling 2 Mini is started only when it is asked for")
+            Some("this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more")
         );
         assert!(asked_for(Some(INKLING_MEMORY)).is_some());
         assert!(asked_for(Some(INKLING_UNASKED - 1)).is_some());
