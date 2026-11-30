@@ -633,17 +633,25 @@ fn health_lines(
     (lines.iter().all(|(_, _, wrong)| !wrong), lines)
 }
 
+/// Whether the watch has its sensor, for `tangent health`, from what the
+/// watch says of itself: it is `watching` once its sensor has started, and
+/// ends when the sensor does. `tangent health` reads, and connects to
+/// nothing. The daemon serves one connection and ends the one it has for a
+/// new one, so asking the socket took the sensor from the watch, which then
+/// stopped and was started again by launchd.
+fn has_its_sensor(running: Option<&status::Snapshot>) -> bool {
+    running.is_some_and(|watch| watch.state == "watching")
+}
+
 /// `tangent health`: says whether the Mac's watch is working and how fast,
 /// and whether all of it is well.
 pub fn health(as_json: bool) -> Result<bool> {
     let dir = watch::data_dir("mac")?;
     let snap = status::read(&dir);
-    let sensor = listening(&tangent_shared::sensor::es_socket(
-        &tangent_shared::sensor::daemon_dir(),
-    ));
     let alive = snap.as_ref().is_some_and(|s| {
         (s.state == "watching" || s.state == "starting") && s.pid.is_some_and(pid_alive)
     });
+    let sensor = has_its_sensor(snap.as_ref().filter(|_| alive));
     let (healthy, lines) = health_lines(snap.as_ref(), alive, sensor);
     if as_json {
         let spread = |of: Option<(f64, f64)>| of.map(|(p50, p95)| json!({"p50": p50, "p95": p95}));
@@ -1438,6 +1446,18 @@ mod tests {
         let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
         assert_eq!(said("Cost per day"), "measuring, ready in about 4 min");
         assert_eq!(said("Cost per activity"), "measuring, ready in about 4 min");
+    }
+
+    /// A watch has its sensor once it is watching, and no watch has none:
+    /// said from the watch's own status, with nothing connected to.
+    #[test]
+    fn a_watch_says_whether_it_has_its_sensor() {
+        let snap = |state: &str| {
+            status::Snapshot::from_json(&json!({"state": state, "pid": 1})).unwrap()
+        };
+        assert!(has_its_sensor(Some(&snap("watching"))));
+        assert!(!has_its_sensor(Some(&snap("starting"))));
+        assert!(!has_its_sensor(None));
     }
 
     #[test]
