@@ -373,11 +373,14 @@ const SENT: &str = "Each session's summary is sent to the one you pick, with its
      Measured on the recorded Mac attacks: Claude Haiku 5.5 and Sonnet 5.5 (anthropic, bedrock). Not yet: openai's and openrouter's models.";
 
 /// What `tangent up` says to whoever has named nobody to judge, on a Mac
-/// where Inkling is started only when asked for: each provider's command,
-/// and the one that asks for Inkling. Nothing on a Mac where it is started
-/// unasked, or where it does not fit, which [`runs_here_as`] says.
+/// where Inkling is not started unasked: each provider's command and,
+/// where Inkling fits, the one that asks for it. Nothing on a Mac where it
+/// is started unasked.
 pub fn say_who(command: &str) -> Option<String> {
-    init::inkling_is_asked_for().map(|why| ask(&why, command, init::set))
+    match init::no_inkling() {
+        Some(why) => Some(pick(&why, command, init::set)),
+        None => init::inkling_is_asked_for().map(|why| ask(&why, command, init::set)),
+    }
 }
 
 fn ask(why: &str, command: &str, set: impl Fn(&str) -> bool) -> String {
