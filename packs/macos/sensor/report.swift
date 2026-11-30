@@ -1,31 +1,44 @@
 // report.swift: the app's "This Mac" view. Who touched this Mac's crown
-// jewels, as `tangent report --json` counts it from the lake: for the login
-// Keychain, the SSH keys, a browser's passwords, an AI agent's files, the
-// programs that opened or changed each, and the jewels nothing opened. No
-// model is asked, so it has something to say within a minute of Tangent
-// starting, and on a Mac where nothing is ever flagged.
+// jewels, as `tangent report --json` counts it from the lake: under each
+// jewel's name (Keychain, ~/.ssh, Browser logins, MCP servers) the programs
+// that read it and the programs that wrote it, ranked, and last the jewels
+// nothing touched. A click on a program is that program's own report: the
+// jewels it touched, the hosts it connected to, what it ran. No model is
+// asked, so it has something to say within a minute of Tangent starting,
+// and on a Mac where nothing is ever flagged.
 
 import AppKit
 import SwiftUI
 
 // MARK: the report, as `tangent report --json` prints it
 
+/// One line of a ranking: a program (or, in a program's own report, a
+/// jewel, a host or a program it ran), a word on it, and how often.
 struct ReportRow: Identifiable, Equatable {
     let id: Int
     let name: String
     let detail: String
     let count: Int
+
+    static func parse(_ rows: Any?) -> [ReportRow] {
+        (rows as? [[String: Any]] ?? []).enumerated().map { n, row in
+            ReportRow(
+                id: n,
+                name: row["name"] as? String ?? "",
+                detail: row["detail"] as? String ?? "",
+                count: (row["count"] as? NSNumber)?.intValue ?? 0)
+        }
+    }
 }
 
-/// One jewel something touched, and the programs that did.
-struct ReportFact: Identifiable, Equatable {
+/// One jewel something touched: who read it and who wrote it, each ranked.
+struct ReportJewel: Identifiable, Equatable {
     /// `keys`, `transcripts` or `agents`.
     let kind: String
-    let jewel: String
-    let headline: String
-    let note: String
-    let rows: [ReportRow]
-    var id: String { jewel }
+    let name: String
+    let read: [ReportRow]
+    let written: [ReportRow]
+    var id: String { name }
 
     var symbol: String {
         switch kind {
@@ -37,7 +50,7 @@ struct ReportFact: Identifiable, Equatable {
     }
 }
 
-/// A jewel that is on this Mac and that nothing opened.
+/// A jewel that is on this Mac and that nothing touched.
 struct UntouchedJewel: Identifiable, Equatable {
     let name: String
     let at: String
@@ -50,33 +63,61 @@ struct MacReport: Equatable {
     let records: Int
     /// The programs that touched a jewel.
     let programs: Int
-    let facts: [ReportFact]
+    let jewels: [ReportJewel]
     let untouched: [UntouchedJewel]
 
     static func parse(_ data: Data) -> MacReport? {
-        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        let int = { (key: String, of: [String: Any]) in (of[key] as? NSNumber)?.intValue ?? 0 }
-        let facts = (obj["facts"] as? [[String: Any]] ?? []).map { fact in
-            ReportFact(
-                kind: fact["kind"] as? String ?? "",
-                jewel: fact["jewel"] as? String ?? "",
-                headline: fact["headline"] as? String ?? "",
-                note: fact["note"] as? String ?? "",
-                rows: (fact["rows"] as? [[String: Any]] ?? []).enumerated().map { n, row in
-                    ReportRow(
-                        id: n,
-                        name: row["name"] as? String ?? "",
-                        detail: row["detail"] as? String ?? "",
-                        count: int("count", row))
-                })
-        }
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let jewels = obj["jewels"] as? [[String: Any]]
+        else { return nil }
+        let int = { (key: String) in (obj[key] as? NSNumber)?.intValue ?? 0 }
         return MacReport(
             since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
-            records: int("records", obj),
-            programs: int("programs", obj),
-            facts: facts,
+            records: int("records"),
+            programs: int("programs"),
+            jewels: jewels.map {
+                ReportJewel(
+                    kind: $0["kind"] as? String ?? "",
+                    name: $0["name"] as? String ?? "",
+                    read: ReportRow.parse($0["read"]),
+                    written: ReportRow.parse($0["written"]))
+            },
             untouched: (obj["untouched"] as? [[String: Any]] ?? []).map {
                 UntouchedJewel(name: $0["name"] as? String ?? "", at: $0["at"] as? String ?? "")
+            })
+    }
+}
+
+/// A part of one program's report, ranked: `Crown jewels`, `Network`, `Ran`.
+struct ProgramSection: Identifiable, Equatable {
+    let title: String
+    let rows: [ReportRow]
+    var id: String { title }
+
+    var symbol: String {
+        switch title {
+        case "Crown jewels": return "key.fill"
+        case "Network": return "network"
+        default: return "terminal.fill"
+        }
+    }
+}
+
+/// One program's own report, as `tangent report --program` prints it.
+struct ProgramReport: Equatable {
+    let program: String
+    let since: Date?
+    let sections: [ProgramSection]
+
+    static func parse(_ data: Data) -> ProgramReport? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let program = obj["program"] as? String
+        else { return nil }
+        return ProgramReport(
+            program: program,
+            since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
+            sections: (obj["sections"] as? [[String: Any]] ?? []).map {
+                ProgramSection(title: $0["title"] as? String ?? "", rows: ReportRow.parse($0["rows"]))
             })
     }
 }
@@ -96,12 +137,16 @@ enum ReportRange: String, CaseIterable {
     }
 }
 
-/// Runs `tangent report` and keeps what it last said. The report is asked
-/// for when the view is shown, when the range changes, and each half minute
+/// Runs `tangent report` and keeps what it last said: the jewels' report,
+/// and one program's own while that program is being looked at. Each is
+/// asked for when it is shown, when the range changes, and each half minute
 /// while Tangent's window is open on it.
 final class ReportModel: ObservableObject {
     @Published var report: MacReport?
     @Published var range: ReportRange = .day
+    /// The program whose own report is shown in the jewels' place.
+    @Published var program: String?
+    @Published var own: ProgramReport?
     /// Why the last asking gave none: the command's own words.
     @Published var failure: String?
     @Published var loading = false
@@ -112,27 +157,46 @@ final class ReportModel: ObservableObject {
         self.tangentBin = tangentBin
     }
 
+    /// Shows one program's own report.
+    func open(_ program: String) {
+        self.program = program
+        own = nil
+        load()
+    }
+
+    /// Back to the jewels.
+    func close() {
+        program = nil
+        own = nil
+        load()
+    }
+
     func load() {
         asked += 1
-        let (mine, bin, last) = (asked, tangentBin, range.rawValue)
+        let (mine, bin, last, program) = (asked, tangentBin, range.rawValue, program)
         loading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bin)
-            proc.arguments = ["report", "--last", last, "--json"]
+            proc.arguments = ["report", "--last", last, "--json"] + (program.map { ["--program", $0] } ?? [])
             let (out, err) = (Pipe(), Pipe())
             proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = out
             proc.standardError = err
             var report: MacReport?
+            var own: ProgramReport?
             var failure: String?
             do {
                 try proc.run()
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 let said = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 proc.waitUntilExit()
-                report = MacReport.parse(data)
-                if report == nil {
+                if program == nil {
+                    report = MacReport.parse(data)
+                } else {
+                    own = ProgramReport.parse(data)
+                }
+                if report == nil && own == nil {
                     let why = said.trimmingCharacters(in: .whitespacesAndNewlines)
                     failure = why.isEmpty ? "`tangent report` gave no report." : String(why.suffix(400))
                 }
@@ -145,6 +209,7 @@ final class ReportModel: ObservableObject {
                 self.loading = false
                 self.failure = failure
                 if let report { self.report = report }
+                if let own { self.own = own }
             }
         }
     }
@@ -181,22 +246,19 @@ struct ReportStage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                if let report = model.report, report.records > 0 {
+                if let program = model.program {
+                    own(program)
+                } else if let report = model.report, report.records > 0 {
                     summary(report)
-                    ForEach(report.facts) { fact in
+                    ForEach(report.jewels) { jewel in
                         rule
-                        FactView(fact: fact)
+                        JewelView(jewel: jewel) { model.open($0) }
                     }
                     if !report.untouched.isEmpty {
                         rule
                         UntouchedView(jewels: report.untouched)
                     }
-                    Text("Counted from the log Tangent keeps on this Mac, against the macos pack's list of what is worth taking. No model read it, and none of it left this Mac. `tangent report` prints the same in a terminal.")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Theme.inkTertiary)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 28)
+                    footnote("Click a program for what it did and where it connected. Counted from the log Tangent keeps on this Mac, against the macos pack's list of what is worth taking. No model read it, and none of it left this Mac.")
                 } else {
                     nothingYet
                 }
@@ -219,16 +281,44 @@ struct ReportStage: View {
         Rectangle()
             .fill(Theme.hairline)
             .frame(height: 1)
-            .padding(.vertical, 24)
+            .padding(.vertical, 22)
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundColor(Theme.inkTertiary)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 28)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("THIS MAC")
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.6)
-                .foregroundColor(Theme.inkSecondary)
-            if model.loading && model.report != nil {
+            if model.program != nil {
+                Button {
+                    model.close()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("This Mac")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(Theme.inkSecondary)
+                    .padding(.vertical, 4)
+                    .padding(.trailing, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            } else {
+                Text("THIS MAC")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundColor(Theme.inkSecondary)
+            }
+            if model.loading && (model.report != nil || model.program != nil) {
                 ProgressView()
                     .controlSize(.mini)
                     .scaleEffect(0.8)
@@ -260,19 +350,34 @@ struct ReportStage: View {
         }
     }
 
-    @ViewBuilder
-    private func summary(_ report: MacReport) -> some View {
-        Text(report.since.map { "Who touched your crown jewels since \(sinceWords($0))" } ?? "Who touched your crown jewels")
+    private func title(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: 24, weight: .semibold))
             .tracking(-0.4)
             .foregroundColor(Theme.ink)
+            .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 16)
+    }
 
-        let jewels = report.facts.count + report.untouched.count
+    private func subtitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13.5))
+            .foregroundColor(Theme.inkSecondary)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+    }
+
+    @ViewBuilder
+    private func summary(_ report: MacReport) -> some View {
+        title(report.since.map { "Your crown jewels since \(sinceWords($0))" } ?? "Your crown jewels")
+
+        let jewels = report.jewels.count + report.untouched.count
         HStack(spacing: 10) {
-            tile(grouped(jewels), jewels == 1 ? "crown jewel on this Mac" : "crown jewels on this Mac")
-            tile(grouped(report.facts.count), "opened or changed")
+            tile(grouped(jewels), "on this Mac")
+            tile(grouped(report.jewels.count), "read or written")
             tile(grouped(report.programs), report.programs == 1 ? "program touched one" : "programs touched them")
         }
         .padding(.top, 18)
@@ -296,139 +401,220 @@ struct ReportStage: View {
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.hairline, lineWidth: 1))
     }
 
+    /// One program's own report: what it touched, where it connected, and
+    /// what it ran.
+    @ViewBuilder
+    private func own(_ program: String) -> some View {
+        title(program)
+        if let own = model.own, own.program == program {
+            if own.sections.isEmpty {
+                subtitle("Nothing is recorded of it in this range.")
+            } else {
+                subtitle("What it did\(own.since.map { " since \(sinceWords($0))" } ?? ""), itself and through the programs it ran.")
+                ForEach(own.sections) { section in
+                    rule
+                    Heading(symbol: section.symbol, title: section.title)
+                    // a program it ran has a report of its own
+                    Ranking(label: nil, rows: section.rows, open: section.title == "Ran" ? { model.open($0) } : nil)
+                        .padding(.top, 10)
+                }
+                footnote("`tangent report --program \"\(program)\"` prints the same in a terminal.")
+            }
+        } else if let failure = model.failure {
+            subtitle(failure)
+        } else {
+            subtitle("Counting what it did.")
+        }
+    }
+
     /// Before there is a report, or a record in it: said for what it is.
+    @ViewBuilder
     private var nothingYet: some View {
-        let (title, body): (String, String) = {
+        let (head, body): (String, String) = {
             if let failure = model.failure, model.report == nil {
                 return ("The report could not be read", failure)
             }
             if model.report == nil {
-                return ("Reading the log", "Counting what this Mac has done.")
+                return ("Reading the log", "Counting who touched what.")
             }
             if !store.isAlive {
                 return ("Nothing in this range", "Tangent is paused, and recorded nothing in it. Resume watching, or look further back.")
             }
-            return ("Nothing recorded yet", "Tangent has just started. Within a minute this says which programs open your login Keychain, your SSH keys and your AI agents' files.")
+            return ("Nothing recorded yet", "Tangent has just started. Within a minute this ranks the programs that read your Keychain, your SSH keys and your AI agents' files.")
         }()
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 24, weight: .semibold))
-                .tracking(-0.4)
-                .foregroundColor(Theme.ink)
-            Text(body)
-                .font(.system(size: 13.5))
-                .foregroundColor(Theme.inkSecondary)
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 16)
+        title(head)
+        subtitle(body)
     }
 }
 
-/// One fact: its sentence, what qualifies it, and the programs it counted,
-/// each with a bar as long as its share of the largest.
-private struct FactView: View {
-    let fact: ReportFact
+/// A section's heading: its icon, and a name short enough to need no reading.
+private struct Heading: View {
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(Theme.ink)
+                .frame(width: 28, height: 28)
+                .background(Theme.surface)
+                .cornerRadius(7)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairline, lineWidth: 1))
+            Text(title)
+                .font(.system(size: 17, weight: .semibold, design: title.hasPrefix("~") || title.hasPrefix(".") ? .monospaced : .default))
+                .tracking(-0.25)
+                .foregroundColor(Theme.ink)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// One jewel: its name, who read it, and who wrote it.
+private struct JewelView: View {
+    let jewel: ReportJewel
+    let open: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading(symbol: jewel.symbol, title: jewel.name)
+            if !jewel.read.isEmpty {
+                Ranking(label: "Read by", rows: jewel.read, open: open)
+                    .padding(.top, 10)
+            }
+            if !jewel.written.isEmpty {
+                Ranking(label: "Written by", rows: jewel.written, open: open)
+                    .padding(.top, jewel.read.isEmpty ? 10 : 14)
+            }
+        }
+    }
+}
+
+/// A ranking: its rows, the most often first, a bar behind each as long as
+/// its share of the first. A row opens its program's own report when the
+/// ranking is of programs.
+private struct Ranking: View {
+    let label: String?
+    let rows: [ReportRow]
+    let open: ((String) -> Void)?
     @State private var all = false
     private static let shown = 5
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: fact.symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(Theme.ink)
-                    .frame(width: 28, height: 28)
-                    .background(Theme.surface)
-                    .cornerRadius(7)
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairline, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(fact.headline)
-                        .font(.system(size: 17, weight: .semibold))
-                        .tracking(-0.25)
-                        .foregroundColor(Theme.ink)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !fact.note.isEmpty {
-                        Text(fact.note)
-                            .font(.system(size: 13))
-                            .foregroundColor(Theme.inkSecondary)
-                            .lineSpacing(3)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-
-            let most = max(fact.rows.map(\.count).max() ?? 1, 1)
-            VStack(spacing: 2) {
+        let most = max(rows.first?.count ?? 1, 1)
+        VStack(alignment: .leading, spacing: 2) {
+            if let label {
                 HStack {
+                    Text(label.uppercased())
                     Spacer()
                     Text("TIMES")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.5)
-                        .foregroundColor(Theme.inkTertiary)
                 }
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(0.5)
+                .foregroundColor(Theme.inkTertiary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 2)
-                ForEach(all ? fact.rows : Array(fact.rows.prefix(Self.shown))) { row in
-                    FactRow(row: row, share: CGFloat(row.count) / CGFloat(most))
-                }
             }
-            .padding(.top, 14)
-            .padding(.leading, 40)
-
-            if fact.rows.count > Self.shown {
+            ForEach(all ? rows : Array(rows.prefix(Self.shown))) { row in
+                RankingRow(row: row, share: CGFloat(row.count) / CGFloat(most), open: open)
+            }
+            if rows.count > Self.shown {
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { all.toggle() }
                 } label: {
-                    Text(all ? "Show fewer" : "Show all \(fact.rows.count)")
+                    Text(all ? "Show fewer" : "Show all \(rows.count)")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, 50)
-                .padding(.top, 4)
             }
+        }
+        .padding(.leading, 40)
+    }
+}
+
+private struct RankingRow: View {
+    let row: ReportRow
+    let share: CGFloat
+    let open: ((String) -> Void)?
+    @State private var hovered = false
+
+    var body: some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(row.name)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(Theme.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 190, alignment: .leading)
+            Text(row.detail)
+                .font(.system(size: 11.5))
+                .foregroundColor(Theme.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(grouped(row.count))
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundColor(Theme.ink)
+            if open != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(hovered ? Theme.inkSecondary : Theme.inkTertiary.opacity(0.6))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            GeometryReader { geo in
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(hovered && open != nil ? Theme.surfaceHover : Theme.surface)
+                    .frame(width: max(geo.size.width * share, 4))
+            }
+        )
+        .contentShape(Rectangle())
+        .help(row.detail.isEmpty ? row.name : "\(row.name): \(row.detail)")
+        if let open {
+            Button { open(row.name) } label: { line }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+        } else {
+            line.textSelection(.enabled)
         }
     }
 }
 
-/// The jewels nothing opened: each by name, with where it is kept.
+/// The jewels nothing touched: each by name, and where it is kept when the
+/// name is not the place.
 private struct UntouchedView: View {
     let jewels: [UntouchedJewel]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(spacing: 12) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(Theme.emerald)
                     .frame(width: 28, height: 28)
                     .background(Theme.emerald.opacity(0.10))
                     .cornerRadius(7)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(jewels.count == 1 ? "Nothing opened this one" : "Nothing opened these \(jewels.count)")
-                        .font(.system(size: 17, weight: .semibold))
-                        .tracking(-0.25)
-                        .foregroundColor(Theme.ink)
-                    Text("They are on this Mac, and no program read or wrote them.")
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.inkSecondary)
-                }
+                Text("Untouched")
+                    .font(.system(size: 17, weight: .semibold))
+                    .tracking(-0.25)
+                    .foregroundColor(Theme.ink)
             }
             VStack(spacing: 2) {
                 ForEach(jewels) { jewel in
+                    let placed = jewel.name == jewel.at
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(jewel.name.prefix(1).uppercased() + jewel.name.dropFirst())
-                            .font(.system(size: 12.5, weight: .medium))
+                        Text(jewel.name)
+                            .font(.system(size: 12.5, weight: .medium, design: placed ? .monospaced : .default))
                             .foregroundColor(Theme.ink)
                             .lineLimit(1)
                             .frame(width: 190, alignment: .leading)
-                        Text(jewel.at)
+                        Text(placed ? "" : jewel.at)
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundColor(Theme.inkSecondary)
                             .lineLimit(1)
@@ -440,44 +626,8 @@ private struct UntouchedView: View {
                     .padding(.vertical, 6)
                 }
             }
-            .padding(.top, 12)
+            .padding(.top, 10)
             .padding(.leading, 40)
         }
-    }
-}
-
-private struct FactRow: View {
-    let row: ReportRow
-    let share: CGFloat
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(row.name)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(Theme.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(width: 150, alignment: .leading)
-            Text(row.detail)
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.inkSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(grouped(row.count))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundColor(Theme.ink)
-        }
-        .textSelection(.enabled)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            GeometryReader { geo in
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(Theme.surface)
-                    .frame(width: max(geo.size.width * share, 4))
-            }
-        )
-        .help(row.detail.isEmpty ? row.name : "\(row.name): \(row.detail)")
     }
 }
