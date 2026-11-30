@@ -893,6 +893,38 @@ fn is_sealed_file_name(name: &str) -> bool {
     name.ends_with(".bin.sealed")
 }
 
+/// The records in a WAL directory that are in no object yet, for a reader
+/// in another process than the sink's: each file still open or sealed and
+/// not yet sent, by the name its object will have without its extensions,
+/// with its lines as they are now. The sink's own process reads them encoded
+/// as their objects ([`Sink::unsealed`]); this is for one that only counts
+/// them. An open file may end in a line still being written, which is the
+/// reader's to pass by, and a file that goes out while this reads is left
+/// out or is whole: its object is then where its records are. No directory
+/// is no lines.
+#[must_use]
+pub fn unsealed_lines(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for path in entries.flatten().map(|e| e.path()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !(name.ends_with(".bin") || is_sealed_file_name(&name)) {
+            continue;
+        }
+        let stem = base_for(&path).with_extension("");
+        let stem = stem.file_name().unwrap_or_default().to_string_lossy();
+        if let Ok(bytes) = std::fs::read(&path) {
+            files.push((
+                stem.into_owned(),
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ));
+        }
+    }
+    files
+}
+
 /// Makes ready to send what a process that stopped without its flush
 /// (killed, crashed, out of time at shutdown) left in the WAL, and says how
 /// many files it sealed: a file still open is cut back to its last whole
@@ -1932,6 +1964,28 @@ mod tests {
             .map(|b| b.unwrap().num_rows())
             .sum::<usize>();
         assert_eq!(rows, 3);
+    }
+
+    /// Another process reads a WAL's open and sealed files as lines, each
+    /// under the name its object will have, and nothing else in the
+    /// directory.
+    #[test]
+    fn a_wal_is_read_as_lines_from_outside_its_sink() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("01A.bin"), "{\"n\":1}\n{\"n\":").unwrap();
+        std::fs::write(dir.path().join("01B.bin.sealed"), "{\"n\":2}\n").unwrap();
+        std::fs::write(dir.path().join("01A.meta"), "{}").unwrap();
+        std::fs::write(dir.path().join("01C.parquet"), "PAR1").unwrap();
+        let mut read = unsealed_lines(dir.path());
+        read.sort();
+        assert_eq!(
+            read,
+            vec![
+                ("01A".to_string(), "{\"n\":1}\n{\"n\":".to_string()),
+                ("01B".to_string(), "{\"n\":2}\n".to_string()),
+            ]
+        );
+        assert!(unsealed_lines(&dir.path().join("none")).is_empty());
     }
 
     #[test]
