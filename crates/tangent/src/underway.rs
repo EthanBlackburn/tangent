@@ -1,6 +1,7 @@
 //! What the pipeline has in hand and has not yet finished with, for someone
-//! watching it: the groups still open in front of a grouped plugin, and the
-//! records an inference node is asking its model about.
+//! watching it: the groups still open in front of a grouped plugin, the
+//! closed ones not yet through the DAG, and the records an inference node
+//! is asking its model about.
 //!
 //! Each is here from the moment it begins to the moment it is over, by a
 //! [`Mark`] its holder keeps: dropped, it is gone. Only the small fields of
@@ -19,6 +20,12 @@ use serde_json::{Map, Value};
 pub enum Stage {
     /// In an open group, which more records may join.
     Grouping,
+    /// In a closed group that is not through its walk of the DAG: behind
+    /// its key's group before it, in a worker's queue, with its plugin, or
+    /// with what the plugin's output goes on to. `since` is when it closed,
+    /// which is when a pipeline that took no time would have been done
+    /// with it.
+    Waiting,
     /// With an inference node, waiting for its model's place or its answer.
     Asking,
 }
@@ -59,6 +66,15 @@ impl Mark {
     /// One more record has joined the group.
     pub fn more(&self) {
         self.records.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The open group has closed: it is [`Stage::Waiting`] from now.
+    pub fn closed(self) -> Self {
+        if let Some(held) = HELD.lock().get_mut(&self.id) {
+            held.stage = Stage::Waiting;
+            held.since = SystemTime::now();
+        }
+        self
     }
 }
 
@@ -162,6 +178,13 @@ mod tests {
             held[0].record,
             json!({"session": {"id": "41", "entry": "/bin/zsh", "events": 3}, "event": "exec"})
         );
+        // closed, it waits from then, the same group of the same records
+        let opened = held[0].since;
+        let mark = mark.closed();
+        let held = mine();
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].stage, held[0].records), (Stage::Waiting, 2));
+        assert!(held[0].since >= opened);
         drop(mark);
         assert!(mine().is_empty());
     }

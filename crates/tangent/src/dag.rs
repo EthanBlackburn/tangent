@@ -490,6 +490,7 @@ async fn resume(
                 }),
                 saved: true,
                 tries,
+                waiting: None,
             };
             if let Err(e) = Dispatch::dispatch(pool.as_ref(), group).await {
                 tracing::warn!("saved records could not reach a worker, and stay saved: {e:#}");

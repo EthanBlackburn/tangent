@@ -554,6 +554,11 @@ fn health_lines(
     sensor: bool,
 ) -> (bool, Vec<(&'static str, String, bool)>) {
     let mut lines = Vec::new();
+    // each of the three is healthy or it is not, and says why
+    let said = |why: String, wrong: bool| {
+        let health = if wrong { "not healthy" } else { "healthy" };
+        (format!("{health}: {why}"), wrong)
+    };
     let watcher = match snap {
         Some(s) if alive => format!(
             "{} since {}",
@@ -565,19 +570,68 @@ fn health_lines(
         }
         _ => "not running (tangent up starts it)".to_string(),
     };
-    lines.push(("Watcher", watcher, !alive));
-    let connected = if sensor { "connected" } else { "not connected" };
-    lines.push(("Sensor", connected.to_string(), !sensor));
+    let (watcher, wrong) = said(watcher, !alive);
+    lines.push(("Watcher", watcher, wrong));
+    // connected, and then taking what the kernel has for it: an event the
+    // kernel dropped is in no session
+    let dropping = snap
+        .filter(|_| alive && sensor)
+        .and_then(|s| s.flow.as_ref())
+        .and_then(|f| Some((f.get("dropped_per_minute")?.as_f64()?, f.get("dropped")?.as_f64()?)))
+        .filter(|(a_minute, _)| *a_minute > 0.0);
+    let (connected, wrong) = match (sensor, dropping) {
+        (false, _) => said("not connected".to_string(), true),
+        (true, Some((a_minute, in_all))) => said(
+            format!(
+                "dropping events: {} in the last minute, {} in this run",
+                counted(a_minute),
+                counted(in_all)
+            ),
+            true,
+        ),
+        (true, None) => said("connected".to_string(), false),
+    };
+    lines.push(("Sensor", connected, wrong));
     let Some(s) = snap.filter(|_| alive) else {
         return (false, lines);
     };
     if s.needs_fda {
         lines.push(("Access", "needs Full Disk Access".to_string(), true));
     }
-    match &s.auth_error {
-        Some(e) => lines.push(("Models", e.clone(), true)),
-        None => lines.push(("Models", format!("answering ({})", s.models), false)),
-    }
+    let flow = |k: &str| s.flow.as_ref().and_then(|f| f.get(k));
+    let waiting = flow("waiting").and_then(Value::as_u64).unwrap_or(0);
+    let behind_by = flow("behind_seconds").and_then(Value::as_u64).unwrap_or(0);
+    let with_the_judge = format!(
+        "{waiting} session{} waiting for the judge, the oldest for {}",
+        if waiting == 1 { "" } else { "s" },
+        spoken(behind_by as f64)
+    );
+    // not answering, and then answering too slowly for what comes in
+    let trouble = (s.auth_error.clone())
+        .or_else(|| s.model_down.as_ref().map(|why| format!("not responding: {why}")))
+        .or_else(|| {
+            (flow("behind").and_then(Value::as_bool) == Some(true))
+                .then(|| format!("not keeping up: {with_the_judge}"))
+        });
+    let (models, wrong) = match trouble {
+        Some(why) => said(why, true),
+        None => said(format!("answering ({})", s.models), false),
+    };
+    lines.push(("Models", models, wrong));
+    let a_minute = |k: &str, what: &str| match flow(k).and_then(Value::as_f64) {
+        Some(n) => format!("{n:.1} {what}/min"),
+        None => "measuring".to_string(),
+    };
+    lines.push(("Log input", a_minute("records_per_minute", "records"), false));
+    lines.push((
+        "Judged",
+        if waiting == 0 {
+            a_minute("judged_per_minute", "sessions")
+        } else {
+            format!("{} · {with_the_judge}", a_minute("judged_per_minute", "sessions"))
+        },
+        false,
+    ));
     lines.push((
         "This run",
         format!(
@@ -634,17 +688,25 @@ fn health_lines(
     (lines.iter().all(|(_, _, wrong)| !wrong), lines)
 }
 
+/// Whether the watch has its sensor, for `tangent health`, from what the
+/// watch says of itself: it is `watching` once its sensor has started, and
+/// ends when the sensor does. `tangent health` reads, and connects to
+/// nothing. The daemon serves one connection and ends the one it has for a
+/// new one, so asking the socket took the sensor from the watch, which then
+/// stopped and was started again by launchd.
+fn has_its_sensor(running: Option<&status::Snapshot>) -> bool {
+    running.is_some_and(|watch| watch.state == "watching")
+}
+
 /// `tangent health`: says whether the Mac's watch is working and how fast,
 /// and whether all of it is well.
 pub fn health(as_json: bool) -> Result<bool> {
     let dir = watch::data_dir("mac")?;
     let snap = status::read(&dir);
-    let sensor = listening(&tangent_shared::sensor::es_socket(
-        &tangent_shared::sensor::daemon_dir(),
-    ));
     let alive = snap.as_ref().is_some_and(|s| {
         (s.state == "watching" || s.state == "starting") && s.pid.is_some_and(pid_alive)
     });
+    let sensor = has_its_sensor(snap.as_ref().filter(|_| alive));
     let (healthy, lines) = health_lines(snap.as_ref(), alive, sensor);
     if as_json {
         let spread = |of: Option<(f64, f64)>| of.map(|(p50, p95)| json!({"p50": p50, "p95": p95}));
@@ -655,6 +717,8 @@ pub fn health(as_json: bool) -> Result<bool> {
             "sensor_connected": sensor,
             "needs_fda": s.is_some_and(|s| s.needs_fda),
             "auth_error": s.and_then(|s| s.auth_error.clone()),
+            "model_down": s.and_then(|s| s.model_down.clone()),
+            "flow": s.and_then(|s| s.flow.clone()),
             "started_at": s.and_then(|s| s.started_at.clone()),
             "models": s.map(|s| s.models.clone()),
             "checked": s.map(|s| s.checked),
@@ -1418,6 +1482,67 @@ mod tests {
         assert!(lines.iter().any(|l| l.0 == "Models" && l.2));
         assert_eq!((spoken(48.4), spoken(85.0)), ("48s".into(), "1m 25s".into()));
 
+        // each of the three says healthy or not, and why
+        let (_, lines) = health_lines(Some(&well), true, true);
+        let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+        assert_eq!(said("Watcher"), "healthy: watching since 2026-11-28T13:00:00Z");
+        assert_eq!(said("Sensor"), "healthy: connected");
+        assert_eq!(said("Models"), "healthy: answering (a + b)");
+        assert_eq!(said("Log input"), "measuring");
+        let (_, lines) = health_lines(Some(&well), true, false);
+        assert!(lines.contains(&("Sensor", "not healthy: not connected".to_string(), true)));
+
+        // a judge that answers, and not as fast as sessions come in
+        let behind = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 412.0, "judged_per_minute": 5.5,
+                "waiting": 14, "behind_seconds": 200, "behind": true})
+        });
+        let (healthy, lines) = health_lines(Some(&behind), true, true);
+        let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+        assert!(!healthy);
+        assert_eq!(
+            said("Models"),
+            "not healthy: not keeping up: 14 sessions waiting for the judge, the oldest for 3m 20s"
+        );
+        assert_eq!(said("Log input"), "412.0 records/min");
+        assert_eq!(
+            said("Judged"),
+            "5.5 sessions/min · 14 sessions waiting for the judge, the oldest for 3m 20s"
+        );
+        let keeping_up = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 43.0, "judged_per_minute": 6.0,
+                "waiting": 1, "behind_seconds": 8, "behind": false})
+        });
+        let (healthy, lines) = health_lines(Some(&keeping_up), true, true);
+        assert!(healthy, "{lines:?}");
+
+        // a sensor that is connected and has events dropped
+        let dropping = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 9000.0, "judged_per_minute": 6.0,
+                "dropped_per_minute": 51200.0, "dropped": 2719267,
+                "waiting": 1, "behind_seconds": 8, "behind": false})
+        });
+        let (healthy, lines) = health_lines(Some(&dropping), true, true);
+        assert!(!healthy);
+        assert!(lines.contains(&(
+            "Sensor",
+            "not healthy: dropping events: 51.2k in the last minute, 2.7M in this run".to_string(),
+            true
+        )));
+
+        // a model that is down is said before one that is behind
+        let down = snap(&|v| {
+            v["flow"] = json!({"waiting": 3, "behind_seconds": 300, "behind": true});
+            v["model_down"] = json!("connection refused");
+        });
+        let (healthy, lines) = health_lines(Some(&down), true, true);
+        assert!(!healthy);
+        assert!(lines.contains(&(
+            "Models",
+            "not healthy: not responding: connection refused".to_string(),
+            true
+        )));
+
         let used = snap(&|v| {
             v["usage"] = json!({"output_tokens_per_second": {"judge": 84.6}, "tokens_per_activity": 5234.0,
                 "cost_per_activity": 0.0041, "cost_per_day": 2.4, "measured_hours": 6.25,
@@ -1439,6 +1564,18 @@ mod tests {
         let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
         assert_eq!(said("Cost per day"), "measuring, ready in about 4 min");
         assert_eq!(said("Cost per activity"), "measuring, ready in about 4 min");
+    }
+
+    /// A watch has its sensor once it is watching, and no watch has none:
+    /// said from the watch's own status, with nothing connected to.
+    #[test]
+    fn a_watch_says_whether_it_has_its_sensor() {
+        let snap = |state: &str| {
+            status::Snapshot::from_json(&json!({"state": state, "pid": 1})).unwrap()
+        };
+        assert!(has_its_sensor(Some(&snap("watching"))));
+        assert!(!has_its_sensor(Some(&snap("starting"))));
+        assert!(!has_its_sensor(None));
     }
 
     #[test]
