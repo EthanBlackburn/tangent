@@ -291,24 +291,29 @@ pub(crate) struct Pair {
 /// What the judge's and the reviewer's own entries hold after where each is
 /// served: how hard each may be asked.
 const JUDGE_LIMITS: &str = "    timeout_ms: 90000
-    concurrency: 4               # requests at once
+";
+/// A hosted model takes many requests at once, and is asked more than the
+/// three a model is asked unless its entry says: the judge's records, and
+/// the reviews.
+const HOSTED_JUDGE: &str = "    concurrency: 16              # requests at once: a hosted model takes many
+";
+const HOSTED_REVIEWER: &str = "    concurrency: 4               # reviews at once
 ";
 const REVIEWER_LIMITS: &str =
-    "    timeout_ms: 120000           # reviews go one at a time: two minutes a try,
+    "    timeout_ms: 120000           # two minutes a try,
     retries: 2                   # three tries, then the review is an error and the alerts stand
-    concurrency: 1
 ";
 
 /// Inkling 2 Mini's entry under `models`, whole: where Ollama serves it,
 /// how hard it may be asked, and how tangent starts it. One model on one
-/// server, which answers a request at a time: the settings are the ones
-/// measured with Ollama 0.40.18 on an M4 Max with 36 GB.
+/// server, asked three requests at once as any model is unless its entry
+/// says otherwise, so a review's turn does not hold up the judge: Ollama is
+/// told to serve as many.
 pub const INKLING: &str = r#"    type: openai                 # Ollama serves the OpenAI API
     url: http://127.0.0.1:{{port}}/v1
     model: "{{model}}"   # Ollama's build of it for Apple Silicon
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
-    concurrency: 1               # one request at a time: a review's turn, then the judge's next
     # `tangent watch` starts this server, waits until it answers and stops it
     # after; one already answering at `url` is used and left running.
     serve:
@@ -320,6 +325,7 @@ pub const INKLING: &str = r#"    type: openai                 # Ollama serves th
         OLLAMA_MODELS: "{{models}}"
         OLLAMA_NO_CLOUD: "1"             # none of Ollama's hosted models or web search
         OLLAMA_CONTEXT_LENGTH: "32768"   # what one request may hold: a review's whole conversation
+        OLLAMA_NUM_PARALLEL: "3"         # as many requests at once as tangent sends it (a model's `concurrency`)
 "#;
 
 /// The judge's `batch_bytes` where a request may be large.
@@ -577,7 +583,11 @@ impl Choices {
         match pair.entry {
             Some(entry) => placed(&format!("  {entry}:\n{judge}"), &cache()),
             None => {
-                format!("  judge:\n{judge}{JUDGE_LIMITS}  reviewer:\n{reviewer}{REVIEWER_LIMITS}")
+                let (many, some) = match self.server {
+                    Server::Hosted(_) => (HOSTED_JUDGE, HOSTED_REVIEWER),
+                    _ => ("", ""),
+                };
+                format!("  judge:\n{judge}{JUDGE_LIMITS}{many}  reviewer:\n{reviewer}{REVIEWER_LIMITS}{some}")
             }
         }
     }
@@ -1421,9 +1431,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// A hosted pair is asked more at once than a model is unless its
+    /// entry says: sixteen of the judge's requests and four reviews. A
+    /// server of your own is asked the three any model is.
+    #[test]
+    fn a_hosted_pair_is_asked_more_at_once() {
+        let (_dir, hosted) = written(&[Source::Github], Server::Hosted(Provider::Anthropic));
+        assert_eq!(hosted.models["judge"].concurrency, 16);
+        assert_eq!(hosted.models["reviewer"].concurrency, 4);
+        let (_dir, yours) = written(&[Source::Github], Server::Yours);
+        assert_eq!(yours.models["judge"].concurrency, 3);
+        assert_eq!(yours.models["reviewer"].concurrency, 3);
+    }
+
     /// `--local` is one model on a server tangent starts: one entry under
-    /// `models`, which the judge and the reviewer both name, asked one
-    /// request at a time, with the command that starts it.
+    /// `models`, which the judge and the reviewer both name, asked three
+    /// requests at once as any model is, on a server told to serve as
+    /// many, with the command that starts it.
     #[test]
     fn inkling_is_one_model_tangent_starts() {
         let (_dir, cfg) = written(&[Source::Github], Server::Ollama);
@@ -1436,9 +1460,10 @@ pub(crate) mod tests {
             assert_eq!(&*cfg.inference[node].model, "inkling", "{node}");
         }
         let model = &cfg.models["inkling"];
-        assert_eq!(model.concurrency, 1);
+        assert_eq!(model.concurrency, 3);
         assert_eq!(model.timeout_ms, 600_000);
         let serve = model.serve.as_ref().expect("tangent starts it");
+        assert_eq!(serve.env["OLLAMA_NUM_PARALLEL"], model.concurrency.to_string());
         // tangent's own Ollama and its models, under the cache
         let (ollama, models) = local::paths(&cache());
         let expand = |text: &str| {

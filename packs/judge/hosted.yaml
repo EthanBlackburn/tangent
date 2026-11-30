@@ -23,6 +23,10 @@
 include:
   - ingest.yaml
 
+models:
+  judge:
+    concurrency: 16                # a hosted model takes many requests at once
+
 inference:
   judge:
     temperature: ~

@@ -437,7 +437,6 @@ The whole of `models:`:
     model: "inkling-2-mini:26b-a5b-nvfp4"   # Ollama's build of it for Apple Silicon
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
-    concurrency: 1               # one request at a time: a review's turn, then the judge's next
     # `tangent watch` starts this server, waits until it answers and stops it
     # after; one already answering at `url` is used and left running.
     serve:
@@ -449,6 +448,7 @@ The whole of `models:`:
         OLLAMA_MODELS: "${HOME}/.cache/tangent/models/ollama-models"
         OLLAMA_NO_CLOUD: "1"             # none of Ollama's hosted models or web search
         OLLAMA_CONTEXT_LENGTH: "32768"   # what one request may hold: a review's whole conversation
+        OLLAMA_NUM_PARALLEL: "3"         # as many requests at once as tangent sends it (a model's `concurrency`)
 ```
 
 The judge's lines, under `inference:`, and its `batch_bytes` there is `32000`:

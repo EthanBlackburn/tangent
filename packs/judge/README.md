@@ -263,8 +263,8 @@ does, in parts. The model is shown the first alerts of a review, about
 24,000 characters of them, and told how many there are: the others' records
 are in the table. The table ends with the last alert, so
 a replay's review sees what a live one would. A grouped plugin has workers of its own, so a
-review holds up neither ingest nor the judge; reviews themselves go one at a
-time (`concurrency: 1`), a turn given two minutes and three tries. Alerts
+review holds up neither ingest nor the judge; reviews themselves go four at a
+time (the reviewer's `concurrency: 4`), a turn given two minutes and three tries. Alerts
 still waiting when the input ends are reviewed before the lake has their
 last records: the model is told so, and `reviewed` says `early: true`.
 
