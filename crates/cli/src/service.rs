@@ -43,6 +43,16 @@ const LEGACY_ENV_FILE: &str = "env";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const FDA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+/// What has macOS file a job under the app: with it, Login Items &
+/// Extensions lists the job under "Tangent", and without it under the name
+/// on the certificate the sensor is signed with. macOS takes it only from a
+/// job whose program is signed by the app's team, which the sensor is and
+/// the `tangent` the watcher's job runs is not: that job is listed as
+/// "tangent", from no developer macOS knows.
+const OF_THE_APP: &str = concat!(
+    "    <key>AssociatedBundleIdentifiers</key>\n",
+    "    <string>com.ethanblackburn.tangent.sensor</string>"
+);
 
 /// A provider as `--provider` and service.json name it.
 fn provider_name(provider: Provider) -> String {
@@ -1337,6 +1347,7 @@ pub fn sensor_daemon_plist(sensor_bin: &Path, socket_dir: &Path, uid: u32) -> St
     <integer>5</integer>
     <key>StandardErrorPath</key>
     <string>/var/log/tangent-sensor.log</string>
+{OF_THE_APP}
 </dict>
 </plist>
 "#,
@@ -1444,6 +1455,7 @@ pub fn app_agent_plist(sensor_bin: &Path, data_dir: &Path, tangent_bin: &Path) -
     <integer>5</integer>
     <key>StandardErrorPath</key>
     <string>{log}</string>
+{OF_THE_APP}
 </dict>
 </plist>
 "#,
@@ -1593,6 +1605,12 @@ mod tests {
         assert!(daemon.contains("<string>com.ethanblackburn.tangent.sensor</string>"));
         assert!(daemon.contains("<string>daemon</string>"));
         assert!(daemon.contains("<string>501</string>"));
+        // named by the app in Login Items, not by who signed it
+        let of_the_app = format!(
+            "<key>AssociatedBundleIdentifiers</key>\n    <string>{}</string>",
+            tangent_shared::sensor::IDENTIFIER
+        );
+        assert!(daemon.contains(&of_the_app));
 
         let watch = watch_agent_plist(
             Path::new("/opt/homebrew/bin/tangent"),
@@ -1627,6 +1645,8 @@ mod tests {
         );
         assert!(app.contains("<string>menubar</string>"));
         assert!(app.contains("<string>Aqua</string>"));
+        assert!(app.contains(&of_the_app));
+        assert!(!watch.contains("AssociatedBundleIdentifiers"));
     }
 
     #[test]
