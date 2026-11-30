@@ -10,9 +10,9 @@
 //! to whatever ran the shell. The jewels that are on this Mac and that
 //! nothing touched are named too.
 //!
-//! `--program` is one program's own report: the jewels it touched, itself
-//! or through what it ran, the programs it ran, and the hosts it connected
-//! to.
+//! `--program` is one program's own report: the same jewels under the same
+//! names, counting only what the program did, itself or through what it
+//! ran, and then the hosts it connected to and the programs it ran.
 //!
 //! No model is asked anything: a line is a count of the lake's records. A
 //! record is in the report from the moment the watcher has it. The lake's
@@ -75,8 +75,8 @@ pub struct Untouched {
     pub at: &'static str,
 }
 
-/// A part of one program's report, ranked: the jewels it touched, the
-/// hosts it connected to, the programs it ran.
+/// A part of one program's report after its jewels, ranked: the hosts it
+/// connected to, the programs it ran.
 #[derive(Debug, PartialEq)]
 pub struct Section {
     pub title: &'static str,
@@ -95,8 +95,8 @@ pub struct Report {
     pub programs: u64,
     pub jewels: Vec<Jewel>,
     pub untouched: Vec<Untouched>,
-    /// With `--program`: the program, and its own report in place of the
-    /// jewels'.
+    /// With `--program`: the program, whose doing the jewels above then
+    /// are, and the rest of its own report.
     pub program: Option<(String, Vec<Section>)>,
 }
 
@@ -107,18 +107,10 @@ fn rows_json(rows: &[Row]) -> Vec<Value> {
 }
 
 impl Report {
-    /// The report for a program to read: the app shows it from this.
+    /// The report for a program to read: the app shows it from this. A
+    /// program's own has its jewels as the whole Mac's are, and its name
+    /// and the rest of its report with them.
     pub fn to_json(&self) -> Value {
-        if let Some((name, sections)) = &self.program {
-            let sections: Vec<Value> = sections
-                .iter()
-                .map(|s| json!({ "title": s.title, "rows": rows_json(&s.rows) }))
-                .collect();
-            return json!({
-                "from": self.from, "to": self.to, "since": self.since,
-                "program": name, "sections": sections,
-            });
-        }
         let jewels: Vec<Value> = self
             .jewels
             .iter()
@@ -134,11 +126,20 @@ impl Report {
             .iter()
             .map(|u| json!({ "name": u.name, "at": u.at }))
             .collect();
-        json!({
+        let mut report = json!({
             "from": self.from, "to": self.to, "since": self.since,
             "records": self.records, "programs": self.programs,
             "jewels": jewels, "untouched": untouched,
-        })
+        });
+        if let Some((name, sections)) = &self.program {
+            let sections: Vec<Value> = sections
+                .iter()
+                .map(|s| json!({ "title": s.title, "rows": rows_json(&s.rows) }))
+                .collect();
+            report["program"] = json!(name);
+            report["sections"] = json!(sections);
+        }
+        report
     }
 }
 
@@ -283,21 +284,21 @@ struct Touched {
     written: BTreeMap<String, Seen>,
 }
 
-/// What is counted of the one program `--program` names: each jewel it
-/// read or wrote and through what, each host and through what, and each
-/// program it ran.
+/// What is counted of the one program `--program` names, beside its
+/// jewels: each host and through what, and each program it ran.
 #[derive(Default)]
 struct Own {
-    records: u64,
-    jewels: BTreeMap<(&'static str, bool), (u64, BTreeSet<String>)>,
     hosts: BTreeMap<String, (u64, BTreeSet<String>)>,
     ran: BTreeMap<String, u64>,
 }
 
-/// The records of a range, counted by the jewel each touched.
+/// The records of a range, counted by the jewel each touched: every
+/// program's, or with `program` only that program's.
 #[derive(Default)]
 pub struct Tally {
-    /// The program whose own report is wanted, if one is.
+    /// The program whose own report is wanted, if one is: a record is then
+    /// counted when it is that program's doing, its own or of anything
+    /// under it.
     program: Option<String>,
     own: Own,
     records: u64,
@@ -347,27 +348,26 @@ impl Tally {
         if matches!(event, "" | "monitor" | "prompt") {
             return;
         }
-        self.records += 1;
         if let Some(ts) = record["ts"].as_str().map(second) {
             if self.since.as_deref().is_none_or(|first| ts < first) {
                 self.since = Some(ts.to_string());
             }
         }
         let chain = chain(record);
+        if self.program.as_ref().is_some_and(|p| !chain.contains(p)) {
+            return;
+        }
+        self.records += 1;
+        self.own(record, &chain);
         let file = record["file"].as_str().unwrap_or_default();
-        // a jewel is read by being opened, and written by any change to it
-        let touched = paths::jewel(file)
-            .filter(|(_, group)| kind(*group).is_some())
-            .filter(|_| event == "open" || changes(record))
-            .map(|(jewel, group)| (jewel, group, changes(record)));
-        self.own(
-            record,
-            &chain,
-            touched.map(|(jewel, _, written)| (jewel, written)),
-        );
-        let Some((jewel, group, written)) = touched else {
+        let Some((jewel, group)) = paths::jewel(file).filter(|(_, g)| kind(*g).is_some()) else {
             return;
         };
+        // a jewel is read by being opened, and written by any change to it
+        let written = changes(record);
+        if !written && event != "open" {
+            return;
+        }
         let (name, by) = doer(&chain);
         let jewel = self.jewels.entry(jewel).or_insert_with(|| Touched {
             group,
@@ -386,24 +386,15 @@ impl Tally {
             && record["process"]["platform"].as_bool().unwrap_or(false);
     }
 
-    /// Counts a record to the one program's own report when it is that
-    /// program's doing: its own, or of anything under it.
-    fn own(&mut self, record: &Value, chain: &[String], touched: Option<(&'static str, bool)>) {
+    /// Counts the rest of the one program's own report: where it connected
+    /// and through what, and what it ran.
+    fn own(&mut self, record: &Value, chain: &[String]) {
         let Some(program) = &self.program else {
             return;
         };
-        if !chain.contains(program) {
-            return;
-        }
-        self.own.records += 1;
         let process = chain.first().cloned().unwrap_or_default();
         // through what, when not itself
         let via = Some(process.clone()).filter(|p| p != program);
-        if let Some(touched) = touched {
-            let (count, through) = self.own.jewels.entry(touched).or_default();
-            *count += 1;
-            through.extend(via.clone());
-        }
         match record["event"].as_str().unwrap_or_default() {
             "connect" => {
                 let to = &record["connect"];
@@ -449,29 +440,16 @@ impl Tally {
         jewels
     }
 
-    /// The one program's own report: the jewels it touched, the hosts it
+    /// The one program's own report after its jewels: the hosts it
     /// connected to and the programs it ran, each ranked, a part with
     /// nothing in it left out.
     fn sections(&self) -> Vec<Section> {
-        let through = |via: &BTreeSet<String>| match via.is_empty() {
-            true => String::new(),
-            false => format!("via {}", listed(&via.iter().cloned().collect::<Vec<_>>())),
-        };
-        let jewels = self
-            .own
-            .jewels
-            .iter()
-            .map(|((jewel, written), (count, via))| Row {
-                name: (*jewel).to_string(),
-                detail: [if *written { "written" } else { "read" }, &through(via)]
-                    .join(" ")
-                    .trim_end()
-                    .to_string(),
-                count: *count,
-            });
         let hosts = self.own.hosts.iter().map(|(host, (count, via))| Row {
             name: host.clone(),
-            detail: through(via),
+            detail: match via.is_empty() {
+                true => String::new(),
+                false => format!("via {}", listed(&via.iter().cloned().collect::<Vec<_>>())),
+            },
             count: *count,
         });
         let ran = self.own.ran.iter().map(|(name, count)| Row {
@@ -479,23 +457,20 @@ impl Tally {
             detail: String::new(),
             count: *count,
         });
-        [
-            ("Crown jewels", ranked(jewels)),
-            ("Network", ranked(hosts)),
-            ("Ran", ranked(ran)),
-        ]
-        .into_iter()
-        .filter(|(_, rows)| !rows.is_empty())
-        .map(|(title, rows)| Section { title, rows })
-        .collect()
+        [("Network", ranked(hosts)), ("Ran", ranked(ran))]
+            .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(title, rows)| Section { title, rows })
+            .collect()
     }
 
     /// The report of what was counted, with the jewels kept under `home`
-    /// that nothing touched.
+    /// that nothing touched. One program's own has no such list: what it
+    /// left alone, another may not have.
     pub fn report(&self, from: &str, to: &str, home: &Path) -> Report {
         let mut untouched: Vec<Untouched> = Vec::new();
         for (name, at) in paths::kept() {
-            let found = home.join(at.trim_start_matches("~/")).exists();
+            let found = self.program.is_none() && home.join(at.trim_start_matches("~/")).exists();
             let said = self.jewels.contains_key(name) || untouched.iter().any(|u| u.name == name);
             if found && !said {
                 untouched.push(Untouched { name, at });
@@ -511,10 +486,7 @@ impl Tally {
             from: from.to_string(),
             to: to.to_string(),
             since: self.since.as_ref().map(|first| format!("{first}Z")),
-            records: match &self.program {
-                Some(_) => self.own.records,
-                None => self.records,
-            },
+            records: self.records,
             programs: programs.len() as u64,
             program: self.program.clone().map(|name| (name, self.sections())),
             jewels,
@@ -572,33 +544,31 @@ pub fn text(report: &Report) -> String {
     let watched = epoch(&report.to)
         .zip(epoch(since))
         .map_or(0, |(to, since)| to - since);
-    if let Some((name, sections)) = &report.program {
-        let _ = writeln!(
+    let own = report.program.as_ref();
+    let _ = match own {
+        Some((name, _)) => writeln!(
             out,
             "{name}, the last {}: {} of its doing, its own or of what it ran.",
             ago(watched),
             count(report.records, "record"),
-        );
-        for section in sections {
-            let _ = writeln!(out, "\n  {}", section.title);
-            lines(&mut out, "", &section.rows);
-        }
-        return out;
-    }
-    let (touched, all) = (
-        report.jewels.len(),
-        report.jewels.len() + report.untouched.len(),
-    );
-    let _ = writeln!(
-        out,
-        "Your crown jewels, the last {}: {touched} of {all} read or written, by {}.",
-        ago(watched),
-        count(report.programs, "program"),
-    );
+        ),
+        None => writeln!(
+            out,
+            "Your crown jewels, the last {}: {} of {} read or written, by {}.",
+            ago(watched),
+            report.jewels.len(),
+            report.jewels.len() + report.untouched.len(),
+            count(report.programs, "program"),
+        ),
+    };
     for jewel in &report.jewels {
         let _ = writeln!(out, "\n  {}", jewel.name);
         lines(&mut out, "read", &jewel.read);
         lines(&mut out, "written", &jewel.written);
+    }
+    for section in own.iter().flat_map(|(_, sections)| sections) {
+        let _ = writeln!(out, "\n  {}", section.title);
+        lines(&mut out, "", &section.rows);
     }
     if !report.untouched.is_empty() {
         let _ = writeln!(out, "\n  Untouched");
@@ -609,7 +579,7 @@ pub fn text(report: &Report) -> String {
             let _ = writeln!(out, "    {:<9}{:<28} {at}", "", jewel.name);
         }
     }
-    if !report.jewels.is_empty() {
+    if own.is_none() && !report.jewels.is_empty() {
         out.push_str("\n`tangent report --program <name>` is what one of them did, and where it connected.\n");
     }
     out
@@ -984,39 +954,46 @@ mod tests {
         let report = tally.report(NOW, NOW, Path::new(NOWHERE));
         let (name, sections) = report.program.as_ref().unwrap();
         assert_eq!((name.as_str(), report.records), ("claude", 9));
-        let titles: Vec<_> = sections.iter().map(|s| s.title).collect();
-        assert_eq!(titles, ["Crown jewels", "Network", "Ran"]);
+        // its jewels are the report's own, under the same names
+        let names: Vec<_> = report.jewels.iter().map(|j| j.name).collect();
+        assert_eq!(names, ["Keychain", "MCP servers"]);
         assert_eq!(
-            sections[0].rows,
-            [
-                row("Keychain", "read via security", 1),
-                row("MCP servers", "written", 1)
-            ]
+            jewel(&report.jewels, "Keychain").read,
+            [row("security", "run by claude", 1)]
         );
         assert_eq!(
-            sections[1].rows,
+            jewel(&report.jewels, "MCP servers").written,
+            [row("claude", "run by Ghostty", 1)]
+        );
+        assert!(report.untouched.is_empty());
+        let titles: Vec<_> = sections.iter().map(|s| s.title).collect();
+        assert_eq!(titles, ["Network", "Ran"]);
+        assert_eq!(
+            sections[0].rows,
             [
                 row("api.anthropic.example", "", 2),
                 row("acme.example", "via curl", 1)
             ]
         );
-        assert_eq!(sections[2].rows, [row("git", "", 2), row("curl", "", 1)]);
+        assert_eq!(sections[1].rows, [row("git", "", 2), row("curl", "", 1)]);
         let said = text(&report);
-        assert!(said.starts_with("claude, the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Crown jewels\n"), "{said}");
-        assert_eq!(
-            report.to_json()["sections"][1]["rows"][1]["detail"],
-            "via curl"
+        assert!(
+            said.starts_with(
+                "claude, the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Keychain\n    read     security "
+            ),
+            "{said}"
         );
+        assert!(said.contains("\n  Network\n"), "{said}");
+        let json = report.to_json();
+        assert_eq!(json["program"], "claude");
+        assert_eq!(json["jewels"][0]["name"], "Keychain");
+        assert_eq!(json["sections"][0]["rows"][1]["detail"], "via curl");
 
         // a program nothing is recorded of has nothing to say
         let mut none = Tally::of(Some("nobody"));
         none.add(&exec("/usr/bin/git", &shell));
-        assert!(none
-            .report(NOW, NOW, Path::new(NOWHERE))
-            .program
-            .unwrap()
-            .1
-            .is_empty());
+        let none = none.report(NOW, NOW, Path::new(NOWHERE));
+        assert!(none.jewels.is_empty() && none.program.unwrap().1.is_empty());
     }
 
     /// A jewel that is kept on this Mac and that nothing touched is named
