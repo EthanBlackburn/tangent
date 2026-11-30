@@ -819,6 +819,10 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         return Ok(());
     }
 
+    // Installed, with nobody picked to judge yet
+    let nobody = effective_state == "stopped"
+        && read_choice(&dir).is_none()
+        && mac::say_who("tangent up").is_some();
     let state_line = match effective_state {
         "watching" => {
             let pid = snap.as_ref().and_then(|s| s.pid).unwrap_or(0);
@@ -833,7 +837,7 @@ pub async fn show_status(as_json: bool) -> Result<()> {
                 .unwrap_or("unknown error");
             format!("error: {msg}")
         }
-        _ if read_choice(&dir).is_none() && mac::say_who("tangent up").is_some() => {
+        _ if nobody => {
             "nobody judges this Mac yet (pick who in the app's Models & Keys, or with `tangent up --provider`)".to_string()
         }
         _ => "paused / not running (run `tangent up` to start)".to_string(),
@@ -851,7 +855,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     };
     println!("  Sensor   {sensor_line}");
     if let Some(s) = &snap {
-        if !s.models.is_empty() {
+        // an earlier watch's models are nobody's now
+        if !s.models.is_empty() && !nobody {
             println!("  Models   {}", s.models);
         }
         if alive {
