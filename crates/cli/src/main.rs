@@ -270,9 +270,10 @@ enum Commands {
         purge: bool,
     },
 
-    /// What this Mac has been doing, in a few facts with the programs
-    /// named: which opened your keys, which talked to the most hosts, what
-    /// your busiest session started, what wrote to your AI agents' files.
+    /// Who touched this Mac's crown jewels: for the login Keychain, your
+    /// SSH keys, a cloud's credentials, a browser's passwords and cookies
+    /// and your AI agents' files, the programs that opened or changed each,
+    /// and the jewels nothing opened.
     ///
     /// Read from the lake `tangent up` keeps, from the first minute of it:
     /// no model is asked, and nothing leaves the Mac.

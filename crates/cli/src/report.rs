@@ -1,16 +1,22 @@
-//! `tangent report`: what this Mac has been doing, in a few facts with the
-//! programs named: which of them opened your keys, which talked to the most
-//! hosts, what your busiest session started, what wrote to your AI agents'
-//! files. It is read from the lake `tangent up` keeps, and no model is asked
-//! anything: a fact is a count of records, and each row under it is a
-//! program by name.
+//! `tangent report`: who touched this Mac's crown jewels. A crown jewel is
+//! something of its owner's worth taking or changing: the login Keychain,
+//! SSH keys, a cloud's credentials, a browser's passwords and cookies, a
+//! wallet, an AI agent's transcripts, and the files an agent is steered by.
+//! The macos pack lists them (`packs/macos/src/paths.rs`), and this reads
+//! the same list.
+//!
+//! For each jewel something touched, the report names the programs: which
+//! opened the Keychain and which of them are not Apple's, what read the SSH
+//! keys and who ran it, what changed an agent's MCP servers. The jewels
+//! that are on this Mac and that nothing opened are named too. No model is
+//! asked anything: a fact is a count of the lake's records.
 //!
 //! A record is in the report from the moment the watcher has it. The lake's
 //! Parquet files are sealed minutes after their records arrive, so the lines
 //! of the files still being written are read too, as they are
 //! ([`tangent_runtime::sinks::wal::unsealed_lines`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,11 +25,19 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use tangent_runtime::query;
 
+/// The macos pack's list of the files that matter, which its plugins mark
+/// records by: the report names a jewel as the pack groups it.
+#[allow(dead_code)]
+#[path = "../../../packs/macos/src/paths.rs"]
+mod paths;
+
+use paths::Group;
+
 /// The rows a fact shows in the terminal; the JSON has them all.
 const SHOWN: usize = 6;
 
-/// One program or place under a fact: its name, what is said of it, and the
-/// count it is ranked by.
+/// One program under a jewel: its name, what it opened there and who ran
+/// it, and how often.
 #[derive(Debug, PartialEq)]
 pub struct Row {
     pub name: String,
@@ -31,18 +45,25 @@ pub struct Row {
     pub count: u64,
 }
 
-/// One fact: a sentence with its number in it, a second that qualifies it,
-/// and the programs it counted.
+/// One jewel that was touched: a sentence with its number in it, a second
+/// that qualifies it, and the programs it counted.
 #[derive(Debug, PartialEq)]
 pub struct Fact {
-    /// Which fact it is, for a program that shows each its own way: `keys`,
-    /// `network`, `session`, `agents`, `unsigned`, `startup`.
+    /// What kind of jewel, for a program that shows each its own way:
+    /// `keys`, `transcripts`, `agents`.
     pub kind: &'static str,
+    pub jewel: &'static str,
     pub headline: String,
     pub note: String,
-    /// What the count beside each row is of.
-    pub counted: &'static str,
     pub rows: Vec<Row>,
+}
+
+/// A jewel that is on this Mac and that nothing opened.
+#[derive(Debug, PartialEq)]
+pub struct Untouched {
+    pub name: &'static str,
+    /// Where it is kept, `~` the home.
+    pub at: &'static str,
 }
 
 #[derive(Debug)]
@@ -53,9 +74,10 @@ pub struct Report {
     /// The first record in it: when the watching it reports began.
     pub since: Option<String>,
     pub records: u64,
+    /// The programs that touched a jewel.
     pub programs: u64,
-    pub hosts: u64,
     pub facts: Vec<Fact>,
+    pub untouched: Vec<Untouched>,
 }
 
 impl Report {
@@ -71,15 +93,20 @@ impl Report {
                     .map(|r| json!({ "name": r.name, "detail": r.detail, "count": r.count }))
                     .collect();
                 json!({
-                    "kind": fact.kind, "headline": fact.headline, "note": fact.note,
-                    "counted": fact.counted, "rows": rows,
+                    "kind": fact.kind, "jewel": fact.jewel, "headline": fact.headline,
+                    "note": fact.note, "rows": rows,
                 })
             })
             .collect();
+        let untouched: Vec<Value> = self
+            .untouched
+            .iter()
+            .map(|u| json!({ "name": u.name, "at": u.at }))
+            .collect();
         json!({
             "from": self.from, "to": self.to, "since": self.since,
-            "records": self.records, "programs": self.programs, "hosts": self.hosts,
-            "facts": facts,
+            "records": self.records, "programs": self.programs,
+            "facts": facts, "untouched": untouched,
         })
     }
 }
@@ -104,14 +131,9 @@ fn epoch(ts: &str) -> Option<i64> {
     Some(days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?)
 }
 
-/// A path as a person names it: their home is `~`.
-fn tilde(path: &str, home: &str) -> String {
-    match path.strip_prefix(home) {
-        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
-            format!("~{rest}")
-        }
-        _ => path.to_string(),
-    }
+/// A path as a person names it: their home is `~`, as the pack has it.
+fn tilde(path: &str) -> String {
+    paths::home(path).map_or_else(|| path.to_string(), |(_, tilde)| tilde)
 }
 
 /// A program as a person names it, from its path: the app it is in, the
@@ -146,35 +168,15 @@ fn program_of_line(line: &str) -> String {
     program(binary)
 }
 
-/// Where a credential file is, as the report names the place: the login
-/// Keychain by its name, and otherwise the directory under the home that
-/// holds it (`~/.ssh`, `~/.config/gh`, `~/Library/Application Support/Google`).
-fn place(file: &str, home: &str) -> String {
-    let path = tilde(file, home);
-    if path.starts_with("~/Library/Keychains/") {
-        return "your login Keychain".to_string();
+/// A file of a jewel as a row names it: under the place the jewel is kept,
+/// by its name there (`id_ed25519` of `~/.ssh`), and otherwise whole.
+fn within(file: &str) -> String {
+    let path = tilde(file);
+    let kept = paths::kept().find_map(|(_, at)| path.strip_prefix(at)?.strip_prefix('/'));
+    match kept {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => path,
     }
-    let parts: Vec<&str> = path.split('/').collect();
-    let keep = match parts.as_slice() {
-        ["~", "Library", "Application Support", _, _, ..] => 4,
-        ["~", "Library" | ".config", _, _, ..] => 3,
-        ["~", _, _, ..] => 2,
-        _ => parts.len().saturating_sub(1).max(1),
-    };
-    parts[..keep.min(parts.len())].join("/")
-}
-
-/// `claude-code` as it is said: `Claude Code`.
-fn agent(name: &str) -> String {
-    name.split(['-', '_'])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            let mut letters = word.chars();
-            let first = letters.next().map(|c| c.to_ascii_uppercase());
-            first.into_iter().chain(letters).collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// `1 program`, `13 programs`.
@@ -224,363 +226,207 @@ fn changes(record: &Value) -> bool {
     }
 }
 
-fn fact(record: &Value, name: &str) -> bool {
-    record["_facts"][name].as_bool().unwrap_or(false)
+/// What is said of a jewel's group: its kind, and what a program did to it
+/// that is worth a line. A credential or a transcript opened at all is: it
+/// is read to be taken. An agent's settings, MCP servers and instructions
+/// are read by every agent that starts, and it is a change to them that
+/// steers one. The rest of the pack's groups are not jewels.
+fn said(group: Group) -> Option<(&'static str, &'static str, bool)> {
+    match group {
+        Group::Credentials => Some(("keys", "opened", false)),
+        Group::State => Some(("transcripts", "opened", false)),
+        Group::Settings | Group::Mcp | Group::Instructions => Some(("agents", "changed", true)),
+        Group::Extensions | Group::Persistence => None,
+    }
 }
 
-/// A program counted under a fact: how often, what it touched, and whether
-/// it is one of Apple's own.
+/// A program counted under a jewel: how often, which of its files, and
+/// whether the program is one of Apple's own.
 #[derive(Default)]
 struct Seen {
     count: u64,
-    what: BTreeSet<String>,
+    files: BTreeSet<String>,
     apple: bool,
     /// Who started it, when that says more than its own name does: one of
     /// Apple's tools run from a terminal or by another program.
     by: Option<String>,
 }
 
-/// The records of a range, counted as each fact needs them.
-#[derive(Default)]
-pub struct Tally {
-    home: String,
-    records: u64,
-    since: Option<String>,
-    programs: BTreeSet<String>,
-    /// Credential files: who opened what, and each place's openers.
-    keys: BTreeMap<String, Seen>,
-    places: BTreeMap<String, BTreeSet<String>>,
-    /// Connections: each program's hosts, and how many it made.
-    hosts: BTreeMap<String, BTreeSet<String>>,
-    connections: u64,
-    /// Sessions by id: what started them, the programs they ran, and the
-    /// prompts an agent took in them.
-    sessions: HashMap<String, Session>,
-    /// Writes to an AI agent's settings, MCP servers, instructions or
-    /// extensions.
-    agents: BTreeMap<String, Seen>,
-    unsigned: BTreeMap<String, Seen>,
-    startup: BTreeMap<String, Seen>,
+/// A jewel something touched, and the programs that did.
+struct Touched {
+    group: Group,
+    programs: BTreeMap<String, Seen>,
 }
 
+/// The records of a range, counted by the jewel each touched.
 #[derive(Default)]
-struct Session {
-    entry: String,
-    ran: BTreeMap<String, u64>,
-    prompts: BTreeMap<String, u64>,
+pub struct Tally {
+    records: u64,
+    since: Option<String>,
+    jewels: BTreeMap<&'static str, Touched>,
 }
 
 impl Tally {
-    pub fn new(home: &str) -> Self {
-        Self {
-            home: home.trim_end_matches('/').to_string(),
-            ..Self::default()
-        }
-    }
-
     /// Counts one record of the lake.
     pub fn add(&mut self, record: &Value) {
         let event = record["event"].as_str().unwrap_or_default();
-        // the capture saying it is the capture is not something the Mac did
-        if event.is_empty() || event == "monitor" {
+        // The capture saying it is the capture is not something the Mac
+        // did, and a prompt is read from a transcript with the time it was
+        // asked: the watching began with the first thing the sensor saw.
+        if matches!(event, "" | "monitor" | "prompt") {
             return;
         }
         self.records += 1;
-        let path = record["process"]["path"].as_str().unwrap_or_default();
-        let name = program(path);
-        let apple = record["process"]["platform"].as_bool().unwrap_or(false);
-        let session = record["session"]["id"].as_str().unwrap_or_default();
-        if event == "prompt" {
-            let who = agent(record["prompt"]["agent"].as_str().unwrap_or("an agent"));
-            let held = self.sessions.entry(session.to_string()).or_default();
-            *held.prompts.entry(who).or_default() += 1;
-            return;
-        }
-        // A prompt is read from a transcript, with the time it was asked:
-        // the watching began with the first thing the sensor saw.
         if let Some(ts) = record["ts"].as_str().map(second) {
             if self.since.as_deref().is_none_or(|first| ts < first) {
                 self.since = Some(ts.to_string());
             }
         }
-        if !name.is_empty() {
-            self.programs.insert(name.clone());
-        }
-        // one of Apple's tools is named with who ran it: `security`, run by
-        // Claude Code, is Claude Code's doing
-        let by = record["parents"][0]
-            .as_str()
-            .map(program_of_line)
-            .filter(|parent| apple && parent != "launchd" && *parent != name);
         let file = record["file"].as_str().unwrap_or_default();
-        let seen = |under: &mut BTreeMap<String, Seen>, what: String| {
-            let seen = under.entry(name.clone()).or_default();
-            seen.count += 1;
-            seen.what.insert(what);
-            seen.apple = apple;
-            if seen.by.is_none() {
-                seen.by.clone_from(&by);
-            }
+        let Some((jewel, group)) = paths::jewel(file) else {
+            return;
         };
-        if fact(record, "credentials") && !file.is_empty() {
-            let place = place(file, &self.home);
-            self.places
-                .entry(place.clone())
-                .or_default()
-                .insert(name.clone());
-            seen(&mut self.keys, place);
+        let Some((_, _, only_changes)) = said(group) else {
+            return;
+        };
+        if only_changes && !changes(record) {
+            return;
         }
-        let agents = ["agent_settings", "agent_mcp", "agent_instructions"];
-        if agents.iter().any(|f| fact(record, f)) && changes(record) && !file.is_empty() {
-            seen(&mut self.agents, tilde(file, &self.home));
-        }
-        if fact(record, "persistence") && changes(record) && !file.is_empty() {
-            seen(&mut self.startup, tilde(file, &self.home));
-        }
-        match event {
-            "connect" => {
-                let to = &record["connect"];
-                let host = to["host"].as_str().or_else(|| to["dst"].as_str());
-                if let Some(host) = host {
-                    self.connections += 1;
-                    self.hosts.entry(name).or_default().insert(host.to_string());
-                }
-            }
-            "exec" => {
-                let held = self.sessions.entry(session.to_string()).or_default();
-                if held.entry.is_empty() {
-                    held.entry = record["session"]["entry"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string();
-                }
-                *held.ran.entry(name.clone()).or_default() += 1;
-                if fact(record, "unsigned") || fact(record, "scratch_program") {
-                    // by its path: two of a name in two directories are two
-                    let started = record["parents"][0].as_str().map(program_of_line);
-                    let seen = self.unsigned.entry(tilde(path, &self.home)).or_default();
-                    seen.count += 1;
-                    seen.by = started;
-                }
-            }
-            _ => {}
+        let name = program(record["process"]["path"].as_str().unwrap_or_default());
+        let apple = record["process"]["platform"].as_bool().unwrap_or(false);
+        // One of Apple's tools is named with who ran it: `security`, run by
+        // Claude Code, is Claude Code's doing. That is the nearest program
+        // above it of another name: a shell is started by a shell.
+        let above = record["parents"].as_array().into_iter().flatten();
+        let by = above
+            .filter_map(|line| line.as_str().map(program_of_line))
+            .find(|parent| *parent != name)
+            .filter(|parent| apple && parent != "launchd");
+        let touched = self.jewels.entry(jewel).or_insert_with(|| Touched {
+            group,
+            programs: BTreeMap::new(),
+        });
+        let seen = touched.programs.entry(name).or_default();
+        seen.count += 1;
+        seen.files.insert(within(file));
+        seen.apple = apple;
+        if seen.by.is_none() {
+            seen.by = by;
         }
     }
 
-    /// The facts the records hold, each left out when it counted nothing.
+    /// A fact for each jewel touched: the keys first, and among them the
+    /// ones the most programs that are not Apple's opened.
     pub fn facts(&self) -> Vec<Fact> {
-        [
-            self.keys_fact(),
-            self.network_fact(),
-            self.session_fact(),
-            self.agents_fact(),
-            self.unsigned_fact(),
-            self.startup_fact(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let others = |t: &Touched| t.programs.values().filter(|s| !s.apple).count();
+        let mut touched: Vec<(&&'static str, &Touched)> = self.jewels.iter().collect();
+        touched.sort_by_key(|(name, t)| {
+            let kind = said(t.group).map_or("", |(kind, ..)| kind);
+            let order = ["keys", "transcripts", "agents"]
+                .iter()
+                .position(|k| *k == kind);
+            (
+                order,
+                std::cmp::Reverse(others(t)),
+                std::cmp::Reverse(t.programs.len()),
+                **name,
+            )
+        });
+        touched
+            .into_iter()
+            .filter_map(|(jewel, t)| fact(jewel, t))
+            .collect()
     }
 
-    fn keys_fact(&self) -> Option<Fact> {
-        // the place the most programs opened is the sentence
-        let (place, openers) = self
-            .places
-            .iter()
-            .max_by_key(|(place, openers)| (openers.len(), std::cmp::Reverse(*place)))?;
-        let others: Vec<String> = openers
-            .iter()
-            .filter(|name| !self.keys[*name].apple)
-            .cloned()
-            .collect();
-        let note = match others.len() {
-            0 => "All of them are Apple's own.".to_string(),
-            n if n == openers.len() => "None of them is Apple's own.".to_string(),
-            _ => format!("{} among them; the rest are Apple's own.", listed(&others)),
-        };
-        Some(Fact {
-            kind: "keys",
-            headline: format!("{} opened {place}", count(openers.len() as u64, "program")),
-            note,
-            counted: "times",
-            rows: rows(&self.keys, |seen| {
-                let places = listed(&seen.what.iter().cloned().collect::<Vec<_>>());
-                let places = places.replace("your login Keychain", "login Keychain");
-                match &seen.by {
-                    Some(by) => format!("{places} · run by {by}"),
-                    None => places,
-                }
-            }),
-        })
-    }
-
-    fn network_fact(&self) -> Option<Fact> {
-        let (top, most) = self
-            .hosts
-            .iter()
-            .max_by_key(|(name, hosts)| (hosts.len(), std::cmp::Reverse(*name)))?;
-        let all: BTreeSet<&String> = self.hosts.values().flatten().collect();
-        let mut rows: Vec<Row> = self
-            .hosts
-            .iter()
-            .map(|(name, hosts)| {
-                // the hosts with a name first: an address says less
-                let (named, bare): (Vec<&String>, Vec<&String>) = hosts.iter().partition(|h| {
-                    h.contains(|c: char| c.is_ascii_alphabetic()) && !h.contains(':')
-                });
-                let some: Vec<String> = named.into_iter().chain(bare).cloned().collect();
-                Row {
-                    name: name.clone(),
-                    detail: listed(&some),
-                    count: hosts.len() as u64,
-                }
-            })
-            .collect();
-        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-        Some(Fact {
-            kind: "network",
-            headline: format!("{top} talked to {}", count(most.len() as u64, "host")),
-            note: format!(
-                "{} made {} to {} in all.",
-                count(self.hosts.len() as u64, "program"),
-                count(self.connections, "connection"),
-                count(all.len() as u64, "host"),
-            ),
-            counted: "hosts",
-            rows,
-        })
-    }
-
-    fn session_fact(&self) -> Option<Fact> {
-        let ran = |s: &Session| s.ran.values().sum::<u64>();
-        let busiest = self
-            .sessions
+    /// The report of what was counted, with the jewels kept under `home`
+    /// that nothing touched.
+    pub fn report(&self, from: &str, to: &str, home: &Path) -> Report {
+        let mut untouched: Vec<Untouched> = Vec::new();
+        for (name, at) in paths::kept() {
+            let found = home.join(at.trim_start_matches("~/")).exists();
+            let said = self.jewels.contains_key(name) || untouched.iter().any(|u| u.name == name);
+            if found && !said {
+                untouched.push(Untouched { name, at });
+            }
+        }
+        let programs: BTreeSet<&String> = self
+            .jewels
             .values()
-            .filter(|s| ran(s) > 0)
-            .max_by_key(|s| (ran(s), std::cmp::Reverse(&s.entry)))?;
-        let prompts: Vec<String> = busiest
-            .prompts
-            .iter()
-            .map(|(who, n)| format!("{who} took {} in it", count(*n, "prompt")))
+            .flat_map(|t| t.programs.keys())
             .collect();
-        let mut rows: Vec<Row> = busiest
-            .ran
-            .iter()
-            .map(|(name, n)| Row {
-                name: name.clone(),
-                detail: String::new(),
-                count: *n,
-            })
-            .collect();
-        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-        Some(Fact {
-            kind: "session",
-            headline: format!(
-                "Your {} session started {}",
-                program(&busiest.entry),
-                count(ran(busiest), "program")
-            ),
-            note: match prompts.is_empty() {
-                true => String::new(),
-                false => format!("{}.", prompts.join(", and ")),
-            },
-            counted: "times",
-            rows,
-        })
-    }
-
-    fn agents_fact(&self) -> Option<Fact> {
-        let n = self.agents.len() as u64;
-        let headline = match self.agents.keys().next() {
-            None => return None,
-            Some(only) if n == 1 => format!("{only} wrote to your AI agents' own files"),
-            Some(_) => format!("{} wrote to your AI agents' own files", count(n, "program")),
-        };
-        Some(Fact {
-            kind: "agents",
-            headline,
-            note: "Their settings, MCP servers and instructions: what an agent runs, connects to and obeys."
-                .to_string(),
-            counted: "writes",
-            rows: rows(&self.agents, files),
-        })
-    }
-
-    fn unsigned_fact(&self) -> Option<Fact> {
-        let n = self.unsigned.len() as u64;
-        (n > 0).then(|| Fact {
-            kind: "unsigned",
-            headline: format!(
-                "{} with no signature, or from a temporary directory, ran",
-                count(n, "program")
-            ),
-            note: String::new(),
-            counted: "times",
-            rows: {
-                let mut rows: Vec<Row> = self
-                    .unsigned
-                    .iter()
-                    .map(|(path, seen)| {
-                        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-                        Row {
-                            name: name.to_string(),
-                            detail: match &seen.by {
-                                Some(by) => format!("{dir} · started by {by}"),
-                                None => dir.to_string(),
-                            },
-                            count: seen.count,
-                        }
-                    })
-                    .collect();
-                rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-                rows
-            },
-        })
-    }
-
-    fn startup_fact(&self) -> Option<Fact> {
-        let n = self.startup.len() as u64;
-        (n > 0).then(|| Fact {
-            kind: "startup",
-            headline: format!("{} wrote a file that runs on its own", count(n, "program")),
-            note: "At login, in every shell, on every git command, or in CI on every push."
-                .to_string(),
-            counted: "writes",
-            rows: rows(&self.startup, files),
-        })
-    }
-
-    pub fn report(&self, from: &str, to: &str) -> Report {
-        let hosts: BTreeSet<&String> = self.hosts.values().flatten().collect();
         Report {
             from: from.to_string(),
             to: to.to_string(),
             since: self.since.as_ref().map(|first| format!("{first}Z")),
             records: self.records,
-            programs: self.programs.len() as u64,
-            hosts: hosts.len() as u64,
+            programs: programs.len() as u64,
             facts: self.facts(),
+            untouched,
         }
     }
 }
 
-/// The files a program wrote, as a row says them.
-fn files(seen: &Seen) -> String {
-    listed(&seen.what.iter().cloned().collect::<Vec<_>>())
-}
-
-/// The programs counted under a fact, the most often first.
-fn rows(under: &BTreeMap<String, Seen>, detail: impl Fn(&Seen) -> String) -> Vec<Row> {
-    let mut rows: Vec<Row> = under
+/// What is said of one jewel and the programs that touched it.
+fn fact(jewel: &'static str, touched: &Touched) -> Option<Fact> {
+    let (kind, did, _) = said(touched.group)?;
+    let n = touched.programs.len();
+    let others: Vec<String> = touched
+        .programs
         .iter()
-        .map(|(name, seen)| Row {
-            name: name.clone(),
-            detail: detail(seen),
-            count: seen.count,
+        .filter(|(_, seen)| !seen.apple)
+        .map(|(name, _)| name.clone())
+        .collect();
+    // who ran the ones that are Apple's, each once
+    let ran: BTreeSet<&String> = touched
+        .programs
+        .values()
+        .filter_map(|s| s.by.as_ref())
+        .collect();
+    let ran: Vec<String> = ran.into_iter().cloned().collect();
+    let (headline, note) = match touched.programs.iter().next() {
+        Some((only, seen)) if n == 1 => (
+            format!("Only {only} {did} your {jewel}"),
+            match (seen.apple, &seen.by) {
+                (true, Some(by)) => format!("It is Apple's own, run by {by}."),
+                (true, None) => "It is Apple's own.".to_string(),
+                (false, _) => String::new(),
+            },
+        ),
+        _ => (
+            format!("{} {did} your {jewel}", count(n as u64, "program")),
+            match others.len() {
+                0 if !ran.is_empty() => {
+                    format!("All of them are Apple's own, run by {}.", listed(&ran))
+                }
+                0 => "All of them are Apple's own.".to_string(),
+                o if o == n => "None of them is Apple's own.".to_string(),
+                _ => format!("{} among them; the rest are Apple's own.", listed(&others)),
+            },
+        ),
+    };
+    let mut rows: Vec<Row> = touched
+        .programs
+        .iter()
+        .map(|(name, seen)| {
+            let files = listed(&seen.files.iter().cloned().collect::<Vec<_>>());
+            Row {
+                name: name.clone(),
+                detail: match &seen.by {
+                    Some(by) => format!("{files} · run by {by}"),
+                    None => files,
+                },
+                count: seen.count,
+            }
         })
         .collect();
     rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-    rows
+    Some(Fact {
+        kind,
+        jewel,
+        headline,
+        note,
+        rows,
+    })
 }
 
 /// `2h 10m`, `45m`, `3d 4h`: how long ago, to two units.
@@ -608,20 +454,22 @@ fn fit(text: &str, width: usize) -> String {
 pub fn text(report: &Report) -> String {
     let mut out = String::new();
     let Some(since) = &report.since else {
-        return "Nothing is recorded yet. `tangent up` starts watching this Mac, and the first facts\n\
-                are here within a minute of it.\n"
+        return "Nothing is recorded yet. `tangent up` starts watching this Mac, and within a minute\n\
+                of it this says which programs open your keys.\n"
             .to_string();
     };
     let watched = epoch(&report.to)
         .zip(epoch(since))
         .map_or(0, |(to, since)| to - since);
+    let (touched, all) = (
+        report.facts.len(),
+        report.facts.len() + report.untouched.len(),
+    );
     let _ = writeln!(
         out,
-        "This Mac, the last {}: {} recorded, from {} and to {}.",
+        "Your crown jewels, the last {}: {touched} of {all} opened or changed, by {}.",
         ago(watched),
-        count(report.records, "event"),
         count(report.programs, "program"),
-        count(report.hosts, "host"),
     );
     for fact in &report.facts {
         let _ = writeln!(out, "\n  {}", fact.headline);
@@ -641,8 +489,18 @@ pub fn text(report: &Report) -> String {
             let _ = writeln!(out, "      and {} more", fact.rows.len() - SHOWN);
         }
     }
-    if report.facts.is_empty() {
-        out.push_str("\nNothing in it is worth a line yet.\n");
+    if !report.untouched.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n  Nothing opened {}",
+            match report.untouched.len() {
+                1 => "this one".to_string(),
+                n => format!("these {n}"),
+            }
+        );
+        for jewel in &report.untouched {
+            let _ = writeln!(out, "      {:<26} {}", jewel.name, jewel.at);
+        }
     }
     out
 }
@@ -668,8 +526,8 @@ fn parquet_files(dir: &Path, found: &mut Vec<PathBuf>) {
 /// The lines not yet in a Parquet file are read first and the files listed
 /// after, and a line's file that has arrived among them by then is read
 /// there instead: so a record is counted once, in whichever it is found.
-pub async fn tally(lake: &Path, from: &str, home: &str) -> Result<Tally> {
-    let mut tally = Tally::new(home);
+pub async fn tally(lake: &Path, from: &str) -> Result<Tally> {
+    let mut tally = Tally::default();
     let within = |record: &Value| {
         let ts = record["ts"].as_str();
         ts.is_some_and(|ts| second(ts) >= second(from))
@@ -733,8 +591,8 @@ pub async fn run(last: &str, json: bool) -> Result<()> {
     let to = crate::status::format_rfc3339(now);
     let from = crate::status::format_rfc3339(now.saturating_sub(span as u64 / 1000));
     let lake = crate::watch::data_dir("mac")?.join("lake");
-    let home = std::env::var("HOME").unwrap_or_default();
-    let report = tally(&lake, &from, &home).await?.report(&from, &to);
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let report = tally(&lake, &from).await?.report(&from, &to, &home);
     if json {
         println!("{}", report.to_json());
     } else {
@@ -748,22 +606,33 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const HOME: &str = "/Users/ana";
     /// When the tests' records are from.
     const NOW: &str = "2026-11-30T15:00:00Z";
+    /// A home with nothing in it.
+    const NOWHERE: &str = "/nonexistent";
 
-    fn open(path: &str, platform: bool, file: &str, parent: &str) -> Value {
+    fn touch(
+        event: &str,
+        access: &str,
+        path: &str,
+        platform: bool,
+        file: &str,
+        parent: &str,
+    ) -> Value {
         json!({
-            "ts": "2026-11-30T15:00:00Z", "event": "open", "access": "read", "file": file,
-            "_facts": { "credentials": true },
+            "ts": NOW, "event": event, "access": access, "file": file,
             "process": { "path": path, "platform": platform },
             "parents": [parent],
             "session": { "id": "1", "entry": path },
         })
     }
 
-    fn fact_of<'a>(facts: &'a [Fact], kind: &str) -> &'a Fact {
-        facts.iter().find(|f| f.kind == kind).unwrap()
+    fn open(path: &str, platform: bool, file: &str, parent: &str) -> Value {
+        touch("open", "read", path, platform, file, parent)
+    }
+
+    fn fact_of<'a>(facts: &'a [Fact], jewel: &str) -> &'a Fact {
+        facts.iter().find(|f| f.jewel == jewel).unwrap()
     }
 
     /// A program is named for the app it is in, a version's file for what
@@ -787,219 +656,181 @@ mod tests {
             program_of_line("/opt/homebrew/bin/tmux new -s work"),
             "tmux"
         );
-        assert_eq!(agent("claude-code"), "Claude Code");
     }
 
-    /// The keys fact is about the place the most programs opened, names
-    /// the ones that are not Apple's, and says who ran an Apple tool.
+    /// Each jewel opened is a fact of its own: how many programs, which of
+    /// them are not Apple's, each program's files there and who ran it.
     #[test]
-    fn the_keys_fact_names_who_opened_them() {
+    fn each_jewel_names_who_opened_it() {
         let keychain = "/Users/ana/Library/Keychains/login.keychain-db";
-        let mut tally = Tally::new(HOME);
-        tally.add(&open(
-            "/usr/libexec/accountsd",
-            true,
-            keychain,
-            "/sbin/launchd",
-        ));
-        tally.add(&open(
-            "/usr/libexec/accountsd",
-            true,
-            keychain,
-            "/sbin/launchd",
-        ));
-        tally.add(&open(
-            "/Applications/Spotify.app/Contents/MacOS/Spotify",
-            false,
-            keychain,
-            "/sbin/launchd",
-        ));
-        tally.add(&open(
-            "/usr/bin/security",
-            true,
-            "/Users/ana/Library/Keychains/login.keychain-db.sb-1",
-            "/Users/ana/.local/share/claude/versions/2.1.330 --resume",
-        ));
+        let launchd = "/sbin/launchd";
+        let git = "/usr/bin/git fetch";
+        let mut tally = Tally::default();
+        tally.add(&open("/usr/libexec/accountsd", true, keychain, launchd));
+        tally.add(&open("/usr/libexec/accountsd", true, keychain, launchd));
+        let spotify = "/Applications/Spotify.app/Contents/MacOS/Spotify";
+        tally.add(&open(spotify, false, keychain, launchd));
+        let claude = "/Users/ana/.local/share/claude/versions/2.1.330 --resume";
+        tally.add(&open("/usr/bin/security", true, keychain, claude));
         tally.add(&open(
             "/usr/bin/ssh",
             true,
             "/Users/ana/.ssh/id_ed25519",
-            "/bin/zsh",
+            git,
         ));
-        let facts = tally.facts();
-        let keys = fact_of(&facts, "keys");
+        tally.add(&open(
+            "/usr/bin/ssh",
+            true,
+            "/Users/ana/.ssh/known_hosts",
+            git,
+        ));
+        let hosts = "/Users/ana/.config/gh/hosts.yml";
+        tally.add(&open("/opt/homebrew/bin/gh", false, hosts, "/bin/zsh"));
+        // not a jewel: counted as a record and no more
+        tally.add(&open("/bin/cat", true, "/Users/ana/notes.txt", "/bin/zsh"));
+        let report = tally.report(NOW, NOW, Path::new(NOWHERE));
+        assert_eq!((report.records, report.programs), (8, 5));
+        let names: Vec<_> = report.facts.iter().map(|f| f.jewel).collect();
+        assert_eq!(
+            names,
+            ["login Keychain", "GitHub CLI token", "SSH keys"],
+            "the most programs that are not Apple's first, then the most programs"
+        );
+
+        let keys = fact_of(&report.facts, "login Keychain");
+        assert_eq!(keys.kind, "keys");
         assert_eq!(keys.headline, "3 programs opened your login Keychain");
         assert_eq!(keys.note, "Spotify among them; the rest are Apple's own.");
         assert_eq!(
             keys.rows[0],
             Row {
                 name: "accountsd".into(),
-                detail: "login Keychain".into(),
+                detail: "login.keychain-db".into(),
                 count: 2
             }
         );
         let security = keys.rows.iter().find(|r| r.name == "security").unwrap();
-        assert_eq!(security.detail, "login Keychain · run by claude");
-        let ssh = keys.rows.iter().find(|r| r.name == "ssh").unwrap();
-        assert_eq!(ssh.detail, "~/.ssh · run by zsh");
+        assert_eq!(security.detail, "login.keychain-db · run by claude");
+
+        let ssh = fact_of(&report.facts, "SSH keys");
+        assert_eq!(ssh.headline, "Only ssh opened your SSH keys");
+        assert_eq!(ssh.note, "It is Apple's own, run by git.");
+        assert_eq!(
+            ssh.rows[0].detail,
+            "id_ed25519 and known_hosts · run by git"
+        );
+        assert_eq!(ssh.rows[0].count, 2);
+
+        let gh = fact_of(&report.facts, "GitHub CLI token");
+        assert_eq!(gh.headline, "Only gh opened your GitHub CLI token");
+        assert_eq!(gh.note, "");
     }
 
-    /// The network fact is the program with the most hosts, and counts a
-    /// host once however often it was connected to.
+    /// An agent's transcripts are a jewel when opened. Its settings, MCP
+    /// servers and instructions are one when changed, and a read of them is
+    /// not. What runs on its own, and an agent's plugins, are not reported.
     #[test]
-    fn the_network_fact_counts_each_programs_hosts() {
-        let connect = |path: &str, host: Value| {
-            json!({
-                "ts": "2026-11-30T15:00:00Z", "event": "connect", "connect": host,
-                "process": { "path": path }, "session": { "id": "2" },
-            })
-        };
-        let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-        let mut tally = Tally::new(HOME);
-        for host in ["a.example", "b.example", "a.example"] {
-            tally.add(&connect(
-                chrome,
-                json!({ "host": host, "dst": "192.0.2.1" }),
-            ));
-        }
-        tally.add(&connect(chrome, json!({ "dst": "2001:db8::1" })));
-        tally.add(&connect("/usr/bin/curl", json!({ "host": "a.example" })));
-        let report = tally.report(NOW, NOW);
-        let network = fact_of(&report.facts, "network");
-        assert_eq!(network.headline, "Google Chrome talked to 3 hosts");
-        assert_eq!(
-            network.note,
-            "2 programs made 5 connections to 3 hosts in all."
-        );
-        assert_eq!(
-            network.rows[0].detail,
-            "a.example, b.example and 2001:db8::1"
-        );
-        assert_eq!(report.hosts, 3);
-    }
-
-    /// The session fact is the session that started the most programs,
-    /// with the prompts an agent took in it.
-    #[test]
-    fn the_session_fact_is_the_busiest_session() {
-        let exec = |session: &str, path: &str| {
-            json!({
-                "ts": "2026-11-30T15:00:00Z", "event": "exec",
-                "process": { "path": path },
-                "session": { "id": session, "entry": "/opt/homebrew/Cellar/tmux/3.6a/bin/tmux" },
-            })
-        };
-        let mut tally = Tally::new(HOME);
-        for path in ["/usr/bin/git", "/usr/bin/git", "/bin/ls"] {
-            tally.add(&exec("7", path));
-        }
-        tally.add(&exec("8", "/bin/ls"));
-        tally.add(&json!({
-            "ts": "2026-11-22T09:00:00Z", "event": "prompt",
-            "prompt": { "agent": "claude-code", "text": "x" },
-            "process": { "path": "claude" }, "session": { "id": "7" },
-        }));
-        let report = tally.report(NOW, NOW);
-        assert_eq!(report.since.as_deref(), Some(NOW), "not the prompt's time");
-        let facts = report.facts;
-        let session = fact_of(&facts, "session");
-        assert_eq!(session.headline, "Your tmux session started 3 programs");
-        assert_eq!(session.note, "Claude Code took 1 prompt in it.");
-        assert_eq!(
-            session.rows[0],
-            Row {
-                name: "git".into(),
-                detail: String::new(),
-                count: 2
-            }
-        );
-    }
-
-    /// A program with no signature is a row by its name, with where it is
-    /// and who started it.
-    #[test]
-    fn an_unsigned_program_is_named_with_where_it_is() {
-        let mut tally = Tally::new(HOME);
-        tally.add(&json!({
-            "ts": NOW, "event": "exec", "_facts": { "unsigned": true },
-            "process": { "path": "/Users/ana/Downloads/setup" },
-            "parents": ["/bin/zsh -l"], "session": { "id": "4", "entry": "/bin/zsh" },
-        }));
-        let facts = tally.facts();
-        let unsigned = fact_of(&facts, "unsigned");
-        assert_eq!(
-            unsigned.rows[0],
-            Row {
-                name: "setup".into(),
-                detail: "~/Downloads · started by zsh".into(),
-                count: 1
-            }
-        );
-    }
-
-    /// A write to an agent's settings is counted and a read of them is not,
-    /// and the same of a file that starts on its own.
-    #[test]
-    fn only_a_write_to_an_agents_files_is_counted() {
-        let touch = |event: &str, access: &str, facts: Value, file: &str| {
-            json!({
-                "ts": "2026-11-30T15:00:00Z", "event": event, "access": access, "file": file,
-                "_facts": facts,
-                "process": { "path": "/usr/bin/python3" }, "session": { "id": "3" },
-            })
-        };
+    fn an_agents_files_are_jewels_when_changed() {
+        let python = "/usr/bin/python3";
+        let launchd = "/sbin/launchd";
         let settings = "/Users/ana/.claude/settings.json";
-        let mut tally = Tally::new(HOME);
-        tally.add(&touch(
-            "open",
-            "read",
-            json!({ "agent_settings": true }),
-            settings,
-        ));
-        assert!(tally.facts().iter().all(|f| f.kind != "agents"));
-        tally.add(&touch(
-            "open",
-            "write",
-            json!({ "agent_settings": true }),
-            settings,
-        ));
-        tally.add(&touch(
-            "create",
-            "",
-            json!({ "persistence": true }),
-            "/Users/ana/Library/LaunchAgents/com.example.plist",
-        ));
+        let agent = "/Users/ana/Library/LaunchAgents/x.plist";
+        let plugin = "/Users/ana/.claude/plugins/x.json";
+        let mut tally = Tally::default();
+        tally.add(&touch("open", "read", python, true, settings, launchd));
+        tally.add(&touch("create", "", python, true, agent, launchd));
+        tally.add(&touch("open", "write", python, true, plugin, launchd));
+        assert!(tally.facts().is_empty());
+
+        tally.add(&touch("open", "write", python, true, settings, launchd));
+        let mcp = "/Users/ana/.claude.json";
+        tally.add(&touch("rename", "", python, true, mcp, launchd));
+        // a shell under a shell under the agent is the agent's
+        let transcript = "/Users/ana/.claude/projects/-x/abc.jsonl";
+        let mut read = open("/bin/zsh", true, transcript, "/bin/zsh -c cat");
+        read["parents"] = json!([
+            "/bin/zsh -c cat",
+            "/Users/ana/.local/share/claude/versions/2.1.330"
+        ]);
+        tally.add(&read);
+        tally.add(&open("/bin/cat", true, transcript, "/bin/zsh"));
         let facts = tally.facts();
-        let agents = fact_of(&facts, "agents");
+        let kinds: Vec<_> = facts.iter().map(|f| (f.kind, f.jewel)).collect();
         assert_eq!(
-            agents.headline,
-            "python3 wrote to your AI agents' own files"
-        );
-        assert_eq!(agents.rows[0].detail, "~/.claude/settings.json");
-        let startup = fact_of(&facts, "startup");
-        assert_eq!(
-            startup.headline,
-            "1 program wrote a file that runs on its own"
+            kinds,
+            [
+                ("transcripts", "AI agents' transcripts"),
+                ("agents", "AI agents' MCP servers"),
+                ("agents", "AI agents' settings and hooks"),
+            ]
         );
         assert_eq!(
-            startup.rows[0].detail,
-            "~/Library/LaunchAgents/com.example.plist"
+            fact_of(&facts, "AI agents' settings and hooks").headline,
+            "Only python3 changed your AI agents' settings and hooks"
+        );
+        assert_eq!(
+            facts[0].headline,
+            "2 programs opened your AI agents' transcripts"
+        );
+        assert_eq!(
+            facts[0].note,
+            "All of them are Apple's own, run by claude and zsh."
+        );
+        assert_eq!(
+            facts[0].rows[1].detail,
+            "~/.claude/projects/-x/abc.jsonl · run by claude"
+        );
+    }
+
+    /// A jewel that is kept on this Mac and that nothing opened is named
+    /// with where it is, once, and one that is not here is left out.
+    #[test]
+    fn a_jewel_nothing_opened_is_named_too() {
+        let home = tempfile::tempdir().unwrap();
+        let exodus = "Library/Application Support/Exodus";
+        for dir in [".ssh", ".aws", ".config/gh", ".electrum", exodus] {
+            std::fs::create_dir_all(home.path().join(dir)).unwrap();
+        }
+        let mut tally = Tally::default();
+        let key = "/Users/ana/.ssh/id_ed25519";
+        tally.add(&open("/usr/bin/ssh", true, key, "/bin/zsh"));
+        let report = tally.report(NOW, NOW, home.path());
+        let untouched: Vec<_> = report.untouched.iter().map(|u| (u.name, u.at)).collect();
+        assert_eq!(
+            untouched,
+            [
+                ("AWS credentials", "~/.aws"),
+                ("GitHub CLI token", "~/.config/gh"),
+                ("crypto wallets", "~/Library/Application Support/Exodus"),
+            ]
+        );
+        let said = text(&report);
+        assert!(
+            said.starts_with(
+                "Your crown jewels, the last 1m: 1 of 4 opened or changed, by 1 program.\n"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains("\n  Nothing opened these 3\n      AWS credentials            ~/.aws\n"),
+            "{said}"
         );
     }
 
     /// With nothing recorded the report says so, and how soon there will be.
     #[test]
     fn an_empty_lake_is_said_plainly() {
-        let report = Tally::new(HOME).report(NOW, NOW);
+        let report = Tally::default().report(NOW, NOW, Path::new(NOWHERE));
         assert!(report.facts.is_empty());
         assert!(text(&report).starts_with("Nothing is recorded yet."));
     }
 
-    /// The terminal's report has each fact's sentence, its rows cut to
-    /// their columns, and the count of the rows it left out.
+    /// The terminal's report has each jewel's sentence, its rows cut to
+    /// their columns, and the count of the rows it left out. The watching
+    /// began with the first thing the sensor saw, not with an older prompt.
     #[test]
-    fn the_terminal_shows_a_facts_first_rows() {
-        let mut tally = Tally::new(HOME);
+    fn the_terminal_shows_a_jewels_first_rows() {
+        let mut tally = Tally::default();
         for n in 0..8 {
             tally.add(&open(
                 &format!("/usr/libexec/daemon{n}"),
@@ -1008,9 +839,16 @@ mod tests {
                 "/sbin/launchd",
             ));
         }
-        let said = text(&tally.report(NOW, "2026-11-30T17:10:00Z"));
+        tally.add(&json!({
+            "ts": "2026-11-22T09:00:00Z", "event": "prompt",
+            "prompt": { "agent": "claude-code", "text": "x" },
+            "process": { "path": "claude" }, "session": { "id": "7" },
+        }));
+        let report = tally.report(NOW, "2026-11-30T17:10:00Z", Path::new(NOWHERE));
+        assert_eq!(report.since.as_deref(), Some(NOW), "not the prompt's time");
+        let said = text(&report);
         assert!(said.starts_with(
-            "This Mac, the last 2h 10m: 8 events recorded, from 8 programs and to 0 hosts.\n"
+            "Your crown jewels, the last 2h 10m: 1 of 1 opened or changed, by 8 programs.\n"
         ));
         assert!(said.contains(
             "\n  8 programs opened your login Keychain\n  All of them are Apple's own.\n"
@@ -1029,35 +867,35 @@ mod tests {
         let lake = tempfile::tempdir().unwrap();
         let wal = lake.path().join("wal");
         std::fs::create_dir_all(&wal).unwrap();
-        let line = |host: &str| {
+        let line = |ts: &str, key: &str| {
             json!({
-                "ts": "2026-11-30T15:00:00Z", "event": "connect", "connect": { "host": host },
-                "process": { "path": "/usr/bin/curl" }, "session": { "id": "1" },
+                "ts": ts, "event": "open", "access": "read",
+                "file": format!("/Users/ana/.ssh/{key}"),
+                "process": { "path": "/usr/bin/ssh", "platform": true },
+                "session": { "id": "1" },
             })
             .to_string()
         };
-        let old = json!({
-            "ts": "2026-11-01T00:00:00Z", "event": "connect", "connect": { "host": "old.example" },
-            "process": { "path": "/usr/bin/curl" }, "session": { "id": "1" },
-        });
         // two whole lines, one from before the range, and one half written
         std::fs::write(
             wal.join("01A.bin"),
             format!(
-                "{}\n{}\n{old}\n{{\"ts\":\"2026-11-30T15",
-                line("a.example"),
-                line("b.example")
+                "{}\n{}\n{}\n{{\"ts\":\"2026-11-30T15",
+                line(NOW, "id_a"),
+                line(NOW, "id_b"),
+                line("2026-11-01T00:00:00Z", "id_old")
             ),
         )
         .unwrap();
         std::fs::write(
             wal.join("01B.bin.sealed"),
-            format!("{}\n", line("c.example")),
+            format!("{}\n", line(NOW, "id_c")),
         )
         .unwrap();
         let from = "2026-11-30T00:00:00Z";
-        let tally = tally(lake.path(), from, HOME).await.unwrap();
-        let report = tally.report(from, from);
-        assert_eq!((report.records, report.hosts), (3, 3));
+        let tally = tally(lake.path(), from).await.unwrap();
+        let report = tally.report(from, from, Path::new(NOWHERE));
+        assert_eq!(report.records, 3);
+        assert_eq!(report.facts[0].rows[0].detail, "id_a, id_b and id_c");
     }
 }
