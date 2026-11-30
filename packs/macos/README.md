@@ -315,7 +315,8 @@ session's window is a program starting, and each is an Apple platform binary
 by its code signature, under `/System/` or `/usr/libexec/` (the sealed
 system volume, which nothing a person runs can write to), started by launchd
 with nothing between, with no arguments (launchd's own `xpcproxy` aside,
-whose arguments name the job), with none of the facts above, and not a
+whose arguments name the job, and Spotlight's `mdworker_shared` with the one
+command line it is always started with), with none of the facts above, and not a
 program that runs code it is handed (a shell, `jsc`, `perl`). A file in the
 groups above, a connection or a child is another record, and the session is
 summed up whole. None of these is a name a program chooses for itself. On a

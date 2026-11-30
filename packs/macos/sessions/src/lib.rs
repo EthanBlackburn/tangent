@@ -83,6 +83,20 @@ const SYSTEM: [&str; 2] = ["/System/", "/usr/libexec/"];
 /// What launchd starts each of its jobs through: its arguments name the job,
 /// and it becomes the job's program.
 const XPCPROXY: &str = "/usr/libexec/xpcproxy";
+/// Spotlight's indexing worker, and the one command line launchd starts it
+/// with: the arguments are Apple's own and say only which kind of worker it
+/// is. On a Mac in use it is started every few seconds. What an importer
+/// loaded into it then reads is a record of its own, and a window with one
+/// is summed up whole.
+const SPOTLIGHT_WORKER: &str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared";
+const SPOTLIGHT_WORKER_ARGS: [&str; 6] = [
+    "-s",
+    "mdworker",
+    "-c",
+    "MDSImporterWorker",
+    "-m",
+    "com.apple.mdworker.shared",
+];
 /// Programs that run the code they are handed, by the name before any
 /// version (`perl5.34`): one of these with no arguments reads its script
 /// from where launchd points its input.
@@ -113,7 +127,8 @@ const RUNS_CODE: &[&str] = &[
 /// an Apple platform binary, by its code signature; from the sealed system
 /// volume; started by launchd itself, with nothing between; with no
 /// arguments, so nobody told it what to do (launchd's own xpcproxy aside,
-/// whose arguments name the job); with no fact of the pack's on it; and not
+/// whose arguments name the job, and Spotlight's worker with the one command
+/// line it is always started with); with no fact of the pack's on it; and not
 /// one that runs code it is handed. Anything else the session did (a file
 /// the pack keeps, a connection, a child) is a record that is not such a
 /// start, and the session is summed up whole.
@@ -127,7 +142,14 @@ fn idle_service(records: &[Value]) -> bool {
         let base = path.rsplit('/').next().unwrap_or(path);
         let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
         let bare = match r.pointer("/exec/args") {
-            Some(Value::Array(args)) => args.len() <= 1,
+            Some(Value::Array(args)) => {
+                args.len() <= 1
+                    || (path == SPOTLIGHT_WORKER
+                        && args[1..]
+                            .iter()
+                            .map(Value::as_str)
+                            .eq(SPOTLIGHT_WORKER_ARGS.iter().map(|a| Some(*a))))
+            }
             _ => false,
         };
         let facts = match r.get("_facts") {
@@ -1580,6 +1602,29 @@ mod tests {
         let proxy = started("/usr/libexec/xpcproxy", &["xpcproxy", "com.apple.triald"]);
         let service = started("/usr/libexec/triald", &["/usr/libexec/triald"]);
         assert!(idle_service(&[proxy.clone(), service.clone()]));
+
+        // Spotlight's worker, as launchd starts it
+        let worker =
+            |args: &[&str]| started(SPOTLIGHT_WORKER, &[&[SPOTLIGHT_WORKER], args].concat());
+        assert!(idle_service(&[
+            proxy.clone(),
+            worker(&SPOTLIGHT_WORKER_ARGS)
+        ]));
+        // and told anything else, or another program given its arguments
+        assert!(!idle_service(&[
+            proxy.clone(),
+            worker(&["-s", "mdworker", "-c", "x"])
+        ]));
+        let mut longer = SPOTLIGHT_WORKER_ARGS.to_vec();
+        longer.push("x");
+        assert!(!idle_service(&[proxy.clone(), worker(&longer)]));
+        assert!(!idle_service(&[
+            proxy.clone(),
+            started(
+                "/usr/libexec/triald",
+                &[&["triald"], &SPOTLIGHT_WORKER_ARGS[..]].concat()
+            ),
+        ]));
 
         let with = |mut r: Value, at: &str, v: Value| {
             *r.pointer_mut(at).unwrap() = v;
