@@ -65,6 +65,10 @@ pub struct Jewel {
     pub name: &'static str,
     pub read: Vec<Row>,
     pub written: Vec<Row>,
+    /// The files the name stands for here: each one touched, `~` the home,
+    /// the most often first. Not in the terminal's report: the app shows
+    /// them when the name is pointed at.
+    pub files: Vec<Row>,
 }
 
 /// A jewel that is on this Mac and that nothing touched.
@@ -118,6 +122,7 @@ impl Report {
                 json!({
                     "kind": j.kind, "name": j.name,
                     "read": rows_json(&j.read), "written": rows_json(&j.written),
+                    "files": rows_json(&j.files),
                 })
             })
             .collect();
@@ -277,11 +282,13 @@ struct Seen {
     apple: bool,
 }
 
-/// A jewel something touched: who read it, and who wrote it.
+/// A jewel something touched: who read it, who wrote it, and which of its
+/// files.
 struct Touched {
     group: Group,
     read: BTreeMap<String, Seen>,
     written: BTreeMap<String, Seen>,
+    files: BTreeMap<String, u64>,
 }
 
 /// What is counted of the one program `--program` names, beside its
@@ -373,7 +380,11 @@ impl Tally {
             group,
             read: BTreeMap::new(),
             written: BTreeMap::new(),
+            files: BTreeMap::new(),
         });
+        // a path as a person names it: their home is `~`, as the pack has it
+        let named = paths::home(file).map_or_else(|| file.to_string(), |(_, tilde)| tilde);
+        *jewel.files.entry(named).or_default() += 1;
         let seen = match written {
             true => jewel.written.entry(name.clone()),
             false => jewel.read.entry(name.clone()),
@@ -424,6 +435,11 @@ impl Tally {
                     name,
                     read: programs(&t.read),
                     written: programs(&t.written),
+                    files: ranked(t.files.iter().map(|(file, count)| Row {
+                        name: file.clone(),
+                        detail: String::new(),
+                        count: *count,
+                    })),
                 })
             })
             .collect();
@@ -847,6 +863,18 @@ mod tests {
         assert_eq!(keys.written, [row("security", "run by claude", 1)]);
         let ssh = jewel(&report.jewels, "~/.ssh");
         assert_eq!(ssh.read, [row("ssh", "run by git", 2)]);
+        assert_eq!(
+            ssh.files,
+            [
+                row("~/.ssh/id_ed25519", "", 1),
+                row("~/.ssh/known_hosts", "", 1)
+            ],
+            "the files the name stands for"
+        );
+        assert_eq!(
+            keys.files,
+            [row("~/Library/Keychains/login.keychain-db", "", 7)]
+        );
         assert!(ssh.written.is_empty());
         let memory = jewel(&report.jewels, "Agent instructions");
         assert_eq!(memory.written, [row("claude", "", 1)]);
