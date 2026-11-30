@@ -24,9 +24,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Two runs of tangent watch mac. In the first, a developer adds their own SSH key, installs redis and an editor extension; Tangent's judge marks the session and its reviewer clears it as benign, with no notification. In the second, an editor extension update hides a backdoor; the judge flags the editor, the terminal and the login item the backdoor adds, all three are reviewed malicious, and each becomes a macOS notification.">
+  <img src="docs/img/demo.gif" alt="Two runs of a Mac's watch, as a terminal follows it. In the first, a developer adds their own SSH key, installs redis and an editor extension; Tangent's judge marks the session and its reviewer clears it as benign, with no notification. In the second, an editor extension update hides a backdoor; the judge flags the editor, the terminal and the login item the backdoor adds, all three are reviewed malicious, and each becomes a macOS notification.">
   <br>
-  <sub>What <code>tangent watch mac</code> shows for <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">two recorded runs</a>, re-created from their records and sped up.</sub>
+  <sub>What a Mac's watch says in a terminal (<code>tangent status --follow</code>) for <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">two recorded runs</a>, re-created from their records and sped up.</sub>
 </p>
 
 ---
@@ -47,15 +47,17 @@ Also available via Homebrew (`brew tap ethanblackburn/tangent && brew install ta
 
 ### 2. Watch your Mac (100% local by default)
 
-Grant your terminal Full Disk Access (System Settings → Privacy & Security, then restart the terminal) and run:
-
 ```bash
-tangent watch mac
+tangent up
 ```
 
-- **Local by default:** On Apple Silicon (32 GB+ RAM), Tangent downloads a SHA-256-verified local server (its own copy of Ollama) and Inkling 2 Mini (~20 GB) into `~/.cache/tangent/models` after asking, starts it automatically, and stops it when you exit. Nothing leaves your Mac.
-- **Zero manual sensor setup:** Tangent downloads the Apple-signed, notarized Endpoint Security sensor once per version and verifies its signature and notarization before each start. It asks for `sudo` once to start the sensor and `tcpdump`.
-- **Hosted option:** Pass `--provider anthropic|bedrock|openai|openrouter` to use that provider's pair instead (works on any Mac, regardless of RAM). Claude Haiku 5.5 + Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair measured on the Mac attacks below; OpenAI's and OpenRouter's are not yet. On an Intel Mac or one with under 32 GB, `tangent watch mac` stops before downloading anything and lists the command for each provider, with whether its key is already in your environment; it never switches to a hosted model on its own.
+It watches in the background, with a Tangent icon in your menu bar: through sleep, a closed terminal and a restart. `tangent up --headless` is the same without the menu bar.
+
+- **Twice yours to say yes to, the first time:** your password, once, to install Tangent.app and its sensor, and Full Disk Access for Tangent.app, in the System Settings pane it opens. Watching starts within seconds of the grant, and no start after that asks for either.
+- **Local by default:** On Apple Silicon (32 GB+ RAM), Tangent downloads a SHA-256-verified local server (its own copy of Ollama) and Inkling 2 Mini (~20 GB) into `~/.cache/tangent/models` after asking, and starts and stops it with the watch. Nothing leaves your Mac.
+- **Zero manual sensor setup:** Tangent downloads the Apple-signed, notarized Endpoint Security sensor once per version and verifies its signature and notarization before it is installed to run as root.
+- **Hosted option:** Pass `--provider anthropic|bedrock|openai|openrouter` to use that provider's pair instead (works on any Mac, regardless of RAM). Its key is read from your environment once and kept in your Login Keychain. Claude Haiku 5.5 + Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair measured on the Mac attacks below; OpenAI's and OpenRouter's are not yet. On an Intel Mac or one with under 32 GB, `tangent up` stops before downloading anything and lists the command for each provider, with whether its key is already in your environment; it never switches to a hosted model on its own.
+- **What it finds:** a review that upholds an alert is a notification, and the app has each alert and its review. `tangent status --follow` says them in a terminal as they happen, `tangent health` whether the watch is keeping up, and `tangent down` pauses it.
 - **What it sees:** Every program run and its process tree, reads/writes of credentials, AI-agent configs, and login items, per-process outbound connections, and what you ask Claude Code (from `~/.claude` transcripts).
 
 ### 3. Watch your cloud & SaaS accounts
@@ -151,7 +153,7 @@ Evaluated against 59,342 records across ~13.5 months of a synthetic startup's AW
 
 ## Privacy & cost
 
-**Where your data goes:** Raw logs never leave your machine unless you route them somewhere. When running locally (`tangent watch mac` default, or `tangent watch cloud --local`), **nothing leaves your machine at all**. With a hosted model, only the compiled summaries/records (and the queries/files the reviewer inspects during an alert) are sent directly to the model provider you chose.
+**Where your data goes:** Raw logs never leave your machine unless you route them somewhere. When running locally (`tangent up` default, or `tangent watch cloud --local`), **nothing leaves your machine at all**. With a hosted model, only the compiled summaries/records (and the queries/files the reviewer inspects during an alert) are sent directly to the model provider you chose.
 
 **Cost:** Tangent is Apache-2.0 licensed with no subscription. Running locally costs $0 in API fees. On hosted models, you pay only your model provider's token usage — rough cloud judge estimates for a 50-person company on Claude Haiku 5.5:
 

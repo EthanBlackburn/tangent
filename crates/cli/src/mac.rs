@@ -240,7 +240,7 @@ impl Mac {
         let mut header = String::from(match self.watched {
             false => "# tangent.yaml, written by `tangent init mac`.\n#\n",
             true => {
-                "# tangent.yaml, written by `tangent watch mac` each time it starts: an edit\n\
+                "# tangent.yaml, written by the watch `tangent up` starts, each time it starts: an edit\n\
                  # here is lost. `tangent init mac` writes one to keep.\n#\n"
             }
         });
@@ -341,13 +341,11 @@ pub fn brief_of(provider: Option<Provider>, named: Option<&(String, String)>) ->
 /// key in the environment already: where the records go is the person's to
 /// say, so none is picked for them.
 pub fn runs_here(mac: &Mac) -> Result<()> {
-    let verb = if mac.watched { "watch" } else { "init" };
-    runs_here_as(mac, &format!("tangent {verb} mac"))
+    runs_here_as(mac, if mac.watched { "tangent up" } else { "tangent init mac" })
 }
 
 /// [`runs_here`] for a command of another name, which is the one each
-/// provider's line gives: `tangent up` is not told to run `tangent watch
-/// mac`, which would watch in its terminal.
+/// provider's line gives.
 pub fn runs_here_as(mac: &Mac, command: &str) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("this watches a Mac, with macOS's Endpoint Security, and this machine is not one");
@@ -479,7 +477,7 @@ mod tests {
                     "{mac:?}"
                 );
                 assert_eq!(
-                    config.contains("written by `tangent watch mac`"),
+                    config.contains("written by the watch `tangent up` starts"),
                     mac.watched,
                     "{mac:?}"
                 );
@@ -591,13 +589,13 @@ mod tests {
     #[test]
     fn a_mac_too_small_for_inkling_is_given_each_provider_s_command() {
         let why = "this Mac has 16 GB of memory, and Inkling 2 Mini needs 32";
-        let said = pick(why, "tangent watch mac", |var| var == "AWS_PROFILE");
+        let said = pick(why, "tangent up", |var| var == "AWS_PROFILE");
         assert!(
             said.starts_with(
                 "this Mac has 16 GB of memory, and Inkling 2 Mini needs 32.\n\
                  Pick a hosted provider to watch this Mac:\n\n\
-                 \x20 tangent watch mac --provider bedrock      (AWS_PROFILE is set)\n\
-                 \x20 tangent watch mac --provider anthropic    (needs ANTHROPIC_API_KEY)\n"
+                 \x20 tangent up --provider bedrock      (AWS_PROFILE is set)\n\
+                 \x20 tangent up --provider anthropic    (needs ANTHROPIC_API_KEY)\n"
             ),
             "{said}"
         );

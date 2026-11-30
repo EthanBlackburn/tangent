@@ -123,13 +123,14 @@ It reads each source as it happens, from an hour back. CloudTrail is among them 
 
 To change more than the flags do, `tangent init cloud` with the same flags writes the same pipeline for you to edit.
 
-## This Mac: `tangent watch mac`
+## This Mac: `tangent up`
 
 ```bash
-tangent watch mac
+tangent up              # with a Tangent icon in the menu bar
+tangent up --headless   # without one
 ```
 
-It watches the Mac it runs on: what each program runs, opens and connects to, and what you ask Claude Code, a session (a terminal tab, an app, an agent) at a time. There is nothing to choose but who judges:
+It watches the Mac it runs on, in the background: what each program runs, opens and connects to, and what you ask Claude Code, a session (a terminal tab, an app, an agent) at a time. It goes on through a closed terminal, sleep and a restart, until `tangent down`. There is nothing to choose but who judges:
 
 | | judges and reviews | where your records go | it needs |
 |---|---|---|---|
@@ -143,12 +144,12 @@ Inkling's settings here are the ones measured on cloud logs, with room for the l
 
 Two things are yours to do:
 
-- **Your password,** once, when it starts: sudo runs the sensor and macOS's tcpdump as root.
-- **Full Disk Access** for the terminal it runs in (System Settings, Privacy & Security), and a restart of the terminal after the grant.
+- **Your password,** once, the first time: it installs Tangent.app and the sensor, which runs as root. No later start asks for it.
+- **Full Disk Access** for Tangent.app, in the System Settings pane `tangent up` opens. Watching starts within seconds of the grant.
 
 The sensor, which reads what each program does, is the release's: tangent downloads it once per version, and before each start checks that it is the one tangent's team signed and Apple notarized, since it runs as root.
 
-It keeps its pipeline in `~/.local/share/tangent/mac`, as `watch cloud` keeps its own, and says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it, a minute or so after its alert.
+It keeps its pipeline in `~/.local/share/tangent/mac`, as `watch cloud` keeps its own. A review that upholds an alert is a notification, and the app has every alert and its review. In a terminal, `tangent status --follow` says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it, a minute or so after its alert; `tangent status` and `tangent health` say how the watch is doing, and `tangent down` pauses it.
 
 ### Who touched your crown jewels: `tangent report`
 
@@ -187,7 +188,7 @@ Tangent's app shows the rankings under This Mac, the files a jewel's name stands
 ### See it catch something: `tangent simulate`
 
 ```bash
-tangent simulate              # in another terminal, while `tangent watch mac` runs: lists the attacks and asks which
+tangent simulate              # while the watch `tangent up` started runs: lists the attacks and asks which
 tangent simulate credentials  # or name one
 tangent simulate agent
 ```
@@ -201,6 +202,6 @@ It is safe to run on the Mac you work on. The project is a directory made for th
 
 That server listens on your Mac's own address on its network and not on 127.0.0.1, since an upload to 127.0.0.1 is one that went nowhere. What is sent still goes from your Mac to your Mac, but for the few seconds the attack takes another device on that network could reach the server, to fetch the script or to send it something it throws away. So the command says so with its steps, before it runs them. Naming the attack is asking for it, and nothing is asked in the terminal. Tangent's app runs the same two from its Simulate menu: its window shows each step and what the attack cannot do, runs it when you agree there, and then shows it run, flagged and reviewed.
 
-`tangent watch mac` then says what it makes of it, in its own terminal: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. With the hosted pair the judge flagged both and the reviewer then called them benign, rightly: it worked out from the records that the files were made by the command that took or changed them and went no further than this Mac. That is the two passes doing their work, and the alert is the thing to look for. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
+The watch then says what it makes of it, in the app and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. With the hosted pair the judge flagged both and the reviewer then called them benign, rightly: it worked out from the records that the files were made by the command that took or changed them and went no further than this Mac. That is the two passes doing their work, and the alert is the thing to look for. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
 
 `tangent init mac` writes the same pipeline where you are, to edit and to run with `tangent watch --config tangent.yaml`: tangent.yaml, the two briefs, and profiles.yaml, which says what each known program is expected to read, start and connect to. [packs/macos](../packs/macos) describes each part.

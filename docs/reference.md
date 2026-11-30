@@ -16,7 +16,7 @@ Tangent ships with everything you need to develop, test, and benchmark your own 
 * `tangent bench` – measure throughput and latency before deploying
 * `tangent watch --config tangent.yaml` – run a pipeline of your own, and say what it finds
 * `tangent watch cloud` – `tangent init` and that in one: your audit logs watched, with no config to keep ([Try it](/docs/try-it.md#tangent-watch-cloud-both-steps-in-one))
-* `tangent watch mac` – the same for the Mac it runs on, judged by a model on that Mac ([Try it](/docs/try-it.md#this-mac-tangent-watch-mac))
+* `tangent up` – this Mac watched in the background, judged by a model on that Mac, with a menu bar (`--headless` without one); `tangent status --follow` says what it finds, `tangent down` pauses it ([Try it](/docs/try-it.md#this-mac-tangent-up))
 * `tangent config` – print a config as the runtime reads it, its includes merged
 * `tangent query` – one read-only SQL statement over a lake's Parquet files
 

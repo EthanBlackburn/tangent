@@ -1495,14 +1495,14 @@ pub(crate) mod tests {
     /// is said. The commands stand in a column.
     #[test]
     fn a_provider_s_command_says_whether_its_key_is_set() {
-        let ways = providers("tangent watch mac", |var| var == "OPENAI_API_KEY");
+        let ways = providers("tangent up", |var| var == "OPENAI_API_KEY");
         let lines = table(&ways);
         assert_eq!(
             lines,
-            "  tangent watch mac --provider openai       (OPENAI_API_KEY is set)\n\
-             \x20 tangent watch mac --provider anthropic    (needs ANTHROPIC_API_KEY)\n\
-             \x20 tangent watch mac --provider bedrock      (AWS_PROFILE is not set: your AWS profile `default`)\n\
-             \x20 tangent watch mac --provider openrouter   (needs OPENROUTER_API_KEY)"
+            "  tangent up --provider openai       (OPENAI_API_KEY is set)\n\
+             \x20 tangent up --provider anthropic    (needs ANTHROPIC_API_KEY)\n\
+             \x20 tangent up --provider bedrock      (AWS_PROFILE is not set: your AWS profile `default`)\n\
+             \x20 tangent up --provider openrouter   (needs OPENROUTER_API_KEY)"
         );
         let ways = providers("tangent init cloud", |var| var == "AWS_PROFILE");
         assert_eq!(

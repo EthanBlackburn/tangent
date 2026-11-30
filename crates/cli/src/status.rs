@@ -1,5 +1,5 @@
 //! Live watch status written atomically to `status.json` inside the pipeline
-//! directory (`~/.local/share/tangent/mac/status.json` for `watch mac`).
+//! directory (`~/.local/share/tangent/mac/status.json` for a Mac's watch).
 //!
 //! Read by the macOS menu bar app (`Tangent.app`) via kqueue and by
 //! `tangent status` so both show the same live counts, model info, recent

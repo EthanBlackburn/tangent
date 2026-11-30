@@ -253,7 +253,7 @@ let noClick = DispatchWorkItem { exit(0) }
 let menuAfter = 1.0
 
 /// Where `tangent up` puts the app (`INSTALLED_DIR` in crates/shared). Only
-/// that copy has a menu bar to show: the one `tangent watch mac` keeps in its
+/// that copy has a menu bar to show: the one a watch keeps in its
 /// cache is opened by macOS for a click and for nothing else, and a click
 /// that is slow to come must not leave an icon nobody asked for.
 let installedApp = "/Applications/Tangent.app"

@@ -1,6 +1,7 @@
 //! `tangent watch`: runs a pipeline and says what it finds.
 //!
-//! `watch cloud` and `watch mac` are `tangent init` and the run in one
+//! `watch cloud`, and the watch of a Mac that `tangent up` has launchd
+//! start as `watch mac`, are `tangent init` and the run in one
 //! command, for whoever has no wish to keep a config. What init would
 //! write for the same flags goes into a directory of tangent's own, written
 //! again at each start, and tangent runs in that directory, so what the
@@ -193,8 +194,9 @@ pub async fn cloud(
     .await
 }
 
-/// `tangent watch mac`: the pipeline `tangent init mac` writes, kept in
-/// tangent's own directory, and run.
+/// The watch of this Mac, which `tangent up` has launchd start: the
+/// pipeline `tangent init mac` writes, kept in tangent's own directory, and
+/// run.
 pub async fn mac(
     provider: Option<Provider>,
     named: Option<(String, String)>,
@@ -226,7 +228,7 @@ pub async fn mac(
         pace: "a session\n\
                is judged five minutes at a time, or an agent's turn at its end, and an alert is\n\
                reviewed as soon as it is raised.",
-        shown: Some("To see it catch an attack, run `tangent simulate` in another terminal."),
+        shown: Some("To see it catch an attack, run `tangent simulate`."),
         no_notify,
     })
     .await

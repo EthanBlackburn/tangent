@@ -114,7 +114,7 @@ interface model {
   /// the next turn, where it can. `trace` names the conversation, and has
   /// its turns told as they happen: each a line of JSON logged at target
   /// `tangent::agent` with the trace (what the last calls were given back,
-  /// then the turn or its error), which `tangent watch mac` writes to
+  /// then the turn or its error), which a Mac's watch writes to
   /// `agent.ndjson`. It is not sent to the model.
   ///
   /// The reply is JSON:
