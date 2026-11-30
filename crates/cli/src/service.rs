@@ -289,12 +289,20 @@ pub async fn up(
     let dir = watch::data_dir("mac")?;
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
 
-    // What this one says, or what the last one did. Nothing is picked for
-    // whoever has named none: that is the model on this Mac.
+    // What this one says, or what the last one did. Nothing hosted is
+    // picked for whoever has named none: that is the model on this Mac,
+    // where it has the memory to be started unasked, and where it has not
+    // the choice is theirs to make.
     let provider = match (provider_flag, local_flag) {
         (Some(provider), _) => Some(provider),
         (None, true) => None,
-        (None, false) => read_choice(&dir).unwrap_or(None),
+        (None, false) => match read_choice(&dir) {
+            Some(last) => last,
+            None => match mac::say_who("tangent up") {
+                Some(say) => bail!("{say}"),
+                None => None,
+            },
+        },
     };
     // The models go with the provider they were named for: naming a
     // provider again is its pair again, and `tangent up` alone is what the
