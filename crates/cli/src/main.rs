@@ -257,9 +257,8 @@ enum Commands {
         provider: Option<init::Provider>,
         /// Inkling 2 Mini on this Mac, so no record leaves it (Apple
         /// Silicon, 32 GB of memory or more). `tangent up` alone starts it
-        /// on a Mac with 64 GB or more; with less it is asked for with
-        /// this or in the app, since it may not keep up there. It is
-        /// remembered too
+        /// on a Mac with 64 GB or more; with less, choose it with this or
+        /// in the app (it may not keep up). The choice is remembered
         #[arg(long)]
         local: bool,
         /// Other models than the provider's pair, by the exact name each
