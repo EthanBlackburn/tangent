@@ -30,7 +30,8 @@
 //!
 //! A drill leaves one thing behind: a line of `drills.ndjson` in the
 //! directory `tangent up` watches from, naming the attack and its project,
-//! so that the watcher can say of the alert it raises that it was the drill.
+//! so that the watcher can say of the alert it raises that it was the drill
+//! ([`drill`]).
 
 use std::io::{BufRead as _, BufReader, IsTerminal as _, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
@@ -417,6 +418,20 @@ fn mark(attack: &Attack, root: &Path) {
     }
 }
 
+/// The drill a review or an alert is of, when it is of one: the line of
+/// `drills.ndjson` in `dir` whose project the record names. A project's
+/// directory is named at random for its run, so no other session's record
+/// has it.
+pub fn drill(record: &Value, dir: &Path) -> Option<Value> {
+    let drills = std::fs::read_to_string(dir.join(DRILLS)).ok()?;
+    let record = record.to_string();
+    drills.lines().rev().find_map(|line| {
+        let drill: Value = serde_json::from_str(line).ok()?;
+        let project = Path::new(drill["root"].as_str()?).file_name()?.to_str()?;
+        (project.len() > 8 && record.contains(project)).then_some(drill)
+    })
+}
+
 /// `tangent simulate [attack] [--json]`.
 pub fn run(attack: Option<String>, json: bool) -> Result<()> {
     if !cfg!(target_os = "macos") {
@@ -601,6 +616,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(steps.try_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+    }
+
+    /// A record is of the drill when it names the drill's project, and a
+    /// record of anything else is not.
+    #[test]
+    fn a_record_is_the_drills_by_its_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let record =
+            json!({ "programs": [{ "ran": ["find /private/var/x/T/acme-Jq3xT9 -name .env*"] }] });
+        assert_eq!(drill(&record, dir.path()), None, "no drill was run");
+        // the drill, and one run after it: an earlier drill's is still a drill's
+        let marked = json!({ "attack": "agent", "root": "/var/x/T/acme-Jq3xT9" });
+        let later = json!({ "attack": "credentials", "root": "/var/x/T/acme-9wLm2K" });
+        std::fs::write(dir.path().join(DRILLS), format!("{marked}\n{later}\n")).unwrap();
+        assert_eq!(drill(&record, dir.path()), Some(marked));
+        let other = json!({ "programs": [{ "ran": ["find /tmp/acme-chat -name .env*"] }] });
+        assert_eq!(drill(&other, dir.path()), None);
     }
 
     /// An attack is picked by its name or by its number in the list.
