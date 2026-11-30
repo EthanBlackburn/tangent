@@ -744,6 +744,22 @@ fn review_wait(config: &Path) -> Option<Duration> {
     Some(Duration::from_millis(plugin.expire_after_ms))
 }
 
+/// `tangent status --follow`: says what the watch running in `dir` finds as
+/// it finds it, in the lines that watch would say at a terminal of its own,
+/// until a signal. It is another process than the watch, and reads what the
+/// watch writes there: it keeps no status, shows no notification (the watch
+/// shows its own), and stopping it stops nothing.
+pub async fn follow(dir: &Path) -> Result<()> {
+    println!("\nFollowing what the watcher finds. Ctrl-C stops following; the watcher goes on.");
+    let wait = review_wait(&dir.join("tangent.yaml"));
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let said = tokio::spawn(Follow::new(dir, None, wait, None).run(stopped));
+    signalled().await;
+    let _ = stop.send(());
+    let _ = said.await;
+    Ok(())
+}
+
 /// Runs `config` until it ends or a signal, saying what it writes in
 /// `dir`, the directory it runs in, and showing through `notifier`, when
 /// there is one, the reviews that are notifications.
