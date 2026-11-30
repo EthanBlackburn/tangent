@@ -161,7 +161,7 @@ A crown jewel is something of yours worth taking or changing: the login Keychain
 
 For each one something touched, it names the programs, from the first minute of watching: how many opened your login Keychain and which of them are not Apple's, that only `gh` opened your GitHub token, what read your SSH keys and who ran it, what changed an agent's MCP servers. A credential or a transcript counts when it is opened, and an agent's settings when they are changed. The jewels that are on this Mac and that nothing opened are named too.
 
-It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints it for a program.
+It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. Tangent's app shows the same under This Mac, and `--json` prints it for a program.
 
 ### See it catch something: `tangent simulate`
 

@@ -1,9 +1,9 @@
-// report.swift: the app's "This Mac" view. What this Mac has been doing, in
-// a few facts with the programs named, as `tangent report --json` counts
-// them from the lake: who opened your keys, who talked to the most hosts,
-// what your busiest session started. No model is asked, so it has something
-// to say within a minute of Tangent starting, and on a Mac where nothing is
-// ever flagged.
+// report.swift: the app's "This Mac" view. Who touched this Mac's crown
+// jewels, as `tangent report --json` counts it from the lake: for the login
+// Keychain, the SSH keys, a browser's passwords, an AI agent's files, the
+// programs that opened or changed each, and the jewels nothing opened. No
+// model is asked, so it has something to say within a minute of Tangent
+// starting, and on a Mac where nothing is ever flagged.
 
 import AppKit
 import SwiftUI
@@ -17,36 +17,41 @@ struct ReportRow: Identifiable, Equatable {
     let count: Int
 }
 
+/// One jewel something touched, and the programs that did.
 struct ReportFact: Identifiable, Equatable {
-    /// `keys`, `network`, `session`, `agents`, `unsigned`, `startup`.
+    /// `keys`, `transcripts` or `agents`.
     let kind: String
+    let jewel: String
     let headline: String
     let note: String
-    /// What the number beside a row counts: `times`, `hosts`, `writes`.
-    let counted: String
     let rows: [ReportRow]
-    var id: String { kind }
+    var id: String { jewel }
 
     var symbol: String {
         switch kind {
         case "keys": return "key.fill"
-        case "network": return "network"
-        case "session": return "terminal.fill"
+        case "transcripts": return "text.bubble.fill"
         case "agents": return "wand.and.stars"
-        case "unsigned": return "signature"
-        case "startup": return "power"
         default: return "circle"
         }
     }
+}
+
+/// A jewel that is on this Mac and that nothing opened.
+struct UntouchedJewel: Identifiable, Equatable {
+    let name: String
+    let at: String
+    var id: String { at }
 }
 
 struct MacReport: Equatable {
     /// The first thing recorded in the range: when the watching it is of began.
     let since: Date?
     let records: Int
+    /// The programs that touched a jewel.
     let programs: Int
-    let hosts: Int
     let facts: [ReportFact]
+    let untouched: [UntouchedJewel]
 
     static func parse(_ data: Data) -> MacReport? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -54,9 +59,9 @@ struct MacReport: Equatable {
         let facts = (obj["facts"] as? [[String: Any]] ?? []).map { fact in
             ReportFact(
                 kind: fact["kind"] as? String ?? "",
+                jewel: fact["jewel"] as? String ?? "",
                 headline: fact["headline"] as? String ?? "",
                 note: fact["note"] as? String ?? "",
-                counted: fact["counted"] as? String ?? "",
                 rows: (fact["rows"] as? [[String: Any]] ?? []).enumerated().map { n, row in
                     ReportRow(
                         id: n,
@@ -69,8 +74,10 @@ struct MacReport: Equatable {
             since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
             records: int("records", obj),
             programs: int("programs", obj),
-            hosts: int("hosts", obj),
-            facts: facts)
+            facts: facts,
+            untouched: (obj["untouched"] as? [[String: Any]] ?? []).map {
+                UntouchedJewel(name: $0["name"] as? String ?? "", at: $0["at"] as? String ?? "")
+            })
     }
 }
 
@@ -177,13 +184,14 @@ struct ReportStage: View {
                 if let report = model.report, report.records > 0 {
                     summary(report)
                     ForEach(report.facts) { fact in
-                        Rectangle()
-                            .fill(Theme.hairline)
-                            .frame(height: 1)
-                            .padding(.vertical, 24)
+                        rule
                         FactView(fact: fact)
                     }
-                    Text("Counted from the log Tangent keeps on this Mac. No model read it, and none of it left this Mac. `tangent report` prints the same in a terminal.")
+                    if !report.untouched.isEmpty {
+                        rule
+                        UntouchedView(jewels: report.untouched)
+                    }
+                    Text("Counted from the log Tangent keeps on this Mac, against the macos pack's list of what is worth taking. No model read it, and none of it left this Mac. `tangent report` prints the same in a terminal.")
                         .font(.system(size: 11.5))
                         .foregroundColor(Theme.inkTertiary)
                         .lineSpacing(3)
@@ -205,6 +213,13 @@ struct ReportStage: View {
             if NSApp.windows.contains(where: { $0.isVisible && $0.title == "Tangent" }) { model.load() }
         }
         .onChange(of: model.range) { _ in model.load() }
+    }
+
+    private var rule: some View {
+        Rectangle()
+            .fill(Theme.hairline)
+            .frame(height: 1)
+            .padding(.vertical, 24)
     }
 
     private var header: some View {
@@ -247,16 +262,18 @@ struct ReportStage: View {
 
     @ViewBuilder
     private func summary(_ report: MacReport) -> some View {
-        Text(report.since.map { "What this Mac did since \(sinceWords($0))" } ?? "What this Mac did")
+        Text(report.since.map { "Who touched your crown jewels since \(sinceWords($0))" } ?? "Who touched your crown jewels")
             .font(.system(size: 24, weight: .semibold))
             .tracking(-0.4)
             .foregroundColor(Theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 16)
 
+        let jewels = report.facts.count + report.untouched.count
         HStack(spacing: 10) {
-            tile(grouped(report.programs), report.programs == 1 ? "program ran" : "programs ran")
-            tile(grouped(report.hosts), report.hosts == 1 ? "host contacted" : "hosts contacted")
-            tile(grouped(report.records), report.records == 1 ? "event kept" : "events kept")
+            tile(grouped(jewels), jewels == 1 ? "crown jewel on this Mac" : "crown jewels on this Mac")
+            tile(grouped(report.facts.count), "opened or changed")
+            tile(grouped(report.programs), report.programs == 1 ? "program touched one" : "programs touched them")
         }
         .padding(.top, 18)
     }
@@ -291,7 +308,7 @@ struct ReportStage: View {
             if !store.isAlive {
                 return ("Nothing in this range", "Tangent is paused, and recorded nothing in it. Resume watching, or look further back.")
             }
-            return ("Nothing recorded yet", "Tangent has just started. The first facts are here within a minute: which programs open your keys, and which talk to the most hosts.")
+            return ("Nothing recorded yet", "Tangent has just started. Within a minute this says which programs open your login Keychain, your SSH keys and your AI agents' files.")
         }()
         return VStack(alignment: .leading, spacing: 8) {
             Text(title)
@@ -348,7 +365,7 @@ private struct FactView: View {
             VStack(spacing: 2) {
                 HStack {
                     Spacer()
-                    Text(fact.counted.uppercased())
+                    Text("TIMES")
                         .font(.system(size: 9.5, weight: .semibold))
                         .tracking(0.5)
                         .foregroundColor(Theme.inkTertiary)
@@ -380,6 +397,55 @@ private struct FactView: View {
     }
 }
 
+/// The jewels nothing opened: each by name, with where it is kept.
+private struct UntouchedView: View {
+    let jewels: [UntouchedJewel]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(Theme.emerald)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.emerald.opacity(0.10))
+                    .cornerRadius(7)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(jewels.count == 1 ? "Nothing opened this one" : "Nothing opened these \(jewels.count)")
+                        .font(.system(size: 17, weight: .semibold))
+                        .tracking(-0.25)
+                        .foregroundColor(Theme.ink)
+                    Text("They are on this Mac, and no program read or wrote them.")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+            }
+            VStack(spacing: 2) {
+                ForEach(jewels) { jewel in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(jewel.name.prefix(1).uppercased() + jewel.name.dropFirst())
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Theme.ink)
+                            .lineLimit(1)
+                            .frame(width: 190, alignment: .leading)
+                        Text(jewel.at)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundColor(Theme.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(.top, 12)
+            .padding(.leading, 40)
+        }
+    }
+}
+
 private struct FactRow: View {
     let row: ReportRow
     let share: CGFloat
@@ -396,7 +462,7 @@ private struct FactRow: View {
                 .font(.system(size: 11.5))
                 .foregroundColor(Theme.inkSecondary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(grouped(row.count))
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
