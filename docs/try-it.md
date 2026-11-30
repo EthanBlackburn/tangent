@@ -178,7 +178,7 @@ A shell is nobody's doing, so what a shell did is counted to whatever ran the sh
 tangent report --program claude
 ```
 
-One program's own report, by the name the rankings give it: the jewels it read and wrote, itself or through what it ran (`read via security`), the hosts it connected to, and the programs it ran.
+One program's own report, by the name the rankings give it: the same jewels under the same names, counting only what that program did, itself or through what it ran, and then the hosts it connected to and the programs it ran.
 
 It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints either for a program.
 
