@@ -15,6 +15,7 @@ mod local;
 mod mac;
 mod notify;
 use tangent_runtime::query;
+mod report;
 mod scaffold;
 mod service;
 mod simulate;
@@ -267,6 +268,21 @@ enum Commands {
         /// Also delete `~/.local/share/tangent/mac` (alerts, reviews, lake).
         #[arg(long)]
         purge: bool,
+    },
+
+    /// What this Mac has been doing, in a few facts with the programs
+    /// named: which opened your keys, which talked to the most hosts, what
+    /// your busiest session started, what wrote to your AI agents' files.
+    ///
+    /// Read from the lake `tangent up` keeps, from the first minute of it:
+    /// no model is asked, and nothing leaves the Mac.
+    Report {
+        /// How far back: a span with its unit (1h, 1d, 7d)
+        #[arg(long, value_name = "SPAN", default_value = "1d")]
+        last: String,
+        /// Print the report as one JSON object, for a program to read
+        #[arg(long)]
+        json: bool,
     },
 
     /// Run an attack on this Mac, for `tangent watch mac` to catch, in a
@@ -538,6 +554,8 @@ async fn main() -> Result<()> {
             }
         }
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
+
+        Commands::Report { last, json } => report::run(&last, json).await?,
 
         Commands::Simulate { attack } => simulate::run(attack)?,
 

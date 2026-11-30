@@ -461,7 +461,8 @@ pub async fn up(
     println!("  Menu bar   Tangent icon in your top bar");
     println!("  Models     {model_label}");
     println!("  Logs       {}", dir.join("watch.log").display());
-    println!("\nTry `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");
+    println!("\n`tangent report` says what this Mac has been doing, from its first minute.");
+    println!("Try `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");
     Ok(())
 }
 

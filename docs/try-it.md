@@ -150,6 +150,15 @@ The sensor, which reads what each program does, is the release's: tangent downlo
 
 It keeps its pipeline in `~/.local/share/tangent/mac`, as `watch cloud` keeps its own, and says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it, a minute or so after its alert.
 
+### What this Mac has been doing: `tangent report`
+
+```bash
+tangent report             # the last day
+tangent report --last 1h   # or 7d
+```
+
+A few facts about your own Mac, with the programs named, from the first minute of watching: how many programs opened your login Keychain and which of them are not Apple's, which program talked to the most hosts and what they were, what your busiest session started, and what wrote to your AI agents' settings, MCP servers and instructions. It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. Tangent's app shows the same under This Mac, and `--json` prints it for a program.
+
 ### See it catch something: `tangent simulate`
 
 ```bash
