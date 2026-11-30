@@ -39,6 +39,8 @@ struct ReportJewel: Identifiable, Equatable {
     let name: String
     let read: [ReportRow]
     let written: [ReportRow]
+    /// The files the name stands for here: each one touched, ranked.
+    let files: [ReportRow]
     var id: String { name }
 
     static func parse(_ jewel: [String: Any]) -> ReportJewel {
@@ -46,7 +48,8 @@ struct ReportJewel: Identifiable, Equatable {
             kind: jewel["kind"] as? String ?? "",
             name: jewel["name"] as? String ?? "",
             read: ReportRow.parse(jewel["read"]),
-            written: ReportRow.parse(jewel["written"]))
+            written: ReportRow.parse(jewel["written"]),
+            files: ReportRow.parse(jewel["files"]))
     }
 
     var symbol: String {
@@ -476,14 +479,69 @@ private struct Heading: View {
     }
 }
 
-/// One jewel: its name, who read it, and who wrote it.
+/// The files a jewel's name stands for, as its heading shows them when
+/// pointed at: each one touched, the most often first.
+struct JewelFiles: View {
+    let files: [ReportRow]
+    private static let shown = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(files.count == 1 ? "1 FILE TOUCHED" : "\(files.count) FILES TOUCHED")
+                Spacer(minLength: 24)
+                Text("TIMES")
+            }
+            .font(.system(size: 9.5, weight: .semibold))
+            .tracking(0.5)
+            .foregroundColor(Theme.inkTertiary)
+            .padding(.bottom, 2)
+            ForEach(files.prefix(Self.shown)) { file in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(file.name)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(Theme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(grouped(file.count))
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundColor(Theme.inkSecondary)
+                }
+            }
+            if files.count > Self.shown {
+                Text("and \(files.count - Self.shown) more")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.inkTertiary)
+            }
+        }
+        .padding(14)
+        .frame(width: 460, alignment: .leading)
+    }
+}
+
+/// One jewel: its name, who read it, and who wrote it. Pointing at the
+/// name shows the files it stands for.
 private struct JewelView: View {
     let jewel: ReportJewel
     let open: (String) -> Void
+    @State private var pointed = false
+    @State private var shown = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Heading(symbol: jewel.symbol, title: jewel.name)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    pointed = inside
+                    // not for a pointer on its way past
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.2 : 0.1)) {
+                        if pointed == inside { shown = inside && !jewel.files.isEmpty }
+                    }
+                }
+                .popover(isPresented: $shown, arrowEdge: .trailing) {
+                    JewelFiles(files: jewel.files)
+                }
             if !jewel.read.isEmpty {
                 Ranking(label: "Read by", rows: jewel.read, open: open)
                     .padding(.top, 10)
