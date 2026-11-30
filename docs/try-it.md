@@ -157,11 +157,30 @@ tangent report             # the last day
 tangent report --last 1h   # or 7d
 ```
 
-A crown jewel is something of yours worth taking or changing: the login Keychain, SSH keys, a cloud's or a registry's credentials, a browser's passwords and cookies, a wallet, a password manager's vault, your AI agents' transcripts, and the settings, MCP servers and instructions an agent is steered by. The macos pack lists them, and the report reads the same list.
+A crown jewel is something of yours worth taking or changing: the Keychain, `~/.ssh`, a cloud's or a registry's credentials, a browser's logins, a wallet, a password manager's vault, your AI agents' transcripts, and the settings, MCP servers and instructions an agent is steered by. The macos pack lists them, and the report reads the same list.
 
-For each one something touched, it names the programs, from the first minute of watching: how many opened your login Keychain and which of them are not Apple's, that only `gh` opened your GitHub token, what read your SSH keys and who ran it, what changed an agent's MCP servers. A credential or a transcript counts when it is opened, and an agent's settings when they are changed. The jewels that are on this Mac and that nothing opened are named too.
+Each one something touched is a heading with two rankings under it, from the first minute of watching: the programs that read it, and the programs that wrote it, the most often first, each with who ran it.
 
-It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints it for a program.
+```
+  Keychain
+    read     security                     run by claude                                50
+             accountsd                    Apple                                         6
+             Spotify                                                                    1
+  ~/.ssh
+    read     ssh                          run by git                                    6
+  Untouched
+             ~/.aws
+```
+
+A shell is nobody's doing, so what a shell did is counted to whatever ran the shell. The jewels that are on this Mac and that nothing touched are listed last.
+
+```bash
+tangent report --program claude
+```
+
+One program's own report, by the name the rankings give it: the jewels it read and wrote, itself or through what it ran (`read via security`), the hosts it connected to, and the programs it ran.
+
+It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints either for a program.
 
 ### See it catch something: `tangent simulate`
 

@@ -1,17 +1,21 @@
 //! `tangent report`: who touched this Mac's crown jewels. A crown jewel is
-//! something of its owner's worth taking or changing: the login Keychain,
-//! SSH keys, a cloud's credentials, a browser's passwords and cookies, a
-//! wallet, an AI agent's transcripts, and the files an agent is steered by.
-//! The macos pack lists them (`packs/macos/src/paths.rs`), and this reads
-//! the same list.
+//! something of its owner's worth taking or changing: the Keychain, `~/.ssh`,
+//! a cloud's credentials, a browser's logins, a wallet, an AI agent's
+//! transcripts, and the files an agent is steered by. The macos pack lists
+//! them (`packs/macos/src/paths.rs`), and this reads the same list.
 //!
-//! For each jewel something touched, the report names the programs: which
-//! opened the Keychain and which of them are not Apple's, what read the SSH
-//! keys and who ran it, what changed an agent's MCP servers. The jewels
-//! that are on this Mac and that nothing opened are named too. No model is
-//! asked anything: a fact is a count of the lake's records.
+//! Each jewel something touched is a heading with two rankings under it:
+//! the programs that read it, and the programs that wrote it, the most
+//! often first. A shell is nobody's doing, so what a shell did is counted
+//! to whatever ran the shell. The jewels that are on this Mac and that
+//! nothing touched are named too.
 //!
-//! A record is in the report from the moment the watcher has it. The lake's
+//! `--program` is one program's own report: the jewels it touched, itself
+//! or through what it ran, the programs it ran, and the hosts it connected
+//! to.
+//!
+//! No model is asked anything: a line is a count of the lake's records. A
+//! record is in the report from the moment the watcher has it. The lake's
 //! Parquet files are sealed minutes after their records arrive, so the lines
 //! of the files still being written are read too, as they are
 //! ([`tangent_runtime::sinks::wal::unsealed_lines`]).
@@ -33,11 +37,18 @@ mod paths;
 
 use paths::Group;
 
-/// The rows a fact shows in the terminal; the JSON has them all.
+/// The rows a ranking shows in the terminal; the JSON has them all.
 const SHOWN: usize = 6;
 
-/// One program under a jewel: its name, what it opened there and who ran
-/// it, and how often.
+/// The programs that run other programs' commands and do nothing of their
+/// own accord, and `login`, which a terminal starts a shell through: what
+/// one of them did is its caller's doing.
+const SHELLS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "login",
+];
+
+/// One line of a ranking: a program (or, in a program's own report, a
+/// jewel, a host or a program it ran), a word on it, and how often.
 #[derive(Debug, PartialEq)]
 pub struct Row {
     pub name: String,
@@ -45,25 +56,31 @@ pub struct Row {
     pub count: u64,
 }
 
-/// One jewel that was touched: a sentence with its number in it, a second
-/// that qualifies it, and the programs it counted.
+/// One jewel that was touched: who read it and who wrote it, each ranked.
 #[derive(Debug, PartialEq)]
-pub struct Fact {
+pub struct Jewel {
     /// What kind of jewel, for a program that shows each its own way:
     /// `keys`, `transcripts`, `agents`.
     pub kind: &'static str,
-    pub jewel: &'static str,
-    pub headline: String,
-    pub note: String,
-    pub rows: Vec<Row>,
+    pub name: &'static str,
+    pub read: Vec<Row>,
+    pub written: Vec<Row>,
 }
 
-/// A jewel that is on this Mac and that nothing opened.
+/// A jewel that is on this Mac and that nothing touched.
 #[derive(Debug, PartialEq)]
 pub struct Untouched {
     pub name: &'static str,
     /// Where it is kept, `~` the home.
     pub at: &'static str,
+}
+
+/// A part of one program's report, ranked: the jewels it touched, the
+/// hosts it connected to, the programs it ran.
+#[derive(Debug, PartialEq)]
+pub struct Section {
+    pub title: &'static str,
+    pub rows: Vec<Row>,
 }
 
 #[derive(Debug)]
@@ -76,25 +93,39 @@ pub struct Report {
     pub records: u64,
     /// The programs that touched a jewel.
     pub programs: u64,
-    pub facts: Vec<Fact>,
+    pub jewels: Vec<Jewel>,
     pub untouched: Vec<Untouched>,
+    /// With `--program`: the program, and its own report in place of the
+    /// jewels'.
+    pub program: Option<(String, Vec<Section>)>,
+}
+
+fn rows_json(rows: &[Row]) -> Vec<Value> {
+    rows.iter()
+        .map(|r| json!({ "name": r.name, "detail": r.detail, "count": r.count }))
+        .collect()
 }
 
 impl Report {
     /// The report for a program to read: the app shows it from this.
     pub fn to_json(&self) -> Value {
-        let facts: Vec<Value> = self
-            .facts
+        if let Some((name, sections)) = &self.program {
+            let sections: Vec<Value> = sections
+                .iter()
+                .map(|s| json!({ "title": s.title, "rows": rows_json(&s.rows) }))
+                .collect();
+            return json!({
+                "from": self.from, "to": self.to, "since": self.since,
+                "program": name, "sections": sections,
+            });
+        }
+        let jewels: Vec<Value> = self
+            .jewels
             .iter()
-            .map(|fact| {
-                let rows: Vec<Value> = fact
-                    .rows
-                    .iter()
-                    .map(|r| json!({ "name": r.name, "detail": r.detail, "count": r.count }))
-                    .collect();
+            .map(|j| {
                 json!({
-                    "kind": fact.kind, "jewel": fact.jewel, "headline": fact.headline,
-                    "note": fact.note, "rows": rows,
+                    "kind": j.kind, "name": j.name,
+                    "read": rows_json(&j.read), "written": rows_json(&j.written),
                 })
             })
             .collect();
@@ -106,7 +137,7 @@ impl Report {
         json!({
             "from": self.from, "to": self.to, "since": self.since,
             "records": self.records, "programs": self.programs,
-            "facts": facts, "untouched": untouched,
+            "jewels": jewels, "untouched": untouched,
         })
     }
 }
@@ -131,11 +162,6 @@ fn epoch(ts: &str) -> Option<i64> {
     Some(days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?)
 }
 
-/// A path as a person names it: their home is `~`, as the pack has it.
-fn tilde(path: &str) -> String {
-    paths::home(path).map_or_else(|| path.to_string(), |(_, tilde)| tilde)
-}
-
 /// A program as a person names it, from its path: the app it is in, the
 /// outermost one (`Google Chrome` for any of Chrome's helpers), and
 /// otherwise its file's name. A file named for its version
@@ -154,28 +180,6 @@ fn program(path: &str) -> String {
         [.., named, "versions", last] if versioned(last) => (*named).to_string(),
         [.., last] => (*last).to_string(),
         [] => path.to_string(),
-    }
-}
-
-/// A command line's program, named: the line up to its first argument.
-fn program_of_line(line: &str) -> String {
-    // a path may have spaces in it, and an argument starts with one: the
-    // longest start of the line that ends an app's binary, else its first word
-    let binary = match line.find(".app/") {
-        Some(_) => line.split(" -").next().unwrap_or(line),
-        None => line.split(' ').next().unwrap_or(line),
-    };
-    program(binary)
-}
-
-/// A file of a jewel as a row names it: under the place the jewel is kept,
-/// by its name there (`id_ed25519` of `~/.ssh`), and otherwise whole.
-fn within(file: &str) -> String {
-    let path = tilde(file);
-    let kept = paths::kept().find_map(|(_, at)| path.strip_prefix(at)?.strip_prefix('/'));
-    match kept {
-        Some(name) if !name.is_empty() => name.to_string(),
-        _ => path,
     }
 }
 
@@ -226,47 +230,114 @@ fn changes(record: &Value) -> bool {
     }
 }
 
-/// What is said of a jewel's group: its kind, and what a program did to it
-/// that is worth a line. A credential or a transcript opened at all is: it
-/// is read to be taken. An agent's settings, MCP servers and instructions
-/// are read by every agent that starts, and it is a change to them that
-/// steers one. The rest of the pack's groups are not jewels.
-fn said(group: Group) -> Option<(&'static str, &'static str, bool)> {
+/// What kind of jewel a group's files are, if they are one. A credential
+/// and an agent's transcripts are taken; an agent's settings, MCP servers
+/// and instructions steer it. The rest of the pack's groups are not jewels.
+fn kind(group: Group) -> Option<&'static str> {
     match group {
-        Group::Credentials => Some(("keys", "opened", false)),
-        Group::State => Some(("transcripts", "opened", false)),
-        Group::Settings | Group::Mcp | Group::Instructions => Some(("agents", "changed", true)),
+        Group::Credentials => Some("keys"),
+        Group::State => Some("transcripts"),
+        Group::Settings | Group::Mcp | Group::Instructions => Some("agents"),
         Group::Extensions | Group::Persistence => None,
     }
 }
 
-/// A program counted under a jewel: how often, which of its files, and
-/// whether the program is one of Apple's own.
+/// A record's process and the programs above it, each named, the process
+/// first.
+fn chain(record: &Value) -> Vec<String> {
+    let own = record["process"]["path"].as_str().unwrap_or_default();
+    let above = record["lineage"].as_array().into_iter().flatten();
+    std::iter::once(own)
+        .chain(above.filter_map(Value::as_str))
+        .map(program)
+        .collect()
+}
+
+/// Whose doing a record is, and who ran that: the process, or when it is a
+/// shell the nearest program above it that is not one, and then the nearest
+/// above that of another name, which launchd is not.
+fn doer(chain: &[String]) -> (String, Option<String>) {
+    let shell = |name: &String| SHELLS.contains(&name.as_str());
+    let at = chain.iter().position(|name| !shell(name)).unwrap_or(0);
+    let name = chain.get(at).cloned().unwrap_or_default();
+    let by = chain[(at + 1).min(chain.len())..]
+        .iter()
+        .find(|above| !shell(above) && **above != name)
+        .filter(|above| above.as_str() != "launchd");
+    (name, by.cloned())
+}
+
+/// A program counted in a ranking: how often, who ran it, and whether it
+/// is one of Apple's own.
 #[derive(Default)]
 struct Seen {
     count: u64,
-    files: BTreeSet<String>,
+    by: BTreeSet<String>,
     apple: bool,
-    /// Who started it, when that says more than its own name does: one of
-    /// Apple's tools run from a terminal or by another program.
-    by: Option<String>,
 }
 
-/// A jewel something touched, and the programs that did.
+/// A jewel something touched: who read it, and who wrote it.
 struct Touched {
     group: Group,
-    programs: BTreeMap<String, Seen>,
+    read: BTreeMap<String, Seen>,
+    written: BTreeMap<String, Seen>,
+}
+
+/// What is counted of the one program `--program` names: each jewel it
+/// read or wrote and through what, each host and through what, and each
+/// program it ran.
+#[derive(Default)]
+struct Own {
+    records: u64,
+    jewels: BTreeMap<(&'static str, bool), (u64, BTreeSet<String>)>,
+    hosts: BTreeMap<String, (u64, BTreeSet<String>)>,
+    ran: BTreeMap<String, u64>,
 }
 
 /// The records of a range, counted by the jewel each touched.
 #[derive(Default)]
 pub struct Tally {
+    /// The program whose own report is wanted, if one is.
+    program: Option<String>,
+    own: Own,
     records: u64,
     since: Option<String>,
     jewels: BTreeMap<&'static str, Touched>,
 }
 
+/// The rows of a ranking, the most often first.
+fn ranked(rows: impl Iterator<Item = Row>) -> Vec<Row> {
+    let mut rows: Vec<Row> = rows.collect();
+    rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    rows
+}
+
+/// A jewel's readers or writers, ranked: each with who ran it, or that it
+/// is Apple's own when nothing did.
+fn programs(seen: &BTreeMap<String, Seen>) -> Vec<Row> {
+    ranked(seen.iter().map(|(name, seen)| Row {
+        name: name.clone(),
+        detail: match seen.by.is_empty() {
+            false => format!(
+                "run by {}",
+                listed(&seen.by.iter().cloned().collect::<Vec<_>>())
+            ),
+            true if seen.apple => "Apple".to_string(),
+            true => String::new(),
+        },
+        count: seen.count,
+    }))
+}
+
 impl Tally {
+    /// A tally for the jewels' report, or with a name for that program's.
+    pub fn of(program: Option<&str>) -> Self {
+        Self {
+            program: program.map(str::to_string),
+            ..Self::default()
+        }
+    }
+
     /// Counts one record of the lake.
     pub fn add(&mut self, record: &Value) {
         let event = record["event"].as_str().unwrap_or_default();
@@ -282,60 +353,141 @@ impl Tally {
                 self.since = Some(ts.to_string());
             }
         }
+        let chain = chain(record);
         let file = record["file"].as_str().unwrap_or_default();
-        let Some((jewel, group)) = paths::jewel(file) else {
+        // a jewel is read by being opened, and written by any change to it
+        let touched = paths::jewel(file)
+            .filter(|(_, group)| kind(*group).is_some())
+            .filter(|_| event == "open" || changes(record))
+            .map(|(jewel, group)| (jewel, group, changes(record)));
+        self.own(
+            record,
+            &chain,
+            touched.map(|(jewel, _, written)| (jewel, written)),
+        );
+        let Some((jewel, group, written)) = touched else {
             return;
         };
-        let Some((_, _, only_changes)) = said(group) else {
+        let (name, by) = doer(&chain);
+        let jewel = self.jewels.entry(jewel).or_insert_with(|| Touched {
+            group,
+            read: BTreeMap::new(),
+            written: BTreeMap::new(),
+        });
+        let seen = match written {
+            true => jewel.written.entry(name.clone()),
+            false => jewel.read.entry(name.clone()),
+        }
+        .or_default();
+        seen.count += 1;
+        seen.by.extend(by);
+        // known of the process itself, not of what ran a shell
+        seen.apple = chain.first() == Some(&name)
+            && record["process"]["platform"].as_bool().unwrap_or(false);
+    }
+
+    /// Counts a record to the one program's own report when it is that
+    /// program's doing: its own, or of anything under it.
+    fn own(&mut self, record: &Value, chain: &[String], touched: Option<(&'static str, bool)>) {
+        let Some(program) = &self.program else {
             return;
         };
-        if only_changes && !changes(record) {
+        if !chain.contains(program) {
             return;
         }
-        let name = program(record["process"]["path"].as_str().unwrap_or_default());
-        let apple = record["process"]["platform"].as_bool().unwrap_or(false);
-        // One of Apple's tools is named with who ran it: `security`, run by
-        // Claude Code, is Claude Code's doing. That is the nearest program
-        // above it of another name: a shell is started by a shell.
-        let above = record["parents"].as_array().into_iter().flatten();
-        let by = above
-            .filter_map(|line| line.as_str().map(program_of_line))
-            .find(|parent| *parent != name)
-            .filter(|parent| apple && parent != "launchd");
-        let touched = self.jewels.entry(jewel).or_insert_with(|| Touched {
-            group,
-            programs: BTreeMap::new(),
-        });
-        let seen = touched.programs.entry(name).or_default();
-        seen.count += 1;
-        seen.files.insert(within(file));
-        seen.apple = apple;
-        if seen.by.is_none() {
-            seen.by = by;
+        self.own.records += 1;
+        let process = chain.first().cloned().unwrap_or_default();
+        // through what, when not itself
+        let via = Some(process.clone()).filter(|p| p != program);
+        if let Some(touched) = touched {
+            let (count, through) = self.own.jewels.entry(touched).or_default();
+            *count += 1;
+            through.extend(via.clone());
+        }
+        match record["event"].as_str().unwrap_or_default() {
+            "connect" => {
+                let to = &record["connect"];
+                if let Some(host) = to["host"].as_str().or_else(|| to["dst"].as_str()) {
+                    let (count, through) = self.own.hosts.entry(host.to_string()).or_default();
+                    *count += 1;
+                    through.extend(via);
+                }
+            }
+            // a shell it ran is how it ran the rest
+            "exec" if via.is_some() && !SHELLS.contains(&process.as_str()) => {
+                *self.own.ran.entry(process).or_default() += 1;
+            }
+            _ => {}
         }
     }
 
-    /// A fact for each jewel touched: the keys first, and among them the
-    /// ones the most programs that are not Apple's opened.
-    pub fn facts(&self) -> Vec<Fact> {
-        let others = |t: &Touched| t.programs.values().filter(|s| !s.apple).count();
-        let mut touched: Vec<(&&'static str, &Touched)> = self.jewels.iter().collect();
-        touched.sort_by_key(|(name, t)| {
-            let kind = said(t.group).map_or("", |(kind, ..)| kind);
-            let order = ["keys", "transcripts", "agents"]
+    /// The jewels touched: the keys first, and of a kind the one the most
+    /// programs touched.
+    pub fn jewels(&self) -> Vec<Jewel> {
+        let mut jewels: Vec<Jewel> = self
+            .jewels
+            .iter()
+            .filter_map(|(name, t)| {
+                Some(Jewel {
+                    kind: kind(t.group)?,
+                    name,
+                    read: programs(&t.read),
+                    written: programs(&t.written),
+                })
+            })
+            .collect();
+        let order = |kind: &str| {
+            ["keys", "transcripts", "agents"]
                 .iter()
-                .position(|k| *k == kind);
-            (
-                order,
-                std::cmp::Reverse(others(t)),
-                std::cmp::Reverse(t.programs.len()),
-                **name,
-            )
+                .position(|k| *k == kind)
+        };
+        jewels.sort_by_key(|j| {
+            let programs: BTreeSet<&String> =
+                j.read.iter().chain(&j.written).map(|r| &r.name).collect();
+            (order(j.kind), std::cmp::Reverse(programs.len()), j.name)
         });
-        touched
-            .into_iter()
-            .filter_map(|(jewel, t)| fact(jewel, t))
-            .collect()
+        jewels
+    }
+
+    /// The one program's own report: the jewels it touched, the hosts it
+    /// connected to and the programs it ran, each ranked, a part with
+    /// nothing in it left out.
+    fn sections(&self) -> Vec<Section> {
+        let through = |via: &BTreeSet<String>| match via.is_empty() {
+            true => String::new(),
+            false => format!("via {}", listed(&via.iter().cloned().collect::<Vec<_>>())),
+        };
+        let jewels = self
+            .own
+            .jewels
+            .iter()
+            .map(|((jewel, written), (count, via))| Row {
+                name: (*jewel).to_string(),
+                detail: [if *written { "written" } else { "read" }, &through(via)]
+                    .join(" ")
+                    .trim_end()
+                    .to_string(),
+                count: *count,
+            });
+        let hosts = self.own.hosts.iter().map(|(host, (count, via))| Row {
+            name: host.clone(),
+            detail: through(via),
+            count: *count,
+        });
+        let ran = self.own.ran.iter().map(|(name, count)| Row {
+            name: name.clone(),
+            detail: String::new(),
+            count: *count,
+        });
+        [
+            ("Crown jewels", ranked(jewels)),
+            ("Network", ranked(hosts)),
+            ("Ran", ranked(ran)),
+        ]
+        .into_iter()
+        .filter(|(_, rows)| !rows.is_empty())
+        .map(|(title, rows)| Section { title, rows })
+        .collect()
     }
 
     /// The report of what was counted, with the jewels kept under `home`
@@ -349,84 +501,26 @@ impl Tally {
                 untouched.push(Untouched { name, at });
             }
         }
-        let programs: BTreeSet<&String> = self
-            .jewels
-            .values()
-            .flat_map(|t| t.programs.keys())
+        let jewels = self.jewels();
+        let programs: BTreeSet<&String> = jewels
+            .iter()
+            .flat_map(|j| j.read.iter().chain(&j.written))
+            .map(|row| &row.name)
             .collect();
         Report {
             from: from.to_string(),
             to: to.to_string(),
             since: self.since.as_ref().map(|first| format!("{first}Z")),
-            records: self.records,
+            records: match &self.program {
+                Some(_) => self.own.records,
+                None => self.records,
+            },
             programs: programs.len() as u64,
-            facts: self.facts(),
+            program: self.program.clone().map(|name| (name, self.sections())),
+            jewels,
             untouched,
         }
     }
-}
-
-/// What is said of one jewel and the programs that touched it.
-fn fact(jewel: &'static str, touched: &Touched) -> Option<Fact> {
-    let (kind, did, _) = said(touched.group)?;
-    let n = touched.programs.len();
-    let others: Vec<String> = touched
-        .programs
-        .iter()
-        .filter(|(_, seen)| !seen.apple)
-        .map(|(name, _)| name.clone())
-        .collect();
-    // who ran the ones that are Apple's, each once
-    let ran: BTreeSet<&String> = touched
-        .programs
-        .values()
-        .filter_map(|s| s.by.as_ref())
-        .collect();
-    let ran: Vec<String> = ran.into_iter().cloned().collect();
-    let (headline, note) = match touched.programs.iter().next() {
-        Some((only, seen)) if n == 1 => (
-            format!("Only {only} {did} your {jewel}"),
-            match (seen.apple, &seen.by) {
-                (true, Some(by)) => format!("It is Apple's own, run by {by}."),
-                (true, None) => "It is Apple's own.".to_string(),
-                (false, _) => String::new(),
-            },
-        ),
-        _ => (
-            format!("{} {did} your {jewel}", count(n as u64, "program")),
-            match others.len() {
-                0 if !ran.is_empty() => {
-                    format!("All of them are Apple's own, run by {}.", listed(&ran))
-                }
-                0 => "All of them are Apple's own.".to_string(),
-                o if o == n => "None of them is Apple's own.".to_string(),
-                _ => format!("{} among them; the rest are Apple's own.", listed(&others)),
-            },
-        ),
-    };
-    let mut rows: Vec<Row> = touched
-        .programs
-        .iter()
-        .map(|(name, seen)| {
-            let files = listed(&seen.files.iter().cloned().collect::<Vec<_>>());
-            Row {
-                name: name.clone(),
-                detail: match &seen.by {
-                    Some(by) => format!("{files} · run by {by}"),
-                    None => files,
-                },
-                count: seen.count,
-            }
-        })
-        .collect();
-    rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-    Some(Fact {
-        kind,
-        jewel,
-        headline,
-        note,
-        rows,
-    })
 }
 
 /// `2h 10m`, `45m`, `3d 4h`: how long ago, to two units.
@@ -450,57 +544,73 @@ fn fit(text: &str, width: usize) -> String {
     format!("{cut}…")
 }
 
+/// A ranking's rows as the terminal has them, under `label` on the first.
+fn lines(out: &mut String, label: &str, rows: &[Row]) {
+    for (n, row) in rows.iter().take(SHOWN).enumerate() {
+        let _ = writeln!(
+            out,
+            "    {:<9}{:<28} {:<40} {:>6}",
+            if n == 0 { label } else { "" },
+            fit(&row.name, 28),
+            fit(&row.detail, 40),
+            grouped(row.count)
+        );
+    }
+    if rows.len() > SHOWN {
+        let _ = writeln!(out, "    {:<9}and {} more", "", rows.len() - SHOWN);
+    }
+}
+
 /// The report as the terminal has it.
 pub fn text(report: &Report) -> String {
     let mut out = String::new();
     let Some(since) = &report.since else {
         return "Nothing is recorded yet. `tangent up` starts watching this Mac, and within a minute\n\
-                of it this says which programs open your keys.\n"
+                of it this says which programs read your Keychain and your keys.\n"
             .to_string();
     };
     let watched = epoch(&report.to)
         .zip(epoch(since))
         .map_or(0, |(to, since)| to - since);
+    if let Some((name, sections)) = &report.program {
+        let _ = writeln!(
+            out,
+            "{name}, the last {}: {} of its doing, its own or of what it ran.",
+            ago(watched),
+            count(report.records, "record"),
+        );
+        for section in sections {
+            let _ = writeln!(out, "\n  {}", section.title);
+            lines(&mut out, "", &section.rows);
+        }
+        return out;
+    }
     let (touched, all) = (
-        report.facts.len(),
-        report.facts.len() + report.untouched.len(),
+        report.jewels.len(),
+        report.jewels.len() + report.untouched.len(),
     );
     let _ = writeln!(
         out,
-        "Your crown jewels, the last {}: {touched} of {all} opened or changed, by {}.",
+        "Your crown jewels, the last {}: {touched} of {all} read or written, by {}.",
         ago(watched),
         count(report.programs, "program"),
     );
-    for fact in &report.facts {
-        let _ = writeln!(out, "\n  {}", fact.headline);
-        if !fact.note.is_empty() {
-            let _ = writeln!(out, "  {}", fact.note);
-        }
-        for row in fact.rows.iter().take(SHOWN) {
-            let _ = writeln!(
-                out,
-                "      {:<26} {:<58} {:>6}",
-                fit(&row.name, 26),
-                fit(&row.detail, 58),
-                grouped(row.count)
-            );
-        }
-        if fact.rows.len() > SHOWN {
-            let _ = writeln!(out, "      and {} more", fact.rows.len() - SHOWN);
-        }
+    for jewel in &report.jewels {
+        let _ = writeln!(out, "\n  {}", jewel.name);
+        lines(&mut out, "read", &jewel.read);
+        lines(&mut out, "written", &jewel.written);
     }
     if !report.untouched.is_empty() {
-        let _ = writeln!(
-            out,
-            "\n  Nothing opened {}",
-            match report.untouched.len() {
-                1 => "this one".to_string(),
-                n => format!("these {n}"),
-            }
-        );
+        let _ = writeln!(out, "\n  Untouched");
         for jewel in &report.untouched {
-            let _ = writeln!(out, "      {:<26} {}", jewel.name, jewel.at);
+            let at = Some(jewel.at)
+                .filter(|at| *at != jewel.name)
+                .unwrap_or_default();
+            let _ = writeln!(out, "    {:<9}{:<28} {at}", "", jewel.name);
         }
+    }
+    if !report.jewels.is_empty() {
+        out.push_str("\n`tangent report --program <name>` is what one of them did, and where it connected.\n");
     }
     out
 }
@@ -521,13 +631,12 @@ fn parquet_files(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// Counts the records of `lake` (a `rolling_file` sink's directory, with
-/// `logs` and `wal` in it) from `from` on.
+/// `logs` and `wal` in it) from `from` on, into `tally`.
 ///
 /// The lines not yet in a Parquet file are read first and the files listed
 /// after, and a line's file that has arrived among them by then is read
 /// there instead: so a record is counted once, in whichever it is found.
-pub async fn tally(lake: &Path, from: &str) -> Result<Tally> {
-    let mut tally = Tally::default();
+pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
     let within = |record: &Value| {
         let ts = record["ts"].as_str();
         ts.is_some_and(|ts| second(ts) >= second(from))
@@ -582,8 +691,8 @@ pub async fn tally(lake: &Path, from: &str) -> Result<Tally> {
     Ok(tally)
 }
 
-/// `tangent report [--last SPAN] [--json]`.
-pub async fn run(last: &str, json: bool) -> Result<()> {
+/// `tangent report [--last SPAN] [--program NAME] [--json]`.
+pub async fn run(last: &str, program: Option<&str>, json: bool) -> Result<()> {
     let span = tangent_runtime::sources::poll::duration_ms(last)
         .filter(|ms| *ms > 0 && last.ends_with(|c: char| c.is_ascii_lowercase()))
         .with_context(|| format!("--last {last:?}: want a span with its unit (1h, 1d, 7d)"))?;
@@ -592,7 +701,8 @@ pub async fn run(last: &str, json: bool) -> Result<()> {
     let from = crate::status::format_rfc3339(now.saturating_sub(span as u64 / 1000));
     let lake = crate::watch::data_dir("mac")?.join("lake");
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    let report = tally(&lake, &from).await?.report(&from, &to, &home);
+    let counted = tally(&lake, &from, Tally::of(program)).await?;
+    let report = counted.report(&from, &to, &home);
     if json {
         println!("{}", report.to_json());
     } else {
@@ -610,29 +720,41 @@ mod tests {
     const NOW: &str = "2026-11-30T15:00:00Z";
     /// A home with nothing in it.
     const NOWHERE: &str = "/nonexistent";
+    const CLAUDE: &str = "/Users/ana/.local/share/claude/versions/2.1.330";
+    const GHOSTTY: &str = "/Applications/Ghostty.app/Contents/MacOS/ghostty";
+    const LAUNCHD: &str = "/sbin/launchd";
 
+    /// A record of a file touched, by a process with these above it.
     fn touch(
         event: &str,
         access: &str,
         path: &str,
         platform: bool,
         file: &str,
-        parent: &str,
+        above: &[&str],
     ) -> Value {
         json!({
             "ts": NOW, "event": event, "access": access, "file": file,
             "process": { "path": path, "platform": platform },
-            "parents": [parent],
+            "lineage": above,
             "session": { "id": "1", "entry": path },
         })
     }
 
-    fn open(path: &str, platform: bool, file: &str, parent: &str) -> Value {
-        touch("open", "read", path, platform, file, parent)
+    fn open(path: &str, platform: bool, file: &str, above: &[&str]) -> Value {
+        touch("open", "read", path, platform, file, above)
     }
 
-    fn fact_of<'a>(facts: &'a [Fact], jewel: &str) -> &'a Fact {
-        facts.iter().find(|f| f.jewel == jewel).unwrap()
+    fn row(name: &str, detail: &str, count: u64) -> Row {
+        Row {
+            name: name.into(),
+            detail: detail.into(),
+            count,
+        }
+    }
+
+    fn jewel<'a>(jewels: &'a [Jewel], name: &str) -> &'a Jewel {
+        jewels.iter().find(|j| j.name == name).unwrap()
     }
 
     /// A program is named for the app it is in, a version's file for what
@@ -641,202 +763,313 @@ mod tests {
     fn a_program_is_named_as_a_person_names_it() {
         let chrome = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper";
         assert_eq!(program(chrome), "Google Chrome");
-        assert_eq!(
-            program("/Users/ana/.local/share/claude/versions/2.1.330"),
-            "claude"
-        );
+        assert_eq!(program(CLAUDE), "claude");
         assert_eq!(program("/usr/bin/security"), "security");
+        assert_eq!(program("zsh"), "zsh");
+    }
+
+    /// What a shell did is the doing of whatever ran the shell, and who ran
+    /// a program is the nearest above it that is not a shell or itself.
+    #[test]
+    fn a_shell_is_nobodys_doing() {
+        let named = |chain: &[&str]| {
+            let chain: Vec<String> = chain.iter().map(|s| (*s).to_string()).collect();
+            doer(&chain)
+        };
         assert_eq!(
-            program_of_line(
-                "/Applications/Ghostty.app/Contents/MacOS/ghostty --working-directory=/tmp"
-            ),
-            "Ghostty"
+            named(&["zsh", "zsh", "claude", "Ghostty", "launchd"]),
+            ("claude".into(), Some("Ghostty".into()))
         );
         assert_eq!(
-            program_of_line("/opt/homebrew/bin/tmux new -s work"),
-            "tmux"
+            named(&["cat", "zsh", "claude", "launchd"]),
+            ("cat".into(), Some("claude".into()))
+        );
+        assert_eq!(named(&["accountsd", "launchd"]), ("accountsd".into(), None));
+        assert_eq!(
+            named(&["Google Chrome", "Google Chrome", "launchd"]),
+            ("Google Chrome".into(), None)
+        );
+        // typed at a terminal, which starts its shell through login
+        assert_eq!(
+            named(&["cat", "zsh", "login", "Ghostty", "launchd"]),
+            ("cat".into(), Some("Ghostty".into()))
         );
     }
 
-    /// Each jewel opened is a fact of its own: how many programs, which of
-    /// them are not Apple's, each program's files there and who ran it.
+    /// Each jewel touched is a heading with who read it and who wrote it,
+    /// each ranked, with who ran a program or that it is Apple's own.
     #[test]
-    fn each_jewel_names_who_opened_it() {
+    fn each_jewel_ranks_who_read_it_and_who_wrote_it() {
         let keychain = "/Users/ana/Library/Keychains/login.keychain-db";
-        let launchd = "/sbin/launchd";
-        let git = "/usr/bin/git fetch";
         let mut tally = Tally::default();
-        tally.add(&open("/usr/libexec/accountsd", true, keychain, launchd));
-        tally.add(&open("/usr/libexec/accountsd", true, keychain, launchd));
+        for _ in 0..2 {
+            tally.add(&open("/usr/libexec/accountsd", true, keychain, &[LAUNCHD]));
+        }
         let spotify = "/Applications/Spotify.app/Contents/MacOS/Spotify";
-        tally.add(&open(spotify, false, keychain, launchd));
-        let claude = "/Users/ana/.local/share/claude/versions/2.1.330 --resume";
-        tally.add(&open("/usr/bin/security", true, keychain, claude));
+        tally.add(&open(spotify, false, keychain, &[LAUNCHD]));
+        for _ in 0..3 {
+            tally.add(&open(
+                "/usr/bin/security",
+                true,
+                keychain,
+                &[CLAUDE, "/bin/zsh", GHOSTTY, LAUNCHD],
+            ));
+        }
+        tally.add(&touch(
+            "rename",
+            "",
+            "/usr/bin/security",
+            true,
+            keychain,
+            &[CLAUDE, "/bin/zsh", LAUNCHD],
+        ));
+        let git = ["/usr/bin/git", "/bin/zsh", CLAUDE, LAUNCHD];
         tally.add(&open(
             "/usr/bin/ssh",
             true,
             "/Users/ana/.ssh/id_ed25519",
-            git,
+            &git,
         ));
         tally.add(&open(
             "/usr/bin/ssh",
             true,
             "/Users/ana/.ssh/known_hosts",
-            git,
+            &git,
         ));
-        let hosts = "/Users/ana/.config/gh/hosts.yml";
-        tally.add(&open("/opt/homebrew/bin/gh", false, hosts, "/bin/zsh"));
+        // a shell's own write, a redirect, is the agent's that ran it
+        let memory = "/Users/ana/.claude/projects/-x/memory/note.md";
+        tally.add(&touch(
+            "open",
+            "write",
+            "/bin/zsh",
+            true,
+            memory,
+            &["zsh", CLAUDE, LAUNCHD],
+        ));
         // not a jewel: counted as a record and no more
-        tally.add(&open("/bin/cat", true, "/Users/ana/notes.txt", "/bin/zsh"));
+        tally.add(&open(
+            "/bin/cat",
+            true,
+            "/Users/ana/notes.txt",
+            &["/bin/zsh"],
+        ));
         let report = tally.report(NOW, NOW, Path::new(NOWHERE));
-        assert_eq!((report.records, report.programs), (8, 5));
-        let names: Vec<_> = report.facts.iter().map(|f| f.jewel).collect();
+        assert_eq!((report.records, report.programs), (11, 5));
+        let names: Vec<_> = report.jewels.iter().map(|j| (j.kind, j.name)).collect();
         assert_eq!(
             names,
-            ["login Keychain", "GitHub CLI token", "SSH keys"],
-            "the most programs that are not Apple's first, then the most programs"
+            [
+                ("keys", "Keychain"),
+                ("keys", "~/.ssh"),
+                ("agents", "Agent instructions")
+            ],
+            "the keys first, the one the most programs touched before the rest"
         );
-
-        let keys = fact_of(&report.facts, "login Keychain");
-        assert_eq!(keys.kind, "keys");
-        assert_eq!(keys.headline, "3 programs opened your login Keychain");
-        assert_eq!(keys.note, "Spotify among them; the rest are Apple's own.");
+        let keys = jewel(&report.jewels, "Keychain");
         assert_eq!(
-            keys.rows[0],
-            Row {
-                name: "accountsd".into(),
-                detail: "login.keychain-db".into(),
-                count: 2
-            }
+            keys.read,
+            [
+                row("security", "run by claude", 3),
+                row("accountsd", "Apple", 2),
+                row("Spotify", "", 1)
+            ]
         );
-        let security = keys.rows.iter().find(|r| r.name == "security").unwrap();
-        assert_eq!(security.detail, "login.keychain-db · run by claude");
-
-        let ssh = fact_of(&report.facts, "SSH keys");
-        assert_eq!(ssh.headline, "Only ssh opened your SSH keys");
-        assert_eq!(ssh.note, "It is Apple's own, run by git.");
-        assert_eq!(
-            ssh.rows[0].detail,
-            "id_ed25519 and known_hosts · run by git"
-        );
-        assert_eq!(ssh.rows[0].count, 2);
-
-        let gh = fact_of(&report.facts, "GitHub CLI token");
-        assert_eq!(gh.headline, "Only gh opened your GitHub CLI token");
-        assert_eq!(gh.note, "");
+        assert_eq!(keys.written, [row("security", "run by claude", 1)]);
+        let ssh = jewel(&report.jewels, "~/.ssh");
+        assert_eq!(ssh.read, [row("ssh", "run by git", 2)]);
+        assert!(ssh.written.is_empty());
+        let memory = jewel(&report.jewels, "Agent instructions");
+        assert_eq!(memory.written, [row("claude", "", 1)]);
     }
 
-    /// An agent's transcripts are a jewel when opened. Its settings, MCP
-    /// servers and instructions are one when changed, and a read of them is
-    /// not. What runs on its own, and an agent's plugins, are not reported.
+    /// A read of an agent's settings and a write of them are both ranked.
+    /// What runs on its own, and an agent's plugins, are not jewels.
     #[test]
-    fn an_agents_files_are_jewels_when_changed() {
+    fn an_agents_files_are_jewels_and_startup_files_are_not() {
         let python = "/usr/bin/python3";
-        let launchd = "/sbin/launchd";
         let settings = "/Users/ana/.claude/settings.json";
-        let agent = "/Users/ana/Library/LaunchAgents/x.plist";
-        let plugin = "/Users/ana/.claude/plugins/x.json";
         let mut tally = Tally::default();
-        tally.add(&touch("open", "read", python, true, settings, launchd));
-        tally.add(&touch("create", "", python, true, agent, launchd));
-        tally.add(&touch("open", "write", python, true, plugin, launchd));
-        assert!(tally.facts().is_empty());
-
-        tally.add(&touch("open", "write", python, true, settings, launchd));
-        let mcp = "/Users/ana/.claude.json";
-        tally.add(&touch("rename", "", python, true, mcp, launchd));
-        // a shell under a shell under the agent is the agent's
-        let transcript = "/Users/ana/.claude/projects/-x/abc.jsonl";
-        let mut read = open("/bin/zsh", true, transcript, "/bin/zsh -c cat");
-        read["parents"] = json!([
-            "/bin/zsh -c cat",
-            "/Users/ana/.local/share/claude/versions/2.1.330"
-        ]);
-        tally.add(&read);
-        tally.add(&open("/bin/cat", true, transcript, "/bin/zsh"));
-        let facts = tally.facts();
-        let kinds: Vec<_> = facts.iter().map(|f| (f.kind, f.jewel)).collect();
+        tally.add(&touch(
+            "create",
+            "",
+            python,
+            true,
+            "/Users/ana/Library/LaunchAgents/x.plist",
+            &[LAUNCHD],
+        ));
+        tally.add(&touch(
+            "open",
+            "write",
+            python,
+            true,
+            "/Users/ana/.claude/plugins/x.json",
+            &[LAUNCHD],
+        ));
+        // closed unchanged: neither a read nor a write
+        tally.add(&touch("close", "", python, true, settings, &[LAUNCHD]));
+        assert!(tally.jewels().is_empty());
+        tally.add(&touch("open", "read", python, true, settings, &[LAUNCHD]));
+        tally.add(&touch("open", "write", python, true, settings, &[LAUNCHD]));
+        tally.add(&open(
+            "/bin/cat",
+            true,
+            "/Users/ana/.claude/projects/-x/abc.jsonl",
+            &["/bin/zsh", GHOSTTY],
+        ));
+        let jewels = tally.jewels();
+        let names: Vec<_> = jewels.iter().map(|j| (j.kind, j.name)).collect();
         assert_eq!(
-            kinds,
+            names,
             [
-                ("transcripts", "AI agents' transcripts"),
-                ("agents", "AI agents' MCP servers"),
-                ("agents", "AI agents' settings and hooks"),
+                ("transcripts", "Agent transcripts"),
+                ("agents", "Agent settings")
+            ]
+        );
+        assert_eq!(jewels[0].read, [row("cat", "run by Ghostty", 1)]);
+        assert_eq!(jewels[1].read, [row("python3", "Apple", 1)]);
+        assert_eq!(jewels[1].written, [row("python3", "Apple", 1)]);
+    }
+
+    /// One program's report is its own doing and that of everything under
+    /// it: the jewels and through what, the hosts, and what it ran. Another
+    /// program's records are not in it, and a shell it ran is not listed.
+    #[test]
+    fn a_programs_own_report_is_what_it_and_what_it_ran_did() {
+        let exec = |path: &str, above: &[&str]| json!({ "ts": NOW, "event": "exec", "process": { "path": path }, "lineage": above });
+        let connect = |path: &str, host: &str, above: &[&str]| {
+            json!({
+                "ts": NOW, "event": "connect", "connect": { "host": host, "dst": "192.0.2.1" },
+                "process": { "path": path }, "lineage": above,
+            })
+        };
+        let under = [CLAUDE, "/bin/zsh", GHOSTTY, LAUNCHD];
+        let shell = ["/bin/zsh", CLAUDE, GHOSTTY, LAUNCHD];
+        let mut tally = Tally::of(Some("claude"));
+        tally.add(&open(
+            "/usr/bin/security",
+            true,
+            "/Users/ana/Library/Keychains/login.keychain-db",
+            &under,
+        ));
+        tally.add(&touch(
+            "rename",
+            "",
+            CLAUDE,
+            false,
+            "/Users/ana/.claude.json",
+            &["/bin/zsh", GHOSTTY],
+        ));
+        tally.add(&connect(
+            CLAUDE,
+            "api.anthropic.example",
+            &["/bin/zsh", GHOSTTY],
+        ));
+        tally.add(&connect(
+            CLAUDE,
+            "api.anthropic.example",
+            &["/bin/zsh", GHOSTTY],
+        ));
+        tally.add(&connect("/usr/bin/curl", "acme.example", &shell));
+        tally.add(&exec("/bin/zsh", &under));
+        tally.add(&exec("/usr/bin/git", &shell));
+        tally.add(&exec("/usr/bin/git", &shell));
+        tally.add(&exec("/usr/bin/curl", &shell));
+        // somebody else's
+        tally.add(&connect(
+            "/usr/bin/curl",
+            "other.example",
+            &["/bin/zsh", GHOSTTY],
+        ));
+        tally.add(&exec("/usr/bin/git", &["/bin/zsh", GHOSTTY]));
+        let report = tally.report(NOW, NOW, Path::new(NOWHERE));
+        let (name, sections) = report.program.as_ref().unwrap();
+        assert_eq!((name.as_str(), report.records), ("claude", 9));
+        let titles: Vec<_> = sections.iter().map(|s| s.title).collect();
+        assert_eq!(titles, ["Crown jewels", "Network", "Ran"]);
+        assert_eq!(
+            sections[0].rows,
+            [
+                row("Keychain", "read via security", 1),
+                row("MCP servers", "written", 1)
             ]
         );
         assert_eq!(
-            fact_of(&facts, "AI agents' settings and hooks").headline,
-            "Only python3 changed your AI agents' settings and hooks"
+            sections[1].rows,
+            [
+                row("api.anthropic.example", "", 2),
+                row("acme.example", "via curl", 1)
+            ]
         );
+        assert_eq!(sections[2].rows, [row("git", "", 2), row("curl", "", 1)]);
+        let said = text(&report);
+        assert!(said.starts_with("claude, the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Crown jewels\n"), "{said}");
         assert_eq!(
-            facts[0].headline,
-            "2 programs opened your AI agents' transcripts"
+            report.to_json()["sections"][1]["rows"][1]["detail"],
+            "via curl"
         );
-        assert_eq!(
-            facts[0].note,
-            "All of them are Apple's own, run by claude and zsh."
-        );
-        assert_eq!(
-            facts[0].rows[1].detail,
-            "~/.claude/projects/-x/abc.jsonl · run by claude"
-        );
+
+        // a program nothing is recorded of has nothing to say
+        let mut none = Tally::of(Some("nobody"));
+        none.add(&exec("/usr/bin/git", &shell));
+        assert!(none
+            .report(NOW, NOW, Path::new(NOWHERE))
+            .program
+            .unwrap()
+            .1
+            .is_empty());
     }
 
-    /// A jewel that is kept on this Mac and that nothing opened is named
+    /// A jewel that is kept on this Mac and that nothing touched is named
     /// with where it is, once, and one that is not here is left out.
     #[test]
-    fn a_jewel_nothing_opened_is_named_too() {
+    fn a_jewel_nothing_touched_is_named_too() {
         let home = tempfile::tempdir().unwrap();
         let exodus = "Library/Application Support/Exodus";
-        for dir in [".ssh", ".aws", ".config/gh", ".electrum", exodus] {
+        for dir in [".ssh", ".aws", "Library/Keychains", ".electrum", exodus] {
             std::fs::create_dir_all(home.path().join(dir)).unwrap();
         }
         let mut tally = Tally::default();
-        let key = "/Users/ana/.ssh/id_ed25519";
-        tally.add(&open("/usr/bin/ssh", true, key, "/bin/zsh"));
+        tally.add(&open(
+            "/usr/bin/ssh",
+            true,
+            "/Users/ana/.ssh/id_ed25519",
+            &["/bin/zsh"],
+        ));
         let report = tally.report(NOW, NOW, home.path());
         let untouched: Vec<_> = report.untouched.iter().map(|u| (u.name, u.at)).collect();
         assert_eq!(
             untouched,
             [
-                ("AWS credentials", "~/.aws"),
-                ("GitHub CLI token", "~/.config/gh"),
-                ("crypto wallets", "~/Library/Application Support/Exodus"),
+                ("~/.aws", "~/.aws"),
+                ("Keychain", "~/Library/Keychains"),
+                ("Crypto wallets", "~/Library/Application Support/Exodus"),
             ]
         );
         let said = text(&report);
-        assert!(
-            said.starts_with(
-                "Your crown jewels, the last 1m: 1 of 4 opened or changed, by 1 program.\n"
-            ),
-            "{said}"
-        );
-        assert!(
-            said.contains("\n  Nothing opened these 3\n      AWS credentials            ~/.aws\n"),
-            "{said}"
-        );
+        assert!(said.starts_with("Your crown jewels, the last 1m: 1 of 4 read or written, by 1 program.\n\n  ~/.ssh\n    read     ssh "), "{said}");
+        assert!(said.contains("\n  Untouched\n             ~/.aws                       \n             Keychain                     ~/Library/Keychains\n"), "{said}");
     }
 
     /// With nothing recorded the report says so, and how soon there will be.
     #[test]
     fn an_empty_lake_is_said_plainly() {
         let report = Tally::default().report(NOW, NOW, Path::new(NOWHERE));
-        assert!(report.facts.is_empty());
+        assert!(report.jewels.is_empty());
         assert!(text(&report).starts_with("Nothing is recorded yet."));
     }
 
-    /// The terminal's report has each jewel's sentence, its rows cut to
-    /// their columns, and the count of the rows it left out. The watching
-    /// began with the first thing the sensor saw, not with an older prompt.
+    /// The terminal's report has each jewel's rankings cut to their first
+    /// rows, with the count of the rest. The watching began with the first
+    /// thing the sensor saw, not with an older prompt.
     #[test]
-    fn the_terminal_shows_a_jewels_first_rows() {
+    fn the_terminal_shows_a_rankings_first_rows() {
         let mut tally = Tally::default();
         for n in 0..8 {
             tally.add(&open(
                 &format!("/usr/libexec/daemon{n}"),
                 true,
                 "/Users/ana/Library/Keychains/login.keychain-db",
-                "/sbin/launchd",
+                &[LAUNCHD],
             ));
         }
         tally.add(&json!({
@@ -848,13 +1081,12 @@ mod tests {
         assert_eq!(report.since.as_deref(), Some(NOW), "not the prompt's time");
         let said = text(&report);
         assert!(said.starts_with(
-            "Your crown jewels, the last 2h 10m: 1 of 1 opened or changed, by 8 programs.\n"
+            "Your crown jewels, the last 2h 10m: 1 of 1 read or written, by 8 programs.\n\n  Keychain\n    read     daemon0 "
+        ), "{said}");
+        assert!(said.contains("\n             and 2 more\n"), "{said}");
+        assert!(said.ends_with(
+            "`tangent report --program <name>` is what one of them did, and where it connected.\n"
         ));
-        assert!(said.contains(
-            "\n  8 programs opened your login Keychain\n  All of them are Apple's own.\n"
-        ));
-        assert!(said.contains("      daemon0 "));
-        assert!(said.contains("      and 2 more\n"));
         assert_eq!(grouped(1_234_567), "1,234,567");
         assert_eq!(ago(7_800), "2h 10m");
         assert_eq!(epoch("2026-11-26T18:05:12Z"), Some(1_795_716_312));
@@ -872,7 +1104,7 @@ mod tests {
                 "ts": ts, "event": "open", "access": "read",
                 "file": format!("/Users/ana/.ssh/{key}"),
                 "process": { "path": "/usr/bin/ssh", "platform": true },
-                "session": { "id": "1" },
+                "lineage": [LAUNCHD],
             })
             .to_string()
         };
@@ -893,9 +1125,9 @@ mod tests {
         )
         .unwrap();
         let from = "2026-11-30T00:00:00Z";
-        let tally = tally(lake.path(), from).await.unwrap();
+        let tally = tally(lake.path(), from, Tally::default()).await.unwrap();
         let report = tally.report(from, from, Path::new(NOWHERE));
         assert_eq!(report.records, 3);
-        assert_eq!(report.facts[0].rows[0].detail, "id_a, id_b and id_c");
+        assert_eq!(report.jewels[0].read, [row("ssh", "Apple", 3)]);
     }
 }
