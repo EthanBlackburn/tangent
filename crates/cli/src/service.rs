@@ -819,8 +819,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         return Ok(());
     }
 
-    // Installed, with nobody picked to judge yet
-    let nobody = effective_state == "stopped"
+    // Installed, with no model chosen yet
+    let unset = effective_state == "stopped"
         && read_choice(&dir).is_none()
         && mac::say_who("tangent up").is_some();
     let state_line = match effective_state {
@@ -837,8 +837,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
                 .unwrap_or("unknown error");
             format!("error: {msg}")
         }
-        _ if nobody => {
-            "nobody judges this Mac yet (pick who in the app's Models & Keys, or with `tangent up --provider`)".to_string()
+        _ if unset => {
+            "model requires configuration (choose one in the app's Models & Keys, or with `tangent up --provider`)".to_string()
         }
         _ => "paused / not running (run `tangent up` to start)".to_string(),
     };
@@ -855,8 +855,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     };
     println!("  Sensor   {sensor_line}");
     if let Some(s) = &snap {
-        // an earlier watch's models are nobody's now
-        if !s.models.is_empty() && !nobody {
+        // an earlier watch's models are not this one's
+        if !s.models.is_empty() && !unset {
             println!("  Models   {}", s.models);
         }
         if alive {
@@ -915,7 +915,7 @@ fn choices(
         "ready": no_inkling.is_none(),
         "note": match (no_inkling, slow) {
             (Some(_), _) => Some("Needs an Apple Silicon Mac with 32 GB of memory"),
-            (None, true) => Some("May not keep up: this Mac has under 64 GB of memory"),
+            (None, true) => Some("Not recommended with under 64 GB of memory"),
             (None, false) => None,
         },
         "env_vars": [],
@@ -1096,9 +1096,9 @@ async fn choose_in_the_app(dir: &Path, ways: &str) -> Result<()> {
             .status();
     }
 
-    println!("Tangent is installed, and nobody judges this Mac yet.");
-    println!("  Its window is open on Models & Keys: pick who judges there, and add a provider's key.");
-    println!("  Watching starts when you do. Or say it here:\n");
+    println!("Tangent is installed. Model requires configuration.");
+    println!("  Choose one in the window that opened, under Models & Keys. Watching starts once you do.");
+    println!("  Or choose one here:\n");
     // the reason first, then the commands
     for line in ways.lines() {
         println!("  {line}");
@@ -1829,7 +1829,7 @@ mod tests {
         let said = choices(None, None, None, true, |_| None);
         assert!(said.iter().all(|c| c["current"] == false), "{said:?}");
         assert_eq!(said[0]["ready"], true);
-        assert_eq!(said[0]["note"], "May not keep up: this Mac has under 64 GB of memory");
+        assert_eq!(said[0]["note"], "Not recommended with under 64 GB of memory");
         let said = choices(Some(None), None, None, false, |_| None);
         assert_eq!(said[0]["current"], true);
         assert_eq!(said[0]["note"], Value::Null);

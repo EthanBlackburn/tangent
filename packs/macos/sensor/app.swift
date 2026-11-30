@@ -701,7 +701,7 @@ final class TangentStore: ObservableObject {
     /// Tangent is installed and nobody has been picked to judge: `tangent
     /// up` named none, on a Mac where the model here is not started
     /// unasked. Nothing is watched until one is picked, here.
-    var nobodyJudges: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
+    var needsModel: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
     var needsFda: Bool { status?.needsFda ?? false }
     /// What is wrong with a running watch's models apart from their
     /// credentials: the judge's is down, or is not keeping up.
@@ -1026,7 +1026,7 @@ private struct SidebarColumn: View {
                     Button {
                         if store.isAlive {
                             store.onRunCLI?(["down"], "Pausing…")
-                        } else if store.nobodyJudges {
+                        } else if store.needsModel {
                             store.selectedTab = .models
                         } else {
                             store.onRunCLI?(["up"], "Starting…")
@@ -1035,7 +1035,7 @@ private struct SidebarColumn: View {
                         HStack(spacing: 5) {
                             Image(systemName: store.isAlive ? "pause.fill" : "play.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(store.isAlive ? "Pause" : (store.nobodyJudges ? "Choose" : "Resume"))
+                            Text(store.isAlive ? "Pause" : (store.needsModel ? "Set Up" : "Resume"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundColor(Theme.ink)
@@ -1108,7 +1108,7 @@ private struct SidebarColumn: View {
         if store.needsFda || store.authError != nil { return Theme.amber }
         if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
-        if store.nobodyJudges { return Theme.amber }
+        if store.needsModel { return Theme.amber }
         return Theme.inkTertiary
     }
 
@@ -1120,7 +1120,7 @@ private struct SidebarColumn: View {
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
-        if store.nobodyJudges { return "Not watching yet" }
+        if store.needsModel { return "Needs a model" }
         return "Paused"
     }
 }
@@ -1462,10 +1462,10 @@ private struct ModelsSidebarSummary: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 } else {
-                    Text(store.nobodyJudges ? "Not watching yet" : "Watcher paused")
+                    Text(store.needsModel ? "Model requires configuration" : "Watcher paused")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
-                    Text(store.nobodyJudges ? "Pick who judges in Models & Keys" : "Zero CPU while paused")
+                    Text(store.needsModel ? "Choose one in Models & Keys" : "Zero CPU while paused")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                 }
@@ -2252,16 +2252,16 @@ private struct ModelsAndKeysStage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if store.nobodyJudges {
+                if store.needsModel {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.system(size: 13))
                             .foregroundColor(Theme.amber)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Nobody judges this Mac yet")
+                            Text("Model requires configuration")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(Theme.ink)
-                            Text("Tangent is installed and is not watching. Pick who judges below: a provider is sent each session's summary, and the model on this Mac sends nothing. Watching starts when you do.")
+                            Text("Tangent is installed but isn't watching yet. Choose a model below. A hosted provider receives a summary of each session; the local model keeps everything on this Mac.")
                                 .font(.system(size: 12.5))
                                 .foregroundColor(Theme.inkSecondary)
                                 .lineSpacing(3)
@@ -2439,35 +2439,21 @@ private struct ProviderSettingsRow: View {
     @ViewBuilder
     private var statusLine: some View {
         if choice.provider == "local" {
-            if choice.ready {
-                // where it fits and may not keep up, it says so
-                Text(["Runs locally via Ollama — nothing leaves your Mac", choice.note].compactMap { $0 }.joined(separator: ". "))
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkTertiary)
-            } else {
-                Text(choice.note ?? "Requires Apple Silicon with 32 GB memory")
+            // only what stands in its way: too little memory to run it,
+            // or to run it well
+            if let note = choice.note {
+                Text(note)
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.inkTertiary)
             }
-        } else if choice.provider == "bedrock" {
-            let profile = choice.envVars.first?.value ?? "default"
-            Text("AWS profile \(profile) via ~/.aws")
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.inkTertiary)
-        } else if let envVar = choice.envVars.first {
-            if envVar.isSet {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(Theme.emerald)
-                    Text("\(envVar.name) saved in Keychain")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Theme.inkSecondary)
-                }
-            } else {
-                Text("\(envVar.name) not set")
+        } else if let envVar = choice.envVars.first(where: { $0.secret }), envVar.isSet {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.emerald)
+                Text("\(envVar.name) saved in Keychain")
                     .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkTertiary)
+                    .foregroundColor(Theme.inkSecondary)
             }
         }
     }

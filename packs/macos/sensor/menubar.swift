@@ -351,7 +351,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private var modelChoices: [ModelChoice] = []
     /// Whether the window has been opened on the models for nobody having
     /// been picked, which it is once a start.
-    private var askedWhoJudges = false
+    private var askedForModel = false
 
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
@@ -442,9 +442,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     /// The app was opened while this runs, by its icon or by a `tangent up`
-    /// that named nobody: where nobody judges yet, that is to pick one.
+    /// that chose no model: where none is chosen yet, that is to choose one.
     @objc private func openedAgain() {
-        if store.nobodyJudges { store.selectedTab = .models }
+        if store.needsModel { store.selectedTab = .models }
         openMainWindow()
     }
 
@@ -550,7 +550,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let trouble = alive ? (status?.modelsTrouble ?? status?.sensorTrouble) : nil
 
         button.appearsDisabled = !alive && unread.isEmpty && !needsFda && !hasError && !hasAuthErr
-            && !store.nobodyJudges
+            && !store.needsModel
 
         let dotColor: NSColor?
         if !unread.isEmpty {
@@ -572,9 +572,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             dotColor = nil
             let count = status?.checked ?? 0
             button.toolTip = "Tangent — Watching this Mac (\(count) checked)"
-        } else if store.nobodyJudges {
+        } else if store.needsModel {
             dotColor = .systemOrange
-            button.toolTip = "Tangent — Choose who judges this Mac"
+            button.toolTip = "Tangent — Model requires configuration"
         } else {
             dotColor = nil
             button.toolTip = "Tangent — Paused"
@@ -646,8 +646,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             headerTitle = "Watching this Mac"
             headerSymbol = "circle.fill"
             headerColor = .systemGreen
-        } else if store.nobodyJudges {
-            headerTitle = "Nobody Judges This Mac Yet"
+        } else if store.needsModel {
+            headerTitle = "Model requires configuration"
             headerSymbol = "exclamationmark.circle.fill"
             headerColor = .systemOrange
         } else {
@@ -775,8 +775,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             pause.target = self
             pause.isEnabled = (busyAction == nil)
             menu.addItem(pause)
-        } else if store.nobodyJudges {
-            let choose = NSMenuItem(title: "Choose Who Judges…", action: #selector(openModelsTab), keyEquivalent: "")
+        } else if store.needsModel {
+            let choose = NSMenuItem(title: "Choose a Model…", action: #selector(openModelsTab), keyEquivalent: "")
             choose.target = self
             menu.addItem(choose)
         } else {
@@ -936,8 +936,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
                 self.store.choices = choices
                 // Installed with nobody picked: the window is where one is,
                 // and it opens there once, by itself.
-                if self.store.nobodyJudges && !self.askedWhoJudges {
-                    self.askedWhoJudges = true
+                if self.store.needsModel && !self.askedForModel {
+                    self.askedForModel = true
                     self.openModelsTab()
                 }
                 self.updateIcon()

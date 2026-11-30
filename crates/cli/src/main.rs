@@ -244,10 +244,10 @@ enum Commands {
     /// your user so watching survives terminal closes, sleep, and reboots
     /// with no daily sudo prompts.
     ///
-    /// The first one, on a Mac with under 64 GB of memory and with nobody
-    /// named to judge, installs Tangent and opens its window on Models &
-    /// Keys: who judges is picked there, with a provider's key, and
-    /// watching starts then. With --headless it lists the commands instead.
+    /// The first one, on a Mac with under 64 GB of memory and with no
+    /// model chosen, installs Tangent and opens its window on Models &
+    /// Keys: choose a model there, with a provider's key, and watching
+    /// starts then. With --headless it lists the commands instead.
     Up {
         /// Who serves the models, in place of one on this Mac: that
         /// provider's pair, a model that judges and one that reviews. Each
