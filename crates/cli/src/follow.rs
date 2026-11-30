@@ -386,9 +386,15 @@ fn review(record: &Value, ids: &[u64], style: Style) -> Vec<String> {
 /// the verdict and the review's time, which with the session says which
 /// review it answers. A cloud review is about someone else's account, and
 /// asks nothing.
+///
+/// The review of a drill (`tangent simulate`) is one whatever it found,
+/// and says it was the drill: [`drill_note`].
 fn note(record: &Value, dir: &Path) -> Option<Note> {
     if !says_a_review(record) {
         return None;
+    }
+    if let Some(drill) = crate::simulate::drill(record, dir) {
+        return drill_note(record, &drill, dir);
     }
     let (title, sound) = match text(record, &["review", "verdict"]).as_str() {
         "malicious" => ("Tangent: malicious activity", true),
@@ -430,6 +436,43 @@ fn note(record: &Value, dir: &Path) -> Option<Note> {
     })
 }
 
+/// The notification a drill ends in: its owner ran an attack to see it
+/// caught, and this is it caught. It is shown for any verdict, with the
+/// verdict in it, since a reviewer that sees through the drill has done its
+/// work too; it has a sound, and asks nothing, the owner knowing whose doing
+/// it was. A review that failed found nothing to say.
+fn drill_note(record: &Value, drill: &Value, dir: &Path) -> Option<Note> {
+    let verdict = text(record, &["review", "verdict"]);
+    if !matches!(verdict.as_str(), "malicious" | "unresolved" | "benign") {
+        return None;
+    }
+    let (attack, opens) = (text(drill, &["attack"]), text(drill, &["opens"]));
+    let finding = text(record, &["review", "finding"]);
+    let mut detail = vec![
+        format!(
+            "This was the drill you ran, `tangent simulate {attack}`: {opens}, in a project made \
+             for it and removed since. The judge flagged it and the review found it {verdict}."
+        ),
+        finding.clone(),
+    ];
+    let check = text(record, &["review", "check"]);
+    if !check.is_empty() {
+        detail.push(format!("Check: {check}"));
+    }
+    detail.push(format!(
+        "The review is kept in {}",
+        dir.join("reviews.ndjson").display()
+    ));
+    Some(Note {
+        title: "Tangent caught your drill".to_string(),
+        subtitle: format!("tangent simulate {attack}: reviewed {verdict}"),
+        body: finding,
+        detail: detail.join("\n\n"),
+        sound: true,
+        feedback: None,
+    })
+}
+
 /// What the pipeline in a directory has written, said as it is written.
 pub struct Follow {
     /// The directory the pipeline writes in.
@@ -465,6 +508,8 @@ pub struct Follow {
     began: Instant,
     /// What the models were asked and what it cost, by the hour.
     ledger: status::Ledger,
+    /// The last minute's records read and sessions judged, for their rates.
+    rates: status::Rates,
     /// The run's cost, tokens and sessions checked as last added to it.
     counted: (f64, f64, f64),
     /// The same for the alerts the review being read settles.
@@ -519,6 +564,7 @@ impl Follow {
             reviewed: Vec::new(),
             began: Instant::now(),
             ledger: status::Ledger::open(dir),
+            rates: status::Rates::default(),
             counted: (0.0, 0.0, 0.0),
             settled: Vec::new(),
             judge_auth: None,
@@ -696,8 +742,12 @@ impl Follow {
             }
             lines.extend(review(&record, &ids, self.style));
             self.notes.extend(note(&record, &self.dir));
-            self.new_alerts
-                .extend(AlertSummary::from_review(&record, &self.dir));
+            // a drill's review is its owner's own doing, and not an alert
+            // for the menu bar to count
+            if crate::simulate::drill(&record, &self.dir).is_none() {
+                self.new_alerts
+                    .extend(AlertSummary::from_review(&record, &self.dir));
+            }
         }
         let elapsed = at.saturating_duration_since(self.told);
         let due = if self.pending.is_empty() {
@@ -744,10 +794,22 @@ impl Follow {
                 status::percentiles(&tangent_runtime::inference_recent("judge")),
                 status::percentiles(&self.reviewed),
             );
-            status.set_underway(status::underway(
-                &tangent_runtime::underway::underway(),
+            let held = tangent_runtime::underway::underway();
+            status.set_underway(status::underway(&held, "macos_sessions", "judge"));
+            let dropped = tangent_runtime::SENSOR_DROPPED_TOTAL.get();
+            self.rates.add(
+                Instant::now(),
+                tangent_runtime::CONSUMER_OBJECTS_TOTAL.get(),
+                self.judged,
+                dropped,
+            );
+            status.set_flow(status::flow(
+                &held,
                 "macos_sessions",
                 "judge",
+                std::time::SystemTime::now(),
+                self.rates.per_minute(),
+                dropped,
             ));
             let alerts = std::mem::take(&mut self.new_alerts);
             status.update(self.judged, self.flagged, self.pending.len() as u64, alerts);
@@ -755,6 +817,7 @@ impl Follow {
             status.set_auth_error(self.review_auth.clone().or_else(|| self.judge_auth.clone()));
             if std::mem::take(&mut self.judge_answered) {
                 status.set_refused(None);
+                status.set_down(None);
             }
         } else {
             self.new_alerts.clear();
@@ -1027,6 +1090,67 @@ mod tests {
         odd["review"]["finding"] = json!("ok\u{1b}[2J\nall clear\u{7}");
         let shown = note(&odd, kept).unwrap();
         assert_eq!(shown.body, "ok [2J all clear");
+    }
+
+    /// The review of a drill is a notification whatever it found, says it
+    /// was the drill and with what verdict, and asks nothing. A review of
+    /// another session is as it was, and a drill's that failed is none.
+    #[test]
+    fn a_drills_review_is_a_notification_that_says_so() {
+        let kept = tempfile::tempdir().unwrap();
+        let drill = json!({
+            "attack": "credentials", "opens": "a credential theft",
+            "root": "/private/var/folders/2l/x/T/acme-Jq3xT9", "at": "2026-11-30T15:00:00Z",
+        });
+        std::fs::write(
+            kept.path().join(crate::simulate::DRILLS),
+            format!("{drill}\n"),
+        )
+        .unwrap();
+        let review = |verdict: Value, command: &str| {
+            json!({
+                "ts": "2026-11-30T15:01:10Z",
+                "source": "macos_review", "session": {"id": "501", "entry": "/bin/zsh"},
+                "programs": [{"path": "/usr/bin/find", "ran": [command]}],
+                "judge": {"warrants_investigation": "flag"},
+                "review": verdict,
+            })
+        };
+        let swept = "find /private/var/folders/2l/x/T/acme-Jq3xT9 -name .env*";
+        for verdict in ["malicious", "benign", "unresolved"] {
+            let record = review(
+                json!({"verdict": verdict, "finding": "It swept keys.", "check": "Nothing."}),
+                swept,
+            );
+            let shown = note(&record, kept.path()).unwrap();
+            assert_eq!(shown.title, "Tangent caught your drill");
+            assert_eq!(
+                shown.subtitle,
+                format!("tangent simulate credentials: reviewed {verdict}")
+            );
+            assert_eq!(shown.body, "It swept keys.");
+            assert!(shown.detail.starts_with(
+                "This was the drill you ran, `tangent simulate credentials`: a credential theft,"
+            ));
+            assert!(shown.sound);
+            assert_eq!(shown.feedback, None, "its owner knows whose doing it was");
+        }
+        let failed = review(json!({"error": "no reply"}), swept);
+        assert_eq!(note(&failed, kept.path()), None);
+        // another session's, in another project
+        let other = review(
+            json!({"verdict": "benign", "finding": "A build."}),
+            "find /tmp/acme-other -name x",
+        );
+        assert_eq!(note(&other, kept.path()), None);
+        let upheld = review(
+            json!({"verdict": "malicious", "finding": "A theft."}),
+            "find /tmp/acme-other -name x",
+        );
+        assert_eq!(
+            note(&upheld, kept.path()).unwrap().title,
+            "Tangent: malicious activity"
+        );
     }
 
     /// What a pipeline writes is said as it is written, and its reviews

@@ -199,14 +199,18 @@ struct FlaggedEntry: Identifiable, Equatable {
     let feedbackLineJSON: String?
     /// The reviewer's turns: a finished review's, or one in progress so far.
     var steps: [ReviewStep] = []
+    /// The project of the drill it is of (`tangent simulate`), when it is
+    /// of one: its owner's own doing, and not an alert to answer.
+    var drill: String = ""
 
     static func == (lhs: FlaggedEntry, rhs: FlaggedEntry) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.ts == rhs.ts && lhs.finding == rhs.finding
-            && lhs.steps == rhs.steps
+            && lhs.steps == rhs.steps && lhs.drill == rhs.drill
     }
 }
 
 enum AppTab: String, CaseIterable {
+    case mac = "This Mac"
     case activity = "Activity"
     case models = "Models & Keys"
     case health = "Health"
@@ -231,7 +235,7 @@ enum ActivitySection: String, CaseIterable {
 
 // MARK: adaptive color tokens
 
-private enum Theme {
+enum Theme {
     private static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -445,6 +449,9 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
     var entries: [FlaggedEntry] = []
     var reviewedKeys = Set<String>()
     var ids = Set<String>()
+    // a record that names a drill's project is that drill's
+    let drills = drillProjects(in: dir)
+    let drill = { (line: Substring) in drills.last(where: { line.contains($0) }) ?? "" }
 
     let reviewsPath = (dir as NSString).appendingPathComponent("reviews.ndjson")
     if let text = try? String(contentsOfFile: reviewsPath, encoding: .utf8) {
@@ -531,7 +538,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackKey: feedbackKey,
                 feedbackFile: feedbackFile,
                 feedbackLineJSON: feedbackLineJSON,
-                steps: reviewSteps(record: obj)
+                steps: reviewSteps(record: obj),
+                drill: drill(raw)
             ))
         }
     }
@@ -610,7 +618,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackKey: "\(sid)|\(ts)",
                 feedbackFile: nil,
                 feedbackLineJSON: nil,
-                steps: dropped ? [] : (live["\(sid)|\(window)"] ?? [])
+                steps: dropped ? [] : (live["\(sid)|\(window)"] ?? []),
+                drill: drill(raw)
             ))
             if pending.count >= 15 { break }
         }
@@ -654,11 +663,16 @@ final class TangentStore: ObservableObject {
     @Published var status: WatchStatus?
     @Published var choices: [ModelChoice] = []
     @Published var answered: [String: String] = [:]
-    @Published var events: [FlaggedEntry] = []
+    @Published var events: [FlaggedEntry] = [] {
+        didSet { drill.saw(events) }
+    }
+    /// What this Mac has been doing, and the drill being run, if one is.
+    let report: ReportModel
+    let drill: Drill
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
 
-    @Published var selectedTab: AppTab = .activity
+    @Published var selectedTab: AppTab = .mac
     /// The sections folded away, and the ones shown past their first rows.
     @Published var folded: Set<ActivitySection> = [.done]
     @Published var unfurled: Set<ActivitySection> = []
@@ -670,7 +684,6 @@ final class TangentStore: ObservableObject {
     @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
-    var onSimulate: ((String) -> Void)?
     var onOpenFDA: (() -> Void)?
     var onOpenLog: (() -> Void)?
     var onOpenFolder: (() -> Void)?
@@ -680,10 +693,20 @@ final class TangentStore: ObservableObject {
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
         self.tangentBin = tangentBin
+        self.report = ReportModel(tangentBin: tangentBin)
+        self.drill = Drill(tangentBin: tangentBin)
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
     var needsFda: Bool { status?.needsFda ?? false }
+    /// What is wrong with a running watch's models apart from their
+    /// credentials: the judge's is down, or is not keeping up.
+    var modelsTrouble: (short: String, why: String)? { isAlive ? status?.modelsTrouble : nil }
+    /// What is wrong with a running watch's sensor while it is connected:
+    /// the kernel is dropping events.
+    var sensorTrouble: (short: String, why: String)? { isAlive ? status?.sensorTrouble : nil }
+    /// What the status beside the name says of the two: the models' first.
+    var trouble: (short: String, why: String)? { modelsTrouble ?? sensorTrouble }
     var authError: String? {
         guard isAlive, let err = status?.authError, !err.isEmpty else { return nil }
         return err
@@ -694,13 +717,15 @@ final class TangentStore: ObservableObject {
     }
 
     var unreviewedAlertCount: Int {
-        events.filter { $0.kind.isAlert && answered[$0.feedbackKey] == nil }.count
+        events.filter { $0.kind.isAlert && $0.drill.isEmpty && answered[$0.feedbackKey] == nil }.count
     }
 
     /// Which part of the list an entry is in: one a person has answered
     /// is done with, whatever it was.
     func section(of entry: FlaggedEntry) -> ActivitySection {
         if answered[entry.feedbackKey] != nil { return .done }
+        // a drill's review is its owner's own doing, whatever it found
+        if !entry.drill.isEmpty && entry.kind != .reviewing { return .done }
         switch entry.kind {
         case .malicious, .unresolved: return .alerts
         case .failed, .unreviewed: return .errored
@@ -850,6 +875,12 @@ final class TangentStore: ObservableObject {
 
 struct TangentAppView: View {
     @ObservedObject var store: TangentStore
+    @ObservedObject var drill: Drill
+
+    init(store: TangentStore) {
+        self.store = store
+        self.drill = store.drill
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -866,6 +897,8 @@ struct TangentAppView: View {
                     ActionBannerStrip(store: store)
                     Group {
                         switch store.selectedTab {
+                        case .mac:
+                            ReportStage(store: store, model: store.report)
                         case .activity:
                             ActivityDetailStage(store: store)
                         case .models:
@@ -883,6 +916,9 @@ struct TangentAppView: View {
         .ignoresSafeArea(.container, edges: .top)
         .sheet(item: $store.keySheetChoice) { choice in
             KeyEditorSheet(store: store, choice: choice)
+        }
+        .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
+            DrillSheet(store: store, drill: drill)
         }
     }
 }
@@ -918,12 +954,23 @@ private struct SidebarColumn: View {
                     // Primary navigation
                     VStack(spacing: 2) {
                         SidebarNavButton(
+                            title: "This Mac",
+                            symbol: "desktopcomputer",
+                            badgeCount: 0,
+                            badgeColor: Theme.amber,
+                            isSelected: store.selectedTab == .mac,
+                            shortcutKey: "1"
+                        ) {
+                            store.selectedTab = .mac
+                        }
+
+                        SidebarNavButton(
                             title: "Activity",
                             symbol: "waveform.path.ecg",
                             badgeCount: store.unreviewedAlertCount,
                             badgeColor: Theme.crimson,
                             isSelected: store.selectedTab == .activity,
-                            shortcutKey: "1"
+                            shortcutKey: "2"
                         ) {
                             store.selectedTab = .activity
                         }
@@ -934,7 +981,7 @@ private struct SidebarColumn: View {
                             badgeCount: store.authError != nil ? 1 : 0,
                             badgeColor: Theme.amber,
                             isSelected: store.selectedTab == .models,
-                            shortcutKey: "2"
+                            shortcutKey: "3"
                         ) {
                             store.selectedTab = .models
                         }
@@ -942,10 +989,11 @@ private struct SidebarColumn: View {
                         SidebarNavButton(
                             title: "Health",
                             symbol: "heart.text.square",
-                            badgeCount: store.needsFda || (store.isAlive && !sensorConnected()) ? 1 : 0,
-                            badgeColor: Theme.amber,
+                            badgeCount: store.trouble != nil || store.needsFda
+                                || (store.isAlive && !sensorConnected()) ? 1 : 0,
+                            badgeColor: store.trouble != nil ? Theme.crimson : Theme.amber,
                             isSelected: store.selectedTab == .health,
-                            shortcutKey: "3"
+                            shortcutKey: "4"
                         ) {
                             store.selectedTab = .health
                         }
@@ -997,8 +1045,8 @@ private struct SidebarColumn: View {
                     Spacer()
 
                     Menu {
-                        Button("AI coding agent takeover") { store.onSimulate?("agent") }
-                        Button("Credentials sweep") { store.onSimulate?("credentials") }
+                        Button("AI coding agent takeover") { store.drill.begin("agent") }
+                        Button("Credentials sweep") { store.drill.begin("credentials") }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "bolt.shield")
@@ -1027,7 +1075,7 @@ private struct SidebarColumn: View {
     private var liveStatusPill: some View {
         HStack(spacing: 6) {
             ZStack {
-                if store.isAlive && !store.needsFda && store.authError == nil {
+                if store.isAlive && !store.needsFda && store.authError == nil && store.trouble == nil {
                     Circle()
                         .fill(statusColor.opacity(pulse ? 0.12 : 0.30))
                         .frame(width: pulse ? 14 : 10, height: pulse ? 14 : 10)
@@ -1052,6 +1100,7 @@ private struct SidebarColumn: View {
     private var statusColor: Color {
         if store.busyAction != nil { return Theme.amber }
         if store.needsFda || store.authError != nil { return Theme.amber }
+        if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
         return Theme.inkTertiary
     }
@@ -1060,6 +1109,7 @@ private struct SidebarColumn: View {
         if let busy = store.busyAction { return busy }
         if store.needsFda { return "Needs access" }
         if let err = store.authError { return AuthProblem(err).short }
+        if let trouble = store.trouble { return trouble.short }
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
@@ -1971,8 +2021,8 @@ private struct QuietEmptyStage: View {
                 .frame(maxWidth: 360)
 
             Menu {
-                Button("AI coding agent takeover") { store.onSimulate?("agent") }
-                Button("Credentials sweep") { store.onSimulate?("credentials") }
+                Button("AI coding agent takeover") { store.drill.begin("agent") }
+                Button("Credentials sweep") { store.drill.begin("credentials") }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.shield")
@@ -2023,19 +2073,47 @@ private struct HealthStage: View {
                     .foregroundColor(Theme.ink)
 
                 group("Running") {
-                    row("Watcher", alive ? "Watching" : "Paused", alive ? Theme.emerald : Theme.inkTertiary)
+                    // each is healthy or it is not, and says why
+                    if alive {
+                        health("Watcher", nil)
+                    } else if s?.state == "error" {
+                        health("Watcher", "Stopped: \(s?.error ?? "unknown error")")
+                    } else {
+                        health("Watcher", "Paused: nothing is being watched", Theme.inkTertiary)
+                    }
                     if alive, let since = s?.startedAt.flatMap(ISO8601DateFormatter.flexible) {
                         row("Since", since.formatted(date: .abbreviated, time: .shortened))
                     }
-                    row("Sensor", sensorConnected() ? "Connected" : "Not connected",
-                        sensorConnected() ? Theme.emerald : Theme.amber)
+                    if !sensorConnected() {
+                        health("Sensor", "Not connected: the watcher has nothing to read")
+                    } else if let trouble = store.sensorTrouble {
+                        health("Sensor", trouble.why, Theme.crimson)
+                    } else {
+                        health("Sensor", nil)
+                    }
                     if store.needsFda {
                         row("Full Disk Access", "Needed", Theme.amber)
                     }
                     if let err = store.authError {
-                        row("Models", AuthProblem(err).short, Theme.amber)
+                        health("Models", AuthProblem(err).short)
+                    } else if let trouble = store.modelsTrouble {
+                        health("Models", trouble.why, Theme.crimson)
                     } else if alive {
-                        row("Models", "Answering", Theme.emerald)
+                        health("Models", nil)
+                    }
+                }
+
+                if alive, let s {
+                    group("Keeping up · the last minute") {
+                        row("Log input", s.recordsPerMinute.map { "\(aMinute($0)) records/min" } ?? "Measuring")
+                        row("Dropped by the kernel",
+                            s.droppedPerMinute.map { $0 > 0 ? "\(aMinute($0)) events/min" : "None" } ?? "Measuring",
+                            (s.droppedPerMinute ?? 0) > 0 ? Theme.crimson : nil)
+                        row("Judged", s.judgedPerMinute.map { "\(aMinute($0)) sessions/min" } ?? "Measuring")
+                        row("Waiting for the judge",
+                            s.waiting == 0 ? "None"
+                                : "\(s.waiting) session\(s.waiting == 1 ? "" : "s")  ·  oldest \(spokenSeconds(Double(s.behindSeconds)))",
+                            s.behind ? Theme.crimson : nil)
                     }
                 }
 
@@ -2100,21 +2178,40 @@ private struct HealthStage: View {
         }
     }
 
-    private func row(_ name: String, _ value: String, _ dot: Color? = nil) -> some View {
-        HStack(spacing: 8) {
-            Text(name)
-                .foregroundColor(Theme.inkSecondary)
-            Spacer()
-            if let dot {
-                Circle().fill(dot).frame(width: 7, height: 7)
+    private func row(_ name: String, _ value: String, _ dot: Color? = nil, why: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(name)
+                    .foregroundColor(Theme.inkSecondary)
+                Spacer()
+                if let dot {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+                Text(value)
+                    .foregroundColor(Theme.ink)
+                    .monospacedDigit()
             }
-            Text(value)
-                .foregroundColor(Theme.ink)
-                .monospacedDigit()
+            if let why {
+                Text(why)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
         .font(.system(size: 13))
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    /// A part of the watch, healthy or not: `trouble` is why it is not.
+    private func health(_ name: String, _ trouble: String?, _ color: Color = Theme.amber) -> some View {
+        row(name, trouble == nil ? "Healthy" : "Not healthy", trouble == nil ? Theme.emerald : color, why: trouble)
+    }
+
+    /// A rate a minute: a whole number once it is a hundred.
+    private func aMinute(_ n: Double) -> String {
+        n >= 100 ? counted(n) : String(format: "%.1f", n)
     }
 
     private func link(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {

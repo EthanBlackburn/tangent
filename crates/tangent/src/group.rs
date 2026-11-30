@@ -93,6 +93,10 @@ pub struct Group {
     /// How many times the plugin's call has been made with them and ended
     /// unanswered ([`crate::pending::Saved::tries`]).
     pub tries: usize,
+    /// Tells a watcher the group has closed and is not through its walk,
+    /// for as long as the walk holds it ([`crate::underway::Stage::Waiting`]).
+    /// None for records a stop saved, which closed in a run before this.
+    pub waiting: Option<crate::underway::Mark>,
 }
 
 /// Where closed groups go: the grouped plugin's worker pool.
@@ -214,8 +218,9 @@ struct Open {
 #[derive(Default)]
 struct Key {
     open: Option<Open>,
-    /// Closed groups waiting for the one out to be through.
-    waiting: VecDeque<Vec<JsonLogView>>,
+    /// Closed groups waiting for the one out to be through, each with
+    /// what tells a watcher it has closed.
+    waiting: VecDeque<(Vec<JsonLogView>, crate::underway::Mark)>,
     /// A group of this key is on its way through the DAG.
     out: bool,
     /// How many times running a group of this key has failed: none once
@@ -370,7 +375,7 @@ impl Task {
     fn take(&mut self) -> Vec<JsonLogView> {
         let mut records = Vec::new();
         for k in self.keys.values_mut() {
-            for group in k.waiting.drain(..) {
+            for (group, _) in k.waiting.drain(..) {
                 records.extend(group);
             }
             if let Some(open) = k.open.take() {
@@ -399,20 +404,30 @@ impl Task {
             return;
         };
         let Some(Open {
-            records, opened, ..
+            records,
+            opened,
+            mark,
+            ..
         }) = k.open.take()
         else {
             return;
         };
         k.since.get_or_insert(opened);
+        // it waits from here, behind its key's group out or in a queue
+        let mark = mark.closed();
         if k.out {
-            k.waiting.push_back(records);
+            k.waiting.push_back((records, mark));
         } else {
-            self.send(key, records).await;
+            self.send(key, records, mark).await;
         }
     }
 
-    async fn send(&mut self, key: Arc<str>, records: Vec<JsonLogView>) {
+    async fn send(
+        &mut self,
+        key: Arc<str>,
+        records: Vec<JsonLogView>,
+        waiting: crate::underway::Mark,
+    ) {
         self.held.fetch_sub(records.len(), Ordering::Relaxed);
         let mut all = self.history(&key).await;
         let context = all.len();
@@ -431,6 +446,7 @@ impl Task {
             done,
             saved: false,
             tries: self.keys.get(&key).map_or(0, |k| k.tries),
+            waiting: Some(waiting),
         };
         // Out from here: the group's ack, fired or dropped, frees the key.
         if let Some(k) = self.keys.get_mut(&key) {
@@ -447,7 +463,7 @@ impl Task {
     fn reopen(&mut self, key: &Arc<str>, mut records: Vec<JsonLogView>) {
         let k = self.keys.entry(Arc::clone(key)).or_default();
         self.held.fetch_add(records.len(), Ordering::Relaxed);
-        for waiting in k.waiting.drain(..) {
+        for (waiting, _) in k.waiting.drain(..) {
             records.extend(waiting);
         }
         let now = Instant::now();
@@ -514,7 +530,7 @@ impl Task {
             None => None,
         };
         match next {
-            Some(records) => self.send(Arc::clone(&key), records).await,
+            Some((records, waiting)) => self.send(Arc::clone(&key), records, waiting).await,
             None => {
                 if self
                     .keys
@@ -659,6 +675,8 @@ mod tests {
         groups: Mutex<Handed>,
         /// How many times each had failed before, as it was handed over.
         tries: Mutex<Vec<usize>>,
+        /// What tells each as waiting, held as a walk holds it.
+        waiting: Mutex<Vec<Option<crate::underway::Mark>>>,
     }
 
     #[async_trait]
@@ -670,6 +688,7 @@ mod tests {
                 .map(|r| serde_json::from_str(&r.to_json()).unwrap())
                 .collect();
             self.tries.lock().push(g.tries);
+            self.waiting.lock().push(g.waiting);
             self.groups.lock().push((records, Some(g.done)));
             Ok(())
         }
@@ -743,6 +762,52 @@ mod tests {
 
     async fn settle() {
         tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    /// A group is told as waiting from when it closes until its walk lets
+    /// go of it: the one handed over, and the one closed behind it, which
+    /// has not been handed over at all.
+    #[tokio::test]
+    async fn a_closed_group_waits_from_when_it_closed() {
+        use crate::underway::Stage;
+        let (g, out) = start(Some(2), 60_000, 0);
+        let told = || {
+            let mut mine: Vec<(Stage, usize, std::time::SystemTime)> = crate::underway::underway()
+                .into_iter()
+                .filter(|u| u.record["actor"] == "waits-from-close")
+                .map(|u| (u.stage, u.records, u.since))
+                .collect();
+            mine.sort_by_key(|m| m.2);
+            mine
+        };
+        let rec = |id| rec("waits-from-close", id);
+        g.add(vec![rec(1)]).await.unwrap();
+        settle().await;
+        assert_eq!(told().iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(Stage::Grouping, 1)]);
+        let opened = told()[0].2;
+        // its second record closes it, and it is handed over
+        g.add(vec![rec(2)]).await.unwrap();
+        out.handed(1).await;
+        let first = told();
+        assert_eq!((first.len(), first[0].0, first[0].1), (1, Stage::Waiting, 2));
+        assert!(first[0].2 > opened, "from when it closed, not when it opened");
+        // the next closes behind it: not handed over, and waiting already
+        g.add(vec![rec(3), rec(4)]).await.unwrap();
+        settle().await;
+        assert_eq!(out.ids().len(), 1);
+        let both = told();
+        assert_eq!(both.iter().map(|m| m.0).collect::<Vec<_>>(), [Stage::Waiting; 2]);
+        assert_eq!(both[0].2, first[0].2);
+        // the first's walk is over: the second is handed over, and has
+        // waited since it closed
+        out.waiting.lock()[0].take();
+        out.ack(0).await;
+        out.handed(2).await;
+        let second = told();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].2, both[1].2);
+        out.waiting.lock()[1].take();
+        assert!(told().is_empty());
     }
 
     /// A group that failed goes back to its key's group and goes again with

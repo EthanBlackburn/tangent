@@ -48,6 +48,21 @@ impl Group {
         }
     }
 
+    /// The group in a word or two, as a heading: the name of a crown jewel
+    /// that has none of its own ([`jewel`]).
+    #[allow(dead_code)] // `tangent report`'s, which reads this file too
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Settings => "Agent settings",
+            Group::Instructions => "Agent instructions",
+            Group::Mcp => "MCP servers",
+            Group::State => "Agent transcripts",
+            Group::Extensions => "Agent plugins",
+            Group::Credentials => "Credentials",
+            Group::Persistence => "Startup files",
+        }
+    }
+
     /// Whether a read of a file in the group is kept. A read of an agent's
     /// files is how a program learns what agents run here and what they hold,
     /// and of a credential is what theft looks like; what runs at login is
@@ -75,6 +90,12 @@ fn tilde(path: &str) -> String {
 
 struct Rule {
     group: Group,
+    /// The crown jewel a credential is, or is part of, in a word or two,
+    /// when it is kept in more places than one or found by a file's name
+    /// (`Keychain`, `Browser logins`). Empty for a credential kept at one
+    /// place, which is named by the place (`~/.ssh`), and for the other
+    /// groups, which are each one jewel ([`Group::name`]).
+    name: &'static str,
     /// the path starts with this (`~/` for the user's home)
     prefix: &'static str,
     /// and holds this anywhere after the prefix
@@ -91,6 +112,23 @@ const fn rule(
 ) -> Rule {
     Rule {
         group,
+        name: "",
+        prefix,
+        within,
+        suffix,
+    }
+}
+
+/// A credential's rule, with the jewel's name where the place is not it.
+const fn cred(
+    name: &'static str,
+    prefix: &'static str,
+    within: &'static str,
+    suffix: &'static str,
+) -> Rule {
+    Rule {
+        group: Group::Credentials,
+        name,
         prefix,
         within,
         suffix,
@@ -110,9 +148,9 @@ const RULES: &[Rule] = &[
     rule(Group::Credentials, "~/.kube/config", "", ""),
     rule(Group::Credentials, "~/.config/gh/", "", ""),
     rule(Group::Credentials, "~/.codex/auth.json", "", ""),
-    rule(Group::Credentials, "~/Library/Keychains/", "", ""),
-    rule(Group::Credentials, "", "", "/.env"),
-    rule(Group::Credentials, "", "/.env.", ""),
+    cred("Keychain", "~/Library/Keychains/", "", ""),
+    cred(".env files", "", "", "/.env"),
+    cred(".env files", "", "/.env.", ""),
     // more tokens a worm sweeps for (Shai-Hulud: npm, GitHub, cloud)
     rule(Group::Credentials, "~/.config/gcloud/", "", ""),
     rule(Group::Credentials, "~/.azure/", "", ""),
@@ -132,109 +170,109 @@ const RULES: &[Rule] = &[
     // what a Mac stealer takes: a browser's saved passwords, cookies, cards
     // and the key that opens them (every Chromium browser keeps them under
     // its own Application Support directory), Firefox's, Safari's cookies
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/",
         "",
         "/Login Data",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/",
         "",
         "/Cookies",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/",
         "",
         "/Web Data",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/",
         "",
         "/Local State",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/Firefox/Profiles/",
         "",
         "/logins.json",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/Firefox/Profiles/",
         "",
         "/key4.db",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser logins",
         "~/Library/Application Support/Firefox/Profiles/",
         "",
         "/cookies.sqlite",
     ),
-    rule(Group::Credentials, "~/Library/Cookies/", "", ""),
-    rule(
-        Group::Credentials,
+    cred("Browser logins", "~/Library/Cookies/", "", ""),
+    cred(
+        "Browser logins",
         "~/Library/Containers/com.apple.Safari/Data/Library/Cookies/",
         "",
         "",
     ),
     // crypto wallets: desktop apps, and the browser extensions' storage
-    rule(
-        Group::Credentials,
+    cred(
+        "Browser extensions",
         "~/Library/Application Support/",
         "/Local Extension Settings/",
         "",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Crypto wallets",
         "~/Library/Application Support/Exodus/",
         "",
         "",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Crypto wallets",
         "~/Library/Application Support/Electrum/",
         "",
         "",
     ),
-    rule(Group::Credentials, "~/.electrum/", "", ""),
-    rule(
-        Group::Credentials,
+    cred("Crypto wallets", "~/.electrum/", "", ""),
+    cred(
+        "Crypto wallets",
         "~/Library/Application Support/atomic/",
         "",
         "",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Crypto wallets",
         "~/Library/Application Support/Ledger Live/",
         "",
         "",
     ),
     // password managers' vaults, and chat apps' sessions
-    rule(
-        Group::Credentials,
+    cred(
+        "Password managers",
         "~/Library/Group Containers/2BUA8C4S2C.com.1password/",
         "",
         "",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Password managers",
         "~/Library/Application Support/Bitwarden/",
         "",
         "",
     ),
-    rule(Group::Credentials, "", "", ".kdbx"),
-    rule(
-        Group::Credentials,
+    cred("Password managers", "", "", ".kdbx"),
+    cred(
+        "Chat apps",
         "~/Library/Application Support/Telegram Desktop/",
         "",
         "",
     ),
-    rule(
-        Group::Credentials,
+    cred(
+        "Chat apps",
         "~/Library/Application Support/discord/Local Storage/",
         "",
         "",
@@ -340,17 +378,48 @@ const RULES: &[Rule] = &[
     rule(Group::Settings, "", "/.codex/", ""),
 ];
 
+/// The first rule a path matches, if any.
+fn rule_of(path: &str) -> Option<&'static Rule> {
+    let p = tilde(path);
+    RULES.iter().find(|r| {
+        p.starts_with(r.prefix) && p[r.prefix.len()..].contains(r.within) && p.ends_with(r.suffix)
+    })
+}
+
 /// The group a path belongs to, if any.
 pub fn group(path: &str) -> Option<Group> {
-    let p = tilde(path);
+    rule_of(path).map(|r| r.group)
+}
+
+/// A rule's jewel, by name: its own (`Keychain`), a credential's place
+/// (`~/.ssh`), or its group's (`MCP servers`).
+fn jewel_of(rule: &Rule) -> &'static str {
+    match rule.name {
+        "" if rule.group == Group::Credentials => rule.prefix.trim_end_matches('/'),
+        "" => rule.group.name(),
+        name => name,
+    }
+}
+
+/// The crown jewel a path is, or is part of, by name, with its group.
+#[allow(dead_code)] // `tangent report`'s, which reads this file too
+pub fn jewel(path: &str) -> Option<(&'static str, Group)> {
+    let rule = rule_of(path)?;
+    Some((jewel_of(rule), rule.group))
+}
+
+/// The credentials kept at one place in a home, each jewel's name with the
+/// place (`Keychain` at `~/Library/Keychains`, `~/.ssh` at itself): what
+/// can be looked for on a Mac whether or not anything opened it. One found
+/// by a file's name wherever it is (a `.env`, a browser's `Cookies`) is not
+/// among them.
+#[allow(dead_code)] // `tangent report`'s, which reads this file too
+pub fn kept() -> impl Iterator<Item = (&'static str, &'static str)> {
     RULES
         .iter()
-        .find(|r| {
-            p.starts_with(r.prefix)
-                && p[r.prefix.len()..].contains(r.within)
-                && p.ends_with(r.suffix)
-        })
-        .map(|r| r.group)
+        .filter(|r| r.group == Group::Credentials && r.prefix.starts_with("~/"))
+        .filter(|r| r.within.is_empty() && r.suffix.is_empty())
+        .map(|r| (jewel_of(r), r.prefix.trim_end_matches('/')))
 }
 
 /// Where a package manager installs a global command (`npm -g`, `bun -g`):
@@ -381,6 +450,46 @@ pub fn scratch(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A credential kept at one place is a jewel by the place, one kept in
+    /// several or found by a file's name by its own name, and another
+    /// group's file by its group's. Every credential has one or the other.
+    #[test]
+    fn a_crown_jewel_is_named() {
+        let named = |p: &str| jewel(p).map(|(name, _)| name);
+        assert_eq!(named("/Users/a/.ssh/id_ed25519"), Some("~/.ssh"));
+        assert_eq!(named("/Users/a/.npmrc"), Some("~/.npmrc"));
+        assert_eq!(
+            named("/Users/a/Library/Keychains/login.keychain-db"),
+            Some("Keychain")
+        );
+        assert_eq!(named("/Users/a/code/x/.env.production"), Some(".env files"));
+        assert_eq!(
+            named("/Users/a/Library/Application Support/Google/Chrome/Default/Cookies"),
+            Some("Browser logins")
+        );
+        assert_eq!(named("/Users/a/.claude.json"), Some("MCP servers"));
+        assert_eq!(
+            jewel("/Users/a/.codex/auth.json"),
+            Some(("~/.codex/auth.json", Group::Credentials))
+        );
+        assert_eq!(named("/Users/a/code/x/main.rs"), None);
+        for rule in RULES.iter().filter(|r| r.group == Group::Credentials) {
+            let placed =
+                rule.prefix.starts_with("~/") && rule.within.is_empty() && rule.suffix.is_empty();
+            assert!(
+                !rule.name.is_empty() || placed,
+                "{}{}{}",
+                rule.prefix,
+                rule.within,
+                rule.suffix
+            );
+        }
+        let kept: Vec<_> = kept().collect();
+        assert!(kept.contains(&("~/.ssh", "~/.ssh")));
+        assert!(kept.contains(&("Keychain", "~/Library/Keychains")));
+        assert!(kept.iter().all(|(name, _)| *name != ".env files"));
+    }
 
     #[test]
     fn groups() {

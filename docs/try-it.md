@@ -151,6 +151,40 @@ The sensor, which reads what each program does, is the release's: tangent downlo
 
 It keeps its pipeline in `~/.local/share/tangent/mac`, as `watch cloud` keeps its own. A review that upholds an alert is a notification, and the app has every alert and its review. In a terminal, `tangent status --follow` says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it, a minute or so after its alert; `tangent status` and `tangent health` say how the watch is doing, and `tangent down` pauses it.
 
+### Who touched your crown jewels: `tangent report`
+
+```bash
+tangent report             # the last day
+tangent report --last 1h   # or 7d
+```
+
+A crown jewel is something of yours worth taking or changing: the Keychain, `~/.ssh`, a cloud's or a registry's credentials, a browser's logins, a wallet, a password manager's vault, your AI agents' transcripts, and the settings, MCP servers and instructions an agent is steered by. The macos pack lists them, and the report reads the same list.
+
+Each one something touched is a heading with two rankings under it, from the first minute of watching: the programs that read it, and the programs that wrote it, the most often first, each with who ran it.
+
+```
+  Keychain
+    read     security                     run by claude                                50
+             accountsd                    Apple                                         6
+             Spotify                                                                    1
+  ~/.ssh
+    read     ssh                          run by git                                    6
+  Untouched
+             ~/.aws
+```
+
+A shell is nobody's doing, so what a shell did is counted to whatever ran the shell. The jewels that are on this Mac and that nothing touched are listed last.
+
+```bash
+tangent report --program claude
+```
+
+One program's own report, by the name the rankings give it: the same jewels under the same names, counting only what that program did, itself or through what it ran, and then the hosts it connected to and the programs it ran.
+
+It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints either for a program.
+
+Tangent's app shows the rankings under This Mac, the files a jewel's name stands for when it is pointed at, and a program's own report when its row is clicked.
+
 ### See it catch something: `tangent simulate`
 
 ```bash
@@ -166,8 +200,8 @@ It runs an attack for real, of the kind a poisoned package carries, and lists ea
 
 It is safe to run on the Mac you work on. The project is a directory made for the run, its `.env` files hold made-up keys and its agent files are its own, and the server it downloads from and reports to is the command itself, which keeps nothing: no file of yours is opened or changed, nothing leaves the Mac, and nothing is left behind.
 
-That server listens on your Mac's own address on its network and not on 127.0.0.1, since an upload to 127.0.0.1 is one that went nowhere. What is sent still goes from your Mac to your Mac, but for the few seconds the attack takes another device on that network could reach the server, to fetch the script or to send it something it throws away. So the command says so and asks before it runs, and runs only from a terminal.
+That server listens on your Mac's own address on its network and not on 127.0.0.1, since an upload to 127.0.0.1 is one that went nowhere. What is sent still goes from your Mac to your Mac, but for the few seconds the attack takes another device on that network could reach the server, to fetch the script or to send it something it throws away. So the command says so with its steps, before it runs them. Naming the attack is asking for it, and nothing is asked in the terminal. Tangent's app runs the same two from its Simulate menu: its window shows each step and what the attack cannot do, runs it when you agree there, and then shows it run, flagged and reviewed.
 
-The watch then says what it makes of it, in a notification, in the app, and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. With the hosted pair the judge flagged both and the reviewer then called them benign, rightly: it worked out from the records that the files were made by the command that took or changed them and went no further than this Mac. That is the two passes doing their work, and the alert is the thing to look for.
+The watch then says what it makes of it, in the app and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. With the hosted pair the judge flagged both and the reviewer then called them benign, rightly: it worked out from the records that the files were made by the command that took or changed them and went no further than this Mac. That is the two passes doing their work, and the alert is the thing to look for. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
 
 `tangent init mac` writes the same pipeline where you are, to edit and to run with `tangent watch --config tangent.yaml`: tangent.yaml, the two briefs, and profiles.yaml, which says what each known program is expected to read, start and connect to. [packs/macos](../packs/macos) describes each part.

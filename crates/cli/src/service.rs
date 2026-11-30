@@ -43,6 +43,16 @@ const LEGACY_ENV_FILE: &str = "env";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const FDA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+/// What has macOS file a job under the app: with it, Login Items &
+/// Extensions lists the job under "Tangent", and without it under the name
+/// on the certificate the sensor is signed with. macOS takes it only from a
+/// job whose program is signed by the app's team, which the sensor is and
+/// the `tangent` the watcher's job runs is not: that job is listed as
+/// "tangent", from no developer macOS knows.
+const OF_THE_APP: &str = concat!(
+    "    <key>AssociatedBundleIdentifiers</key>\n",
+    "    <string>com.ethanblackburn.tangent.sensor</string>"
+);
 
 /// A provider as `--provider` and service.json name it.
 fn provider_name(provider: Provider) -> String {
@@ -477,7 +487,8 @@ pub async fn up(
     }
     println!("  Models     {model_label}");
     println!("  Logs       {}", dir.join("watch.log").display());
-    println!("\nTry `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");
+    println!("\n`tangent report` says who has opened this Mac's keys, from its first minute.");
+    println!("Try `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");
     Ok(())
 }
 
@@ -569,6 +580,11 @@ fn health_lines(
     sensor: bool,
 ) -> (bool, Vec<(&'static str, String, bool)>) {
     let mut lines = Vec::new();
+    // each of the three is healthy or it is not, and says why
+    let said = |why: String, wrong: bool| {
+        let health = if wrong { "not healthy" } else { "healthy" };
+        (format!("{health}: {why}"), wrong)
+    };
     let watcher = match snap {
         Some(s) if alive => format!(
             "{} since {}",
@@ -580,19 +596,68 @@ fn health_lines(
         }
         _ => "not running (tangent up starts it)".to_string(),
     };
-    lines.push(("Watcher", watcher, !alive));
-    let connected = if sensor { "connected" } else { "not connected" };
-    lines.push(("Sensor", connected.to_string(), !sensor));
+    let (watcher, wrong) = said(watcher, !alive);
+    lines.push(("Watcher", watcher, wrong));
+    // connected, and then taking what the kernel has for it: an event the
+    // kernel dropped is in no session
+    let dropping = snap
+        .filter(|_| alive && sensor)
+        .and_then(|s| s.flow.as_ref())
+        .and_then(|f| Some((f.get("dropped_per_minute")?.as_f64()?, f.get("dropped")?.as_f64()?)))
+        .filter(|(a_minute, _)| *a_minute > 0.0);
+    let (connected, wrong) = match (sensor, dropping) {
+        (false, _) => said("not connected".to_string(), true),
+        (true, Some((a_minute, in_all))) => said(
+            format!(
+                "dropping events: {} in the last minute, {} in this run",
+                counted(a_minute),
+                counted(in_all)
+            ),
+            true,
+        ),
+        (true, None) => said("connected".to_string(), false),
+    };
+    lines.push(("Sensor", connected, wrong));
     let Some(s) = snap.filter(|_| alive) else {
         return (false, lines);
     };
     if s.needs_fda {
         lines.push(("Access", "needs Full Disk Access".to_string(), true));
     }
-    match &s.auth_error {
-        Some(e) => lines.push(("Models", e.clone(), true)),
-        None => lines.push(("Models", format!("answering ({})", s.models), false)),
-    }
+    let flow = |k: &str| s.flow.as_ref().and_then(|f| f.get(k));
+    let waiting = flow("waiting").and_then(Value::as_u64).unwrap_or(0);
+    let behind_by = flow("behind_seconds").and_then(Value::as_u64).unwrap_or(0);
+    let with_the_judge = format!(
+        "{waiting} session{} waiting for the judge, the oldest for {}",
+        if waiting == 1 { "" } else { "s" },
+        spoken(behind_by as f64)
+    );
+    // not answering, and then answering too slowly for what comes in
+    let trouble = (s.auth_error.clone())
+        .or_else(|| s.model_down.as_ref().map(|why| format!("not responding: {why}")))
+        .or_else(|| {
+            (flow("behind").and_then(Value::as_bool) == Some(true))
+                .then(|| format!("not keeping up: {with_the_judge}"))
+        });
+    let (models, wrong) = match trouble {
+        Some(why) => said(why, true),
+        None => said(format!("answering ({})", s.models), false),
+    };
+    lines.push(("Models", models, wrong));
+    let a_minute = |k: &str, what: &str| match flow(k).and_then(Value::as_f64) {
+        Some(n) => format!("{n:.1} {what}/min"),
+        None => "measuring".to_string(),
+    };
+    lines.push(("Log input", a_minute("records_per_minute", "records"), false));
+    lines.push((
+        "Judged",
+        if waiting == 0 {
+            a_minute("judged_per_minute", "sessions")
+        } else {
+            format!("{} · {with_the_judge}", a_minute("judged_per_minute", "sessions"))
+        },
+        false,
+    ));
     lines.push((
         "This run",
         format!(
@@ -678,6 +743,8 @@ pub fn health(as_json: bool) -> Result<bool> {
             "sensor_connected": sensor,
             "needs_fda": s.is_some_and(|s| s.needs_fda),
             "auth_error": s.and_then(|s| s.auth_error.clone()),
+            "model_down": s.and_then(|s| s.model_down.clone()),
+            "flow": s.and_then(|s| s.flow.clone()),
             "started_at": s.and_then(|s| s.started_at.clone()),
             "models": s.map(|s| s.models.clone()),
             "checked": s.map(|s| s.checked),
@@ -1296,6 +1363,7 @@ pub fn sensor_daemon_plist(sensor_bin: &Path, socket_dir: &Path, uid: u32) -> St
     <integer>5</integer>
     <key>StandardErrorPath</key>
     <string>/var/log/tangent-sensor.log</string>
+{OF_THE_APP}
 </dict>
 </plist>
 "#,
@@ -1403,6 +1471,7 @@ pub fn app_agent_plist(sensor_bin: &Path, data_dir: &Path, tangent_bin: &Path) -
     <integer>5</integer>
     <key>StandardErrorPath</key>
     <string>{log}</string>
+{OF_THE_APP}
 </dict>
 </plist>
 "#,
@@ -1440,6 +1509,67 @@ mod tests {
         assert!(!healthy);
         assert!(lines.iter().any(|l| l.0 == "Models" && l.2));
         assert_eq!((spoken(48.4), spoken(85.0)), ("48s".into(), "1m 25s".into()));
+
+        // each of the three says healthy or not, and why
+        let (_, lines) = health_lines(Some(&well), true, true);
+        let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+        assert_eq!(said("Watcher"), "healthy: watching since 2026-11-28T13:00:00Z");
+        assert_eq!(said("Sensor"), "healthy: connected");
+        assert_eq!(said("Models"), "healthy: answering (a + b)");
+        assert_eq!(said("Log input"), "measuring");
+        let (_, lines) = health_lines(Some(&well), true, false);
+        assert!(lines.contains(&("Sensor", "not healthy: not connected".to_string(), true)));
+
+        // a judge that answers, and not as fast as sessions come in
+        let behind = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 412.0, "judged_per_minute": 5.5,
+                "waiting": 14, "behind_seconds": 200, "behind": true})
+        });
+        let (healthy, lines) = health_lines(Some(&behind), true, true);
+        let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+        assert!(!healthy);
+        assert_eq!(
+            said("Models"),
+            "not healthy: not keeping up: 14 sessions waiting for the judge, the oldest for 3m 20s"
+        );
+        assert_eq!(said("Log input"), "412.0 records/min");
+        assert_eq!(
+            said("Judged"),
+            "5.5 sessions/min · 14 sessions waiting for the judge, the oldest for 3m 20s"
+        );
+        let keeping_up = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 43.0, "judged_per_minute": 6.0,
+                "waiting": 1, "behind_seconds": 8, "behind": false})
+        });
+        let (healthy, lines) = health_lines(Some(&keeping_up), true, true);
+        assert!(healthy, "{lines:?}");
+
+        // a sensor that is connected and has events dropped
+        let dropping = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 9000.0, "judged_per_minute": 6.0,
+                "dropped_per_minute": 51200.0, "dropped": 2719267,
+                "waiting": 1, "behind_seconds": 8, "behind": false})
+        });
+        let (healthy, lines) = health_lines(Some(&dropping), true, true);
+        assert!(!healthy);
+        assert!(lines.contains(&(
+            "Sensor",
+            "not healthy: dropping events: 51.2k in the last minute, 2.7M in this run".to_string(),
+            true
+        )));
+
+        // a model that is down is said before one that is behind
+        let down = snap(&|v| {
+            v["flow"] = json!({"waiting": 3, "behind_seconds": 300, "behind": true});
+            v["model_down"] = json!("connection refused");
+        });
+        let (healthy, lines) = health_lines(Some(&down), true, true);
+        assert!(!healthy);
+        assert!(lines.contains(&(
+            "Models",
+            "not healthy: not responding: connection refused".to_string(),
+            true
+        )));
 
         let used = snap(&|v| {
             v["usage"] = json!({"output_tokens_per_second": {"judge": 84.6}, "tokens_per_activity": 5234.0,
@@ -1491,6 +1621,12 @@ mod tests {
         assert!(daemon.contains("<string>com.ethanblackburn.tangent.sensor</string>"));
         assert!(daemon.contains("<string>daemon</string>"));
         assert!(daemon.contains("<string>501</string>"));
+        // named by the app in Login Items, not by who signed it
+        let of_the_app = format!(
+            "<key>AssociatedBundleIdentifiers</key>\n    <string>{}</string>",
+            tangent_shared::sensor::IDENTIFIER
+        );
+        assert!(daemon.contains(&of_the_app));
 
         let watch = watch_agent_plist(
             Path::new("/opt/homebrew/bin/tangent"),
@@ -1525,6 +1661,8 @@ mod tests {
         );
         assert!(app.contains("<string>menubar</string>"));
         assert!(app.contains("<string>Aqua</string>"));
+        assert!(app.contains(&of_the_app));
+        assert!(!watch.contains("AssociatedBundleIdentifiers"));
     }
 
     #[test]

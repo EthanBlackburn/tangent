@@ -15,6 +15,7 @@ mod local;
 mod mac;
 mod notify;
 use tangent_runtime::query;
+mod report;
 mod scaffold;
 mod service;
 mod simulate;
@@ -308,6 +309,28 @@ enum Commands {
         purge: bool,
     },
 
+    /// Who touched this Mac's crown jewels: for the Keychain, ~/.ssh, a
+    /// cloud's credentials, a browser's logins and your AI agents' files,
+    /// the programs that read each and the programs that wrote it, ranked,
+    /// and the jewels nothing touched.
+    ///
+    /// Read from the lake `tangent up` keeps, from the first minute of it:
+    /// no model is asked, and nothing leaves the Mac.
+    Report {
+        /// How far back: a span with its unit (1h, 1d, 7d)
+        #[arg(long, value_name = "SPAN", default_value = "1d")]
+        last: String,
+        /// One program's own report, by the name the report gives it
+        /// (claude, "Google Chrome"): the same jewels, counting only what
+        /// it did, itself or through what it ran, then the hosts it
+        /// connected to and what it ran
+        #[arg(long, value_name = "NAME")]
+        program: Option<String>,
+        /// Print the report as one JSON object, for a program to read
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Run an attack on this Mac, for the watch `tangent up` started to catch, in a
     /// project made up for the run and against a server that is this
     /// command itself. Nothing of yours is opened or changed and nothing
@@ -317,6 +340,11 @@ enum Commands {
         /// them. `agent`: a script takes over the project's AI coding
         /// agent. With neither, the two are listed and you pick one
         attack: Option<String>,
+        /// For a program that asks in the terminal's place, as Tangent's
+        /// app does: the attack's steps as a JSON line, then nothing until
+        /// `run` is written to its input, then a line as each step is done
+        #[arg(long)]
+        json: bool,
     },
 
     /// The model that runs on this machine with `--local`
@@ -590,7 +618,13 @@ async fn main() -> Result<()> {
         }
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
 
-        Commands::Simulate { attack } => simulate::run(attack)?,
+        Commands::Report {
+            last,
+            program,
+            json,
+        } => report::run(&last, program.as_deref(), json).await?,
+
+        Commands::Simulate { attack, json } => simulate::run(attack, json)?,
 
         Commands::Model {
             command: ModelCommand::Fetch,
