@@ -362,9 +362,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onRunCLI = { [weak self] args, label in
             self?.runTangentCLI(args, busyLabel: label)
         }
-        store.onSimulate = { [weak self] name in
-            self?.launchSimulation(name)
-        }
         store.onOpenFDA = { [weak self] in
             self?.openFullDiskAccess()
         }
@@ -938,41 +935,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         launchSimulation("credentials")
     }
 
+    /// A drill is shown and agreed to in Tangent's window, and run from it.
     private func launchSimulation(_ name: String) {
-        // Run in Terminal.app so the user sees the 5 steps and can answer the
-        // LAN-address prompt cleanly outside tmux/Claude Code.
-        let escapedBin = tangentBin.replacingOccurrences(of: "'", with: "'\\''")
-        let cmd = "'\(escapedBin)' simulate \(name)"
-        let quoted = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        // One window, whatever Terminal was doing. `activate` opens a window
-        // of its own when Terminal has none, and `do script` then opened a
-        // second: so the script goes first when Terminal is running, and
-        // into the window Terminal starts with when it is not.
-        let script = """
-        if application "Terminal" is running then
-            tell application "Terminal"
-                do script "\(quoted)"
-                activate
-            end tell
-        else
-            tell application "Terminal"
-                activate
-                repeat 50 times
-                    if (exists window 1) then exit repeat
-                    delay 0.1
-                end repeat
-                if (exists window 1) then
-                    do script "\(quoted)" in window 1
-                else
-                    do script "\(quoted)"
-                end if
-            end tell
-        end if
-        """
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        proc.arguments = ["-e", script]
-        try? proc.run()
+        openMainWindow()
+        store.drill.begin(name)
     }
 
     @objc private func openWatchLog() {

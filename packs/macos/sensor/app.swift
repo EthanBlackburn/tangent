@@ -199,10 +199,13 @@ struct FlaggedEntry: Identifiable, Equatable {
     let feedbackLineJSON: String?
     /// The reviewer's turns: a finished review's, or one in progress so far.
     var steps: [ReviewStep] = []
+    /// The project of the drill it is of (`tangent simulate`), when it is
+    /// of one: its owner's own doing, and not an alert to answer.
+    var drill: String = ""
 
     static func == (lhs: FlaggedEntry, rhs: FlaggedEntry) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.ts == rhs.ts && lhs.finding == rhs.finding
-            && lhs.steps == rhs.steps
+            && lhs.steps == rhs.steps && lhs.drill == rhs.drill
     }
 }
 
@@ -446,6 +449,9 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
     var entries: [FlaggedEntry] = []
     var reviewedKeys = Set<String>()
     var ids = Set<String>()
+    // a record that names a drill's project is that drill's
+    let drills = drillProjects(in: dir)
+    let drill = { (line: Substring) in drills.last(where: { line.contains($0) }) ?? "" }
 
     let reviewsPath = (dir as NSString).appendingPathComponent("reviews.ndjson")
     if let text = try? String(contentsOfFile: reviewsPath, encoding: .utf8) {
@@ -532,7 +538,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackKey: feedbackKey,
                 feedbackFile: feedbackFile,
                 feedbackLineJSON: feedbackLineJSON,
-                steps: reviewSteps(record: obj)
+                steps: reviewSteps(record: obj),
+                drill: drill(raw)
             ))
         }
     }
@@ -611,7 +618,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackKey: "\(sid)|\(ts)",
                 feedbackFile: nil,
                 feedbackLineJSON: nil,
-                steps: dropped ? [] : (live["\(sid)|\(window)"] ?? [])
+                steps: dropped ? [] : (live["\(sid)|\(window)"] ?? []),
+                drill: drill(raw)
             ))
             if pending.count >= 15 { break }
         }
@@ -655,9 +663,12 @@ final class TangentStore: ObservableObject {
     @Published var status: WatchStatus?
     @Published var choices: [ModelChoice] = []
     @Published var answered: [String: String] = [:]
-    @Published var events: [FlaggedEntry] = []
-    /// What this Mac has been doing.
+    @Published var events: [FlaggedEntry] = [] {
+        didSet { drill.saw(events) }
+    }
+    /// What this Mac has been doing, and the drill being run, if one is.
     let report: ReportModel
+    let drill: Drill
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
 
@@ -673,7 +684,6 @@ final class TangentStore: ObservableObject {
     @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
-    var onSimulate: ((String) -> Void)?
     var onOpenFDA: (() -> Void)?
     var onOpenLog: (() -> Void)?
     var onOpenFolder: (() -> Void)?
@@ -684,6 +694,7 @@ final class TangentStore: ObservableObject {
         self.watchDir = watchDir
         self.tangentBin = tangentBin
         self.report = ReportModel(tangentBin: tangentBin)
+        self.drill = Drill(tangentBin: tangentBin)
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
@@ -706,13 +717,15 @@ final class TangentStore: ObservableObject {
     }
 
     var unreviewedAlertCount: Int {
-        events.filter { $0.kind.isAlert && answered[$0.feedbackKey] == nil }.count
+        events.filter { $0.kind.isAlert && $0.drill.isEmpty && answered[$0.feedbackKey] == nil }.count
     }
 
     /// Which part of the list an entry is in: one a person has answered
     /// is done with, whatever it was.
     func section(of entry: FlaggedEntry) -> ActivitySection {
         if answered[entry.feedbackKey] != nil { return .done }
+        // a drill's review is its owner's own doing, whatever it found
+        if !entry.drill.isEmpty && entry.kind != .reviewing { return .done }
         switch entry.kind {
         case .malicious, .unresolved: return .alerts
         case .failed, .unreviewed: return .errored
@@ -862,6 +875,12 @@ final class TangentStore: ObservableObject {
 
 struct TangentAppView: View {
     @ObservedObject var store: TangentStore
+    @ObservedObject var drill: Drill
+
+    init(store: TangentStore) {
+        self.store = store
+        self.drill = store.drill
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -897,6 +916,9 @@ struct TangentAppView: View {
         .ignoresSafeArea(.container, edges: .top)
         .sheet(item: $store.keySheetChoice) { choice in
             KeyEditorSheet(store: store, choice: choice)
+        }
+        .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
+            DrillSheet(store: store, drill: drill)
         }
     }
 }
@@ -1023,8 +1045,8 @@ private struct SidebarColumn: View {
                     Spacer()
 
                     Menu {
-                        Button("AI coding agent takeover") { store.onSimulate?("agent") }
-                        Button("Credentials sweep") { store.onSimulate?("credentials") }
+                        Button("AI coding agent takeover") { store.drill.begin("agent") }
+                        Button("Credentials sweep") { store.drill.begin("credentials") }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "bolt.shield")
@@ -1999,8 +2021,8 @@ private struct QuietEmptyStage: View {
                 .frame(maxWidth: 360)
 
             Menu {
-                Button("AI coding agent takeover") { store.onSimulate?("agent") }
-                Button("Credentials sweep") { store.onSimulate?("credentials") }
+                Button("AI coding agent takeover") { store.drill.begin("agent") }
+                Button("Credentials sweep") { store.drill.begin("credentials") }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.shield")
