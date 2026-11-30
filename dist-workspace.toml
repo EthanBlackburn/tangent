@@ -24,6 +24,16 @@ publish-jobs = ["homebrew", "./attest-packs", "./sensor"]
 github-custom-job-permissions = { attest-packs = { contents = "write", id-token = "write", attestations = "write" }, sensor = { contents = "write" } }
 # Whether to install an updater program
 install-updater = false
+# What the shell installer says last, in place of dist's "everything's
+# installed!": the commands to start with. It is put inside a double-quoted
+# sh string as it is, so no ", $, ` or \ in it
+install-success-msg = """
+
+tangent is installed. Start with one of:
+
+    tangent watch mac      this Mac, judged by a model that runs on it
+    tangent watch cloud    AWS, GitHub, Okta, Google Workspace, Supabase
+    tangent --help         everything else"""
 # Every binary attested with GitHub's artifact attestations
 github-attestations = true
 
