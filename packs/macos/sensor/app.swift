@@ -2356,6 +2356,7 @@ private struct ProviderSettingsRow: View {
 
                 statusLine
             }
+            // before the gap, which would take half of what is left
             .layoutPriority(1)
 
             Spacer(minLength: 12)
@@ -2386,15 +2387,6 @@ private struct ProviderSettingsRow: View {
                             }
                         }
                     }
-                    if store.authError == nil || choice.envVars.isEmpty {
-                        Text("Active")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(Theme.emerald)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Theme.emerald.opacity(0.12))
-                            .clipShape(Capsule())
-                    }
                 } else if choice.ready {
                     if !choice.envVars.isEmpty {
                         let isProfileOnly = choice.envVars.allSatisfy { !$0.secret }
@@ -2408,6 +2400,9 @@ private struct ProviderSettingsRow: View {
                     }
                 }
             }
+            // never narrowed: the models' names give way first
+            .fixedSize()
+            .layoutPriority(2)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
