@@ -330,6 +330,11 @@ impl tracing::field::Visit for Said {
 /// again, before the error.
 const TRIED_AGAIN: &str = "inference failed, retrying";
 
+/// What the runtime logs when a request finds a model down, before how
+/// often it is tried and the error, and when one finds it answering again.
+const DOWN: &str = "the model is down: ";
+const ANSWERS_AGAIN: &str = "the model answers again";
+
 /// What to do about an AWS sign-in that has run out, for the profile the
 /// watch signs in with.
 fn sso_expired() -> String {
@@ -477,6 +482,11 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                     let mut said = Said::default();
                     event.record(&mut said);
                     if said.node == "judge" {
+                        // the error is what follows the last "tries it: "
+                        if let Some(rest) = said.message.strip_prefix(DOWN) {
+                            let why = rest.split_once("tries it: ").map_or(rest, |(_, e)| e);
+                            status.set_down(Some(why.to_string()));
+                        }
                         if let Some((_, error)) = said
                             .message
                             .strip_prefix(TRIED_AGAIN)
@@ -489,6 +499,15 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                         }
                     }
                     return;
+                }
+            }
+            if meta.target() == "tangent_runtime::inference::model"
+                && *meta.level() == tracing::Level::INFO
+            {
+                let mut said = Said::default();
+                event.record(&mut said);
+                if said.node == "judge" && said.message == ANSWERS_AGAIN {
+                    status.set_down(None);
                 }
             }
             if meta.target() == "tangent_runtime::dag" && *meta.level() == tracing::Level::ERROR {

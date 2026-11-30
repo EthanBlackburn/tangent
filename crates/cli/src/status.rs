@@ -169,6 +169,12 @@ pub struct Snapshot {
     /// The sessions not yet judged ([`underway`]): still being gathered, or
     /// with the judge. None until there has been one.
     pub underway: Option<Value>,
+    /// How much comes in and whether the judge keeps up with it ([`flow`]).
+    /// None until the watch has run a moment.
+    pub flow: Option<Value>,
+    /// Why the judge's model does not answer, while it is down: the error
+    /// of the request that found it so. None while it answers.
+    pub model_down: Option<String>,
 }
 
 impl Snapshot {
@@ -197,6 +203,8 @@ impl Snapshot {
             "review_seconds": self.review_seconds.map(|(p50, p95)| json!({"p50": p50, "p95": p95})),
             "usage": self.usage,
             "underway": self.underway,
+            "flow": self.flow,
+            "model_down": self.model_down,
         })
     }
 
@@ -233,6 +241,11 @@ impl Snapshot {
             review_seconds: spread(v.get("review_seconds")),
             usage: v.get("usage").filter(|u| u.is_object()).cloned(),
             underway: v.get("underway").filter(|u| u.is_object()).cloned(),
+            flow: v.get("flow").filter(|u| u.is_object()).cloned(),
+            model_down: v
+                .get("model_down")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -277,6 +290,8 @@ struct TrackerInner {
     usage_written: Option<std::time::Instant>,
     /// When `underway` was last written: it changes with every record.
     underway_written: Option<std::time::Instant>,
+    /// When `flow` was last written: its rates change with every record.
+    flow_written: Option<std::time::Instant>,
 }
 
 const UNDERWAY_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -316,10 +331,11 @@ pub fn underway(
         match h.stage {
             Stage::Grouping => grouping += 1,
             Stage::Asking => judging += 1,
+            Stage::Waiting => {}
         }
         // a group's records so far, or the events its summary counts
         let events = match h.stage {
-            Stage::Grouping => h.records as u64,
+            Stage::Grouping | Stage::Waiting => h.records as u64,
             Stage::Asking => session["events"].as_u64().unwrap_or(1),
         };
         let since = h
@@ -345,6 +361,105 @@ pub fn underway(
         .map(|(_, v)| v)
         .collect();
     json!({"grouping": grouping, "judging": judging, "sessions": sessions})
+}
+
+/// How long the oldest session not yet judged may have waited before the
+/// judge is said to be behind. A session waits the seconds its request
+/// takes, and a review's length when one model does both: past this, more
+/// is coming in than the model answers.
+pub const BEHIND_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// What the rates are taken over, and the least of it there is a rate for.
+const RATES_OVER: std::time::Duration = std::time::Duration::from_secs(60);
+const RATES_LEAST: std::time::Duration = std::time::Duration::from_secs(10);
+const FLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The last minute's counts of the records read, the sessions judged and
+/// the events the kernel dropped, each as it stood when it was added: what
+/// their rates are worked out from.
+#[derive(Default)]
+pub struct Rates(std::collections::VecDeque<(std::time::Instant, [u64; 3])>);
+
+impl Rates {
+    /// `records` read, sessions `judged` and events `dropped` in all, as
+    /// of `at`.
+    pub fn add(&mut self, at: std::time::Instant, records: u64, judged: u64, dropped: u64) {
+        self.0.push_back((at, [records, judged, dropped]));
+        // the first kept is the latest that is a minute old
+        while self.0.len() > 2 && at.duration_since(self.0[1].0) >= RATES_OVER {
+            self.0.pop_front();
+        }
+    }
+
+    /// Records read, sessions judged and events dropped, each a minute,
+    /// over the last minute or what there is of it; None of under
+    /// [`RATES_LEAST`].
+    pub fn per_minute(&self) -> Option<[f64; 3]> {
+        let (first, last) = (self.0.front()?, self.0.back()?);
+        let span = last.0.duration_since(first.0);
+        (span >= RATES_LEAST).then(|| {
+            let minutes = span.as_secs_f64() / 60.0;
+            [0, 1, 2].map(|i| last.1[i].saturating_sub(first.1[i]) as f64 / minutes)
+        })
+    }
+}
+
+/// How much comes in and whether the judge keeps up with it, for the app
+/// and `tangent health`: the records read and the sessions judged, each a
+/// minute (`rates`, None until there is a rate), how many sessions wait to
+/// be judged (`waiting`), how long the oldest of them has (`behind_seconds`),
+/// and whether that is longer than [`BEHIND_AFTER`] (`behind`). And what
+/// never came in: the events the kernel dropped because the sensor's reader
+/// was too slow to take them, a minute and in all this run (`dropped`).
+///
+/// A session waits from the moment its group closes at `sessions`, which is
+/// when a judge that took no time would have answered, until its walk is
+/// over: behind its key's session before it, in a worker's queue, for a
+/// place with the model, and for the answer. A pipeline that gathers no
+/// sessions has none of those, and what waits is what `judge` is asking
+/// about, from when it reached it.
+pub fn flow(
+    held: &[tangent_runtime::underway::Underway],
+    sessions: &str,
+    judge: &str,
+    now: SystemTime,
+    rates: Option<[f64; 3]>,
+    dropped: u64,
+) -> Value {
+    use tangent_runtime::underway::Stage;
+    let closed: Vec<SystemTime> = held
+        .iter()
+        .filter(|h| h.stage == Stage::Waiting && &*h.node == sessions)
+        .map(|h| h.since)
+        .collect();
+    let (waiting, oldest) = if closed.is_empty() {
+        let mut asked = std::collections::HashMap::new();
+        for h in held {
+            if h.stage == Stage::Asking && &*h.node == judge {
+                let session = &h.record["session"];
+                let since = asked
+                    .entry((session["id"].to_string(), session["window"].to_string()))
+                    .or_insert(h.since);
+                *since = h.since.min(*since);
+            }
+        }
+        (asked.len(), asked.values().min().copied())
+    } else {
+        (closed.len(), closed.iter().min().copied())
+    };
+    let behind_seconds = oldest
+        .and_then(|since| now.duration_since(since).ok())
+        .map_or(0, |d| d.as_secs());
+    let tenth = |n: f64| (n * 10.0).round() / 10.0;
+    json!({
+        "records_per_minute": rates.map(|r| tenth(r[0])),
+        "judged_per_minute": rates.map(|r| tenth(r[1])),
+        "dropped_per_minute": rates.map(|r| tenth(r[2])),
+        "dropped": dropped,
+        "waiting": waiting,
+        "behind_seconds": behind_seconds,
+        "behind": behind_seconds > BEHIND_AFTER.as_secs(),
+    })
 }
 
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
@@ -551,6 +666,8 @@ impl Tracker {
             review_seconds: None,
             usage: None,
             underway: None,
+            flow: None,
+            model_down: None,
         };
         let tracker = Self {
             inner: Arc::new(Mutex::new(TrackerInner {
@@ -560,6 +677,7 @@ impl Tracker {
                 refused: None,
                 usage_written: None,
                 underway_written: None,
+                flow_written: None,
             })),
         };
         tracker.flush();
@@ -651,6 +769,36 @@ impl Tracker {
         }
         g.snapshot.underway = Some(underway);
         g.underway_written = Some(std::time::Instant::now());
+        g.snapshot.updated_at = now_rfc3339();
+        write_atomic(&g.dir, &g.snapshot);
+    }
+
+    /// How much comes in and whether the judge keeps up ([`flow`]): written
+    /// at once when the judge falls behind or catches up, and otherwise
+    /// when it has changed, at most every [`FLOW_EVERY`].
+    pub fn set_flow(&self, flow: Value) {
+        let mut g = self.inner.lock().unwrap();
+        if g.snapshot.flow.as_ref() == Some(&flow) {
+            return;
+        }
+        let behind = |v: Option<&Value>| v.and_then(|v| v["behind"].as_bool()).unwrap_or(false);
+        let turned = behind(g.snapshot.flow.as_ref()) != behind(Some(&flow));
+        if !turned && g.flow_written.is_some_and(|at| at.elapsed() < FLOW_EVERY) {
+            return;
+        }
+        g.snapshot.flow = Some(flow);
+        g.flow_written = Some(std::time::Instant::now());
+        g.snapshot.updated_at = now_rfc3339();
+        write_atomic(&g.dir, &g.snapshot);
+    }
+
+    /// Why the judge's model does not answer, or `None` once it does again.
+    pub fn set_down(&self, why: Option<String>) {
+        let mut g = self.inner.lock().unwrap();
+        if g.snapshot.model_down == why {
+            return;
+        }
+        g.snapshot.model_down = why;
         g.snapshot.updated_at = now_rfc3339();
         write_atomic(&g.dir, &g.snapshot);
     }
@@ -989,6 +1137,101 @@ mod tests {
             }
         );
         assert_eq!(again.day(600), Day::default());
+    }
+
+    /// The judge is behind when the oldest session that has closed and is
+    /// not judged has waited past [`BEHIND_AFTER`], from when it closed:
+    /// the ones in a queue count as the one with the judge does, and a
+    /// group still open, or another plugin's, does not.
+    #[test]
+    fn the_judge_is_behind_by_the_oldest_session_closed_and_not_judged() {
+        use tangent_runtime::underway::{Stage, Underway};
+        let at = |secs: u64| UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let held = |stage, node: &str, id: &str, since| Underway {
+            stage,
+            node: node.into(),
+            record: json!({"session": {"id": id, "window": "w"}}),
+            records: 1,
+            since: at(since),
+        };
+        let with = [
+            // closed at 1000 and with the judge since 1090; two behind it
+            held(Stage::Waiting, "macos_sessions", "1", 1000),
+            held(Stage::Asking, "judge", "1", 1090),
+            held(Stage::Waiting, "macos_sessions", "2", 1040),
+            held(Stage::Waiting, "macos_sessions", "3", 1100),
+            held(Stage::Waiting, "macos_review", "1", 10),
+            held(Stage::Asking, "reviewer", "1", 10),
+            held(Stage::Grouping, "macos_sessions", "4", 10),
+        ];
+        let flow_at = |now| {
+            let rates = Some([412.04, 5.46, 1200.0]);
+            flow(&with, "macos_sessions", "judge", at(now), rates, 2500)
+        };
+        assert_eq!(
+            flow_at(1120),
+            json!({"records_per_minute": 412.0, "judged_per_minute": 5.5,
+                "dropped_per_minute": 1200.0, "dropped": 2500,
+                "waiting": 3, "behind_seconds": 120, "behind": false})
+        );
+        let late = flow_at(1121);
+        assert_eq!((&late["behind_seconds"], &late["behind"]), (&json!(121), &json!(true)));
+
+        // a pipeline with no sessions to gather: what the judge is asking
+        // about, a session of two requests once, from the first
+        let asked = [
+            held(Stage::Asking, "judge", "1", 1001),
+            held(Stage::Asking, "judge", "1", 1000),
+            held(Stage::Asking, "judge", "2", 1100),
+            held(Stage::Asking, "reviewer", "3", 10),
+        ];
+        assert_eq!(
+            flow(&asked, "macos_sessions", "judge", at(1050), None, 0),
+            json!({"records_per_minute": null, "judged_per_minute": null,
+                "dropped_per_minute": null, "dropped": 0,
+                "waiting": 2, "behind_seconds": 50, "behind": false})
+        );
+        // nothing waits: it is behind by nothing
+        assert_eq!(
+            flow(&asked[3..], "macos_sessions", "judge", at(5000), None, 0)["behind_seconds"],
+            json!(0)
+        );
+    }
+
+    /// The rates are of the last minute, and there is none of a few seconds.
+    #[test]
+    fn the_rates_are_of_the_last_minute() {
+        let start = std::time::Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut rates = Rates::default();
+        rates.add(at(0), 100, 0, 0);
+        rates.add(at(5), 150, 1, 0);
+        assert_eq!(rates.per_minute(), None);
+        rates.add(at(30), 400, 3, 50);
+        assert_eq!(rates.per_minute(), Some([600.0, 6.0, 100.0]));
+        // a busy start is out of it a minute on
+        for s in (60..=180).step_by(30) {
+            rates.add(at(s), 400 + (s - 30) / 30 * 10, 3, 50);
+        }
+        assert_eq!(rates.per_minute(), Some([20.0, 0.0, 0.0]));
+    }
+
+    /// A judge that falls behind is written at once, and a model that is
+    /// down until it answers.
+    #[test]
+    fn falling_behind_and_a_model_down_are_written_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = Tracker::start(dir.path(), "local", "Inkling 2 Mini");
+        let flow = |waiting: u64, behind: bool| json!({"waiting": waiting, "behind": behind});
+        tracker.set_flow(flow(1, false));
+        tracker.set_flow(flow(2, false));
+        assert_eq!(read(dir.path()).unwrap().flow, Some(flow(1, false)), "not twice in a moment");
+        tracker.set_flow(flow(9, true));
+        assert_eq!(read(dir.path()).unwrap().flow, Some(flow(9, true)));
+        tracker.set_down(Some("connection refused".to_string()));
+        assert_eq!(read(dir.path()).unwrap().model_down.as_deref(), Some("connection refused"));
+        tracker.set_down(None);
+        assert_eq!(read(dir.path()).unwrap().model_down, None);
     }
 
     #[test]
