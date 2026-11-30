@@ -249,6 +249,12 @@ enum Commands {
         /// Print machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// After the status, say what the watcher finds as it finds it,
+        /// until Ctrl-C: how many sessions the judge checked, each alert
+        /// as it is flagged and each review as it settles. It reads what
+        /// the watcher writes, and stopping it stops nothing
+        #[arg(long, conflicts_with = "json")]
+        follow: bool,
     },
 
     /// Whether the background Mac watcher is working, and how fast: the
@@ -531,7 +537,12 @@ async fn main() -> Result<()> {
             service::up(provider, local, models).await?
         }
         Commands::Down { all } => service::down(all).await?,
-        Commands::Status { json } => service::show_status(json).await?,
+        Commands::Status { json, follow } => {
+            service::show_status(json).await?;
+            if follow {
+                watch::follow(&watch::data_dir("mac")?).await?
+            }
+        }
         Commands::Health { json } => {
             if !service::health(json)? {
                 std::process::exit(1);
