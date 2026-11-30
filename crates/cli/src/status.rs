@@ -975,7 +975,7 @@ pub fn now_rfc3339() -> String {
     format_rfc3339(secs)
 }
 
-fn format_rfc3339(unix_secs: u64) -> String {
+pub fn format_rfc3339(unix_secs: u64) -> String {
     let days = (unix_secs / 86_400) as i64;
     let rem = unix_secs % 86_400;
     let hour = rem / 3600;
