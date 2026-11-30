@@ -698,6 +698,10 @@ final class TangentStore: ObservableObject {
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
+    /// Tangent is installed and nobody has been picked to judge: `tangent
+    /// up` named none, on a Mac where the model here is not started
+    /// unasked. Nothing is watched until one is picked, here.
+    var needsModel: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
     var needsFda: Bool { status?.needsFda ?? false }
     /// What is wrong with a running watch's models apart from their
     /// credentials: the judge's is down, or is not keeping up.
@@ -1022,6 +1026,8 @@ private struct SidebarColumn: View {
                     Button {
                         if store.isAlive {
                             store.onRunCLI?(["down"], "Pausing…")
+                        } else if store.needsModel {
+                            store.selectedTab = .models
                         } else {
                             store.onRunCLI?(["up"], "Starting…")
                         }
@@ -1029,7 +1035,7 @@ private struct SidebarColumn: View {
                         HStack(spacing: 5) {
                             Image(systemName: store.isAlive ? "pause.fill" : "play.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(store.isAlive ? "Pause" : "Resume")
+                            Text(store.isAlive ? "Pause" : (store.needsModel ? "Set Up" : "Resume"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundColor(Theme.ink)
@@ -1102,6 +1108,7 @@ private struct SidebarColumn: View {
         if store.needsFda || store.authError != nil { return Theme.amber }
         if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
+        if store.needsModel { return Theme.amber }
         return Theme.inkTertiary
     }
 
@@ -1113,6 +1120,7 @@ private struct SidebarColumn: View {
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
+        if store.needsModel { return "Needs setup" }
         return "Paused"
     }
 }
@@ -1454,10 +1462,10 @@ private struct ModelsSidebarSummary: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 } else {
-                    Text("Watcher paused")
+                    Text(store.needsModel ? "Needs configuration" : "Watcher paused")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
-                    Text("Zero CPU while paused")
+                    Text(store.needsModel ? "Choose a model in Models & Keys" : "Zero CPU while paused")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                 }
@@ -2244,6 +2252,30 @@ private struct ModelsAndKeysStage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if store.needsModel {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.amber)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Needs configuration")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Theme.ink)
+                            Text("Choose a model below")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(Theme.inkSecondary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.amber.opacity(0.10))
+                    .cornerRadius(9)
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.amber.opacity(0.35), lineWidth: 1))
+                }
+
                 // Single clean grouped list container (Linear / Raycast settings feel)
                 VStack(spacing: 0) {
                     ForEach(Array(store.choices.enumerated()), id: \.element.id) { idx, choice in
@@ -2287,6 +2319,8 @@ private struct ProviderSettingsRow: View {
     @ObservedObject var store: TangentStore
     let choice: ModelChoice
     @State private var hovered = false
+    /// Whether this row has put the hand pointer up, to take it down once.
+    @State private var pointing = false
 
     /// A choice that cannot run on this Mac and has nothing to set that
     /// would let it (Inkling without the memory): shown, and greyed out.
@@ -2313,13 +2347,17 @@ private struct ProviderSettingsRow: View {
                     Text(choice.name)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(Theme.ink)
+                        .fixedSize()
                     Text(choice.models)
                         .font(.system(size: 12.5))
                         .foregroundColor(Theme.inkSecondary)
+                        .lineLimit(1)
                 }
 
                 statusLine
             }
+            // before the gap, which would take half of what is left
+            .layoutPriority(1)
 
             Spacer(minLength: 12)
 
@@ -2349,15 +2387,6 @@ private struct ProviderSettingsRow: View {
                             }
                         }
                     }
-                    if store.authError == nil || choice.envVars.isEmpty {
-                        Text("Active")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(Theme.emerald)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Theme.emerald.opacity(0.12))
-                            .clipShape(Capsule())
-                    }
                 } else if choice.ready {
                     if !choice.envVars.isEmpty {
                         let isProfileOnly = choice.envVars.allSatisfy { !$0.secret }
@@ -2365,15 +2394,15 @@ private struct ProviderSettingsRow: View {
                             store.keySheetChoice = choice
                         }
                     }
-                    quietRowButton("Use", emphasized: true) {
-                        store.onRunCLI?(choice.args, "Switching…")
-                    }
                 } else if !choice.envVars.isEmpty {
                     quietRowButton("Add key", emphasized: true) {
                         store.keySheetChoice = choice
                     }
                 }
             }
+            // never narrowed: the models' names give way first
+            .fixedSize()
+            .layoutPriority(2)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -2383,7 +2412,41 @@ private struct ProviderSettingsRow: View {
                 ? Theme.selection
                 : (hovered && !unavailable ? Theme.selection.opacity(0.45) : Color.clear)
         )
-        .onHover { hovered = $0 }
+        // The row is the choice: clicking one that can start starts it,
+        // and one that waits for a key asks for the key. The pointer is a
+        // hand over a row a click does something to.
+        .onHover { inside in
+            hovered = inside
+            let point = inside && selectable
+            if point != pointing {
+                pointing = point
+                if point { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        }
+        .onDisappear {
+            if pointing {
+                pointing = false
+                NSCursor.pop()
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { select() }
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Whether a click on the row does something: it is not the one in
+    /// use, and it can start or has a key to ask for.
+    private var selectable: Bool {
+        store.busyAction == nil && !choice.current && (choice.ready || !choice.envVars.isEmpty)
+    }
+
+    private func select() {
+        guard selectable else { return }
+        if choice.ready {
+            store.onRunCLI?(choice.args, "Switching…")
+        } else if !choice.envVars.isEmpty {
+            store.keySheetChoice = choice
+        }
     }
 
     private func quietRowButton(_ title: String, emphasized: Bool = false, action: @escaping () -> Void) -> some View {
@@ -2407,34 +2470,21 @@ private struct ProviderSettingsRow: View {
     @ViewBuilder
     private var statusLine: some View {
         if choice.provider == "local" {
-            if choice.ready {
-                Text("Runs locally via Ollama — nothing leaves your Mac")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkTertiary)
-            } else {
-                Text(choice.note ?? "Requires Apple Silicon with 32 GB memory")
+            // only what stands in its way: too little memory to run it,
+            // or to run it well
+            if let note = choice.note {
+                Text(note)
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.inkTertiary)
             }
-        } else if choice.provider == "bedrock" {
-            let profile = choice.envVars.first?.value ?? "default"
-            Text("AWS profile \(profile) via ~/.aws")
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.inkTertiary)
-        } else if let envVar = choice.envVars.first {
-            if envVar.isSet {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(Theme.emerald)
-                    Text("\(envVar.name) saved in Keychain")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Theme.inkSecondary)
-                }
-            } else {
-                Text("\(envVar.name) not set")
+        } else if let envVar = choice.envVars.first(where: { $0.secret }), envVar.isSet {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.emerald)
+                Text("\(envVar.name) saved in Keychain")
                     .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkTertiary)
+                    .foregroundColor(Theme.inkSecondary)
             }
         }
     }

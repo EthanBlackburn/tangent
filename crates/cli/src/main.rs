@@ -243,6 +243,11 @@ enum Commands {
     /// on first run (asks for sudo once), then runs Tangent unprivileged as
     /// your user so watching survives terminal closes, sleep, and reboots
     /// with no daily sudo prompts.
+    ///
+    /// The first one, on a Mac with under 64 GB of memory and with no
+    /// model chosen, installs Tangent and opens its window on Models &
+    /// Keys: choose a model there, with a provider's key, and watching
+    /// starts then. With --headless it lists the commands instead.
     Up {
         /// Who serves the models, in place of one on this Mac: that
         /// provider's pair, a model that judges and one that reviews. Each
@@ -252,8 +257,8 @@ enum Commands {
         provider: Option<init::Provider>,
         /// Inkling 2 Mini on this Mac, so no record leaves it (Apple
         /// Silicon, 32 GB of memory or more). `tangent up` alone starts it
-        /// on a Mac with 64 GB or more; with less, pass this to run it
-        /// anyway (it may not keep up). The choice is remembered
+        /// on a Mac with 64 GB or more; with less, choose it with this or
+        /// in the app (it may not keep up). The choice is remembered
         #[arg(long)]
         local: bool,
         /// Other models than the provider's pair, by the exact name each

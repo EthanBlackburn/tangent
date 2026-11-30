@@ -299,7 +299,9 @@ pub async fn up(
         (None, false) => match read_choice(&dir) {
             Some(last) => last,
             None => match mac::say_who("tangent up") {
-                Some(say) => bail!("{say}"),
+                // Nobody to ask but the terminal, without the app
+                Some(say) if headless => bail!("{say}"),
+                Some(say) => return choose_in_the_app(&dir, &say).await,
                 None => None,
             },
         },
@@ -427,14 +429,6 @@ pub async fn up(
         .with_context(|| format!("writing {}", watch_plist_path.display()))?;
     start_agent(&gui_domain, WATCH_LABEL, &watch_plist_path)?;
 
-    // The menu bar's Resume runs this very command, as the menu bar's child:
-    // stopping the menu bar would end this before it was started again. One
-    // that is up and was started as it would be now is left running.
-    // One running from an app that has just been replaced is the old app
-    // still, whatever its plist says, and is started again from the new.
-    let menu_bar_is_current = !app_replaced
-        && is_agent_loaded(APP_LABEL)
-        && fs::read_to_string(&app_plist_path).is_ok_and(|now| now == app_xml);
     if headless {
         // No menu bar now, and none at the next login: its job is stopped
         // and its plist goes. The app stays where it is, for the watch's
@@ -446,11 +440,8 @@ pub async fn up(
             }
             _ => {}
         }
-    } else if !menu_bar_is_current {
-        stop_agent(&gui_domain, APP_LABEL)?;
-        fs::write(&app_plist_path, app_xml)
-            .with_context(|| format!("writing {}", app_plist_path.display()))?;
-        start_agent(&gui_domain, APP_LABEL, &app_plist_path)?;
+    } else {
+        start_menu_bar(&gui_domain, &app_plist_path, &app_xml, app_replaced)?;
     }
 
     // 3. Wait briefly for watcher startup to confirm watching vs missing FDA.
@@ -796,7 +787,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         let nonsecret = read_nonsecret_env(&dir);
         let in_keychain = keychain_list();
         let named = read_named(&dir);
-        let choices = choices(read_choice(&dir).flatten(), named.as_ref(), init::no_inkling(), |var| {
+        let slow = init::inkling_is_asked_for().is_some();
+        let choices = choices(read_choice(&dir), named.as_ref(), init::no_inkling(), slow, |var| {
             if is_secret_var(var) {
                 (init::set(var) || in_keychain.contains(var)).then(|| "set".to_string())
             } else {
@@ -827,6 +819,10 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         return Ok(());
     }
 
+    // Installed, with no model chosen yet
+    let unset = effective_state == "stopped"
+        && read_choice(&dir).is_none()
+        && mac::say_who("tangent up").is_some();
     let state_line = match effective_state {
         "watching" => {
             let pid = snap.as_ref().and_then(|s| s.pid).unwrap_or(0);
@@ -840,6 +836,9 @@ pub async fn show_status(as_json: bool) -> Result<()> {
                 .and_then(|s| s.error.as_deref())
                 .unwrap_or("unknown error");
             format!("error: {msg}")
+        }
+        _ if unset => {
+            "needs configuration (choose a model in the app's Models & Keys, or with `tangent up --provider`)".to_string()
         }
         _ => "paused / not running (run `tangent up` to start)".to_string(),
     };
@@ -856,7 +855,8 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     };
     println!("  Sensor   {sensor_line}");
     if let Some(s) = &snap {
-        if !s.models.is_empty() {
+        // an earlier watch's models are not this one's
+        if !s.models.is_empty() && !unset {
             println!("  Models   {}", s.models);
         }
         if alive {
@@ -898,9 +898,10 @@ fn is_secret_var(name: &str) -> bool {
 /// ask, its configurable environment variables (secrets as booleans only, never
 /// values), and when it cannot start yet, why.
 fn choices(
-    current: Option<Provider>,
+    chosen: Option<Option<Provider>>,
     named: Option<&(String, String)>,
     no_inkling: Option<String>,
+    slow: bool,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Vec<Value> {
     use clap::ValueEnum as _;
@@ -910,9 +911,13 @@ fn choices(
         "name": name,
         "models": models,
         "args": ["up", "--local"],
-        "current": current.is_none(),
+        "current": chosen == Some(None),
         "ready": no_inkling.is_none(),
-        "note": no_inkling.map(|_| "Needs an Apple Silicon Mac with 32 GB of memory"),
+        "note": match (no_inkling, slow) {
+            (Some(_), _) => Some("Needs an Apple Silicon Mac with 32 GB of memory"),
+            (None, true) => Some("Not recommended with under 64 GB of memory"),
+            (None, false) => None,
+        },
         "env_vars": [],
     })];
     for provider in Provider::value_variants() {
@@ -946,7 +951,7 @@ fn choices(
             })
             .collect();
         // the one that is running says the models it runs with
-        let named = named.filter(|_| current == Some(*provider));
+        let named = named.filter(|_| chosen == Some(Some(*provider)));
         let (name, models) = mac::brief_of(Some(*provider), named);
         let prov = provider_name(*provider);
         choices.push(json!({
@@ -954,7 +959,7 @@ fn choices(
             "name": name,
             "models": models,
             "args": ["up", "--provider", prov],
-            "current": current == Some(*provider),
+            "current": chosen == Some(Some(*provider)),
             "ready": missing.is_empty(),
             "note": note,
             "env_vars": env_vars,
@@ -1044,6 +1049,63 @@ fn same_app(source: &Path, installed: &Path) -> bool {
 /// unless they are this tangent's sensor already, with the daemon listening.
 /// Needs zero `sudo` when already up to date. Whether the app was installed
 /// or replaced, which what runs from it has to be started again for.
+/// Starts the menu bar from `plist`, whose text is `xml`, unless it runs
+/// as that already; whether it was running.
+///
+/// The menu bar's Resume runs `tangent up`, as the menu bar's child:
+/// stopping the menu bar would end the command before it was started
+/// again. One that is up and was started as it would be now is left
+/// running. One running from an app that has just been replaced is the
+/// old app still, whatever its plist says, and is started again from the
+/// new.
+fn start_menu_bar(gui_domain: &str, plist: &Path, xml: &str, app_replaced: bool) -> Result<bool> {
+    let current = !app_replaced
+        && is_agent_loaded(APP_LABEL)
+        && fs::read_to_string(plist).is_ok_and(|now| now == xml);
+    if !current {
+        stop_agent(gui_domain, APP_LABEL)?;
+        fs::write(plist, xml).with_context(|| format!("writing {}", plist.display()))?;
+        start_agent(gui_domain, APP_LABEL, plist)?;
+    }
+    Ok(current)
+}
+
+/// `tangent up` for whoever has named nobody to judge, on a Mac where
+/// Inkling is not started unasked: the sensor and the app are installed,
+/// the menu bar is started, and the app's window opens on its models,
+/// where a provider's key is set and a pair is picked. Nothing is judged
+/// until one is, and nothing is remembered, so the next `tangent up` is
+/// this one again. `ways` is each way to say it in a terminal instead.
+async fn choose_in_the_app(dir: &Path, ways: &str) -> Result<()> {
+    let uid = current_uid()?;
+    let app_replaced = ensure_sensor_daemon(uid).await?;
+
+    let agents_dir = launch_agents_dir()?;
+    fs::create_dir_all(&agents_dir)
+        .with_context(|| format!("creating {}", agents_dir.display()))?;
+    let tangent_bin = std::env::current_exe().context("finding current tangent executable")?;
+    let tangent_bin = std::path::absolute(&tangent_bin).unwrap_or(tangent_bin);
+    let app_plist_path = agents_dir.join(format!("{APP_LABEL}.plist"));
+    let app_xml = app_agent_plist(&tangent_shared::sensor::installed_binary(), dir, &tangent_bin);
+    let was_running = start_menu_bar(&format!("gui/{uid}"), &app_plist_path, &app_xml, app_replaced)?;
+    // One that starts now opens its window itself, having found nobody
+    // chosen; one that was up is asked to, as opening the app again does.
+    if was_running {
+        let _ = Command::new("/usr/bin/open")
+            .arg(tangent_shared::sensor::installed_app())
+            .status();
+    }
+
+    println!("Tangent is installed and needs configuration.");
+    println!("  Choose a model in the window that opened, under Models & Keys. Watching starts once you do.");
+    println!("  Or choose one here:\n");
+    // the reason first, then the commands
+    for line in ways.lines() {
+        println!("  {line}");
+    }
+    Ok(())
+}
+
 /// Whether a daemon answers on the socket. The file alone does not say: a
 /// daemon that was unloaded, or killed, leaves it behind, and the watcher that
 /// then finds nobody there falls back to a sudo it cannot have.
@@ -1717,7 +1779,7 @@ mod tests {
     #[test]
     fn the_menu_bar_is_told_who_can_judge() {
         let small = Some("this Mac has 16 GB of memory".to_string());
-        let said = choices(Some(Provider::Bedrock), None, small, |var| match var {
+        let said = choices(Some(Some(Provider::Bedrock)), None, small, false, |var| match var {
             "OPENAI_API_KEY" => Some("sk-secret-do-not-leak".to_string()),
             "AWS_PROFILE" => Some("prod".to_string()),
             _ => None,
@@ -1757,6 +1819,21 @@ mod tests {
         assert_eq!(by("anthropic")["ready"], false);
         assert_eq!(by("anthropic")["note"], "Needs ANTHROPIC_API_KEY");
         assert_eq!(by("anthropic")["env_vars"][0]["set"], false);
+    }
+
+    /// Before anybody is chosen no way is the one in use, the model on
+    /// this Mac included, and the app is told so; once it is chosen it is.
+    /// Where it fits and may not keep up, its row says that.
+    #[test]
+    fn nobody_is_in_use_until_somebody_is_chosen() {
+        let said = choices(None, None, None, true, |_| None);
+        assert!(said.iter().all(|c| c["current"] == false), "{said:?}");
+        assert_eq!(said[0]["ready"], true);
+        assert_eq!(said[0]["note"], "Not recommended with under 64 GB of memory");
+        let said = choices(Some(None), None, None, false, |_| None);
+        assert_eq!(said[0]["current"], true);
+        assert_eq!(said[0]["note"], Value::Null);
+        assert!(said[1..].iter().all(|c| c["current"] == false));
     }
 
     #[test]

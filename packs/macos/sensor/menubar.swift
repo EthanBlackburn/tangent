@@ -349,6 +349,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private var busyAction: String?
     /// Who can judge this Mac, as `tangent status --json` last listed them.
     private var modelChoices: [ModelChoice] = []
+    /// Whether the window has been opened on the models for nobody having
+    /// been picked, which it is once a start.
+    private var askedForModel = false
 
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
@@ -394,7 +397,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         // from Finder / Spotlight while this menu bar instance is running.
         DistributedNotificationCenter.default().addObserver(
             self,
-            selector: #selector(openMainWindow),
+            selector: #selector(openedAgain),
             name: openWindowNotification,
             object: nil
         )
@@ -436,6 +439,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     @objc func openMainWindow() {
         let controller = ensureWindowController()
         controller.show()
+    }
+
+    /// The app was opened while this runs, by its icon or by a `tangent up`
+    /// that chose no model: where none is chosen yet, that is to choose one.
+    @objc private func openedAgain() {
+        if store.needsModel { store.selectedTab = .models }
+        openMainWindow()
     }
 
     private func ensureWindowController() -> TangentWindowController {
@@ -540,6 +550,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let trouble = alive ? (status?.modelsTrouble ?? status?.sensorTrouble) : nil
 
         button.appearsDisabled = !alive && unread.isEmpty && !needsFda && !hasError && !hasAuthErr
+            && !store.needsModel
 
         let dotColor: NSColor?
         if !unread.isEmpty {
@@ -561,6 +572,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             dotColor = nil
             let count = status?.checked ?? 0
             button.toolTip = "Tangent — Watching this Mac (\(count) checked)"
+        } else if store.needsModel {
+            dotColor = .systemOrange
+            button.toolTip = "Tangent — Needs configuration"
         } else {
             dotColor = nil
             button.toolTip = "Tangent — Paused"
@@ -632,6 +646,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             headerTitle = "Watching this Mac"
             headerSymbol = "circle.fill"
             headerColor = .systemGreen
+        } else if store.needsModel {
+            headerTitle = "Needs configuration"
+            headerSymbol = "exclamationmark.circle.fill"
+            headerColor = .systemOrange
         } else {
             headerTitle = "Paused"
             headerSymbol = "pause.circle.fill"
@@ -757,6 +775,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             pause.target = self
             pause.isEnabled = (busyAction == nil)
             menu.addItem(pause)
+        } else if store.needsModel {
+            let choose = NSMenuItem(title: "Choose a Model…", action: #selector(openModelsTab), keyEquivalent: "")
+            choose.target = self
+            menu.addItem(choose)
         } else {
             let resume = NSMenuItem(title: "Resume Watching", action: #selector(resumeWatching), keyEquivalent: "")
             resume.target = self
@@ -909,8 +931,16 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             else { return }
             let choices = listed.compactMap(ModelChoice.parse)
             DispatchQueue.main.async {
-                self?.modelChoices = choices
-                self?.store.choices = choices
+                guard let self else { return }
+                self.modelChoices = choices
+                self.store.choices = choices
+                // Installed with nobody picked: the window is where one is,
+                // and it opens there once, by itself.
+                if self.store.needsModel && !self.askedForModel {
+                    self.askedForModel = true
+                    self.openModelsTab()
+                }
+                self.updateIcon()
             }
         }
     }
