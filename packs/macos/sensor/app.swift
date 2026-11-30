@@ -207,6 +207,7 @@ struct FlaggedEntry: Identifiable, Equatable {
 }
 
 enum AppTab: String, CaseIterable {
+    case mac = "This Mac"
     case activity = "Activity"
     case models = "Models & Keys"
     case health = "Health"
@@ -231,7 +232,7 @@ enum ActivitySection: String, CaseIterable {
 
 // MARK: adaptive color tokens
 
-private enum Theme {
+enum Theme {
     private static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -655,10 +656,12 @@ final class TangentStore: ObservableObject {
     @Published var choices: [ModelChoice] = []
     @Published var answered: [String: String] = [:]
     @Published var events: [FlaggedEntry] = []
+    /// What this Mac has been doing.
+    let report: ReportModel
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
 
-    @Published var selectedTab: AppTab = .activity
+    @Published var selectedTab: AppTab = .mac
     /// The sections folded away, and the ones shown past their first rows.
     @Published var folded: Set<ActivitySection> = [.done]
     @Published var unfurled: Set<ActivitySection> = []
@@ -680,6 +683,7 @@ final class TangentStore: ObservableObject {
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
         self.tangentBin = tangentBin
+        self.report = ReportModel(tangentBin: tangentBin)
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
@@ -866,6 +870,8 @@ struct TangentAppView: View {
                     ActionBannerStrip(store: store)
                     Group {
                         switch store.selectedTab {
+                        case .mac:
+                            ReportStage(store: store, model: store.report)
                         case .activity:
                             ActivityDetailStage(store: store)
                         case .models:
@@ -918,12 +924,23 @@ private struct SidebarColumn: View {
                     // Primary navigation
                     VStack(spacing: 2) {
                         SidebarNavButton(
+                            title: "This Mac",
+                            symbol: "desktopcomputer",
+                            badgeCount: 0,
+                            badgeColor: Theme.amber,
+                            isSelected: store.selectedTab == .mac,
+                            shortcutKey: "1"
+                        ) {
+                            store.selectedTab = .mac
+                        }
+
+                        SidebarNavButton(
                             title: "Activity",
                             symbol: "waveform.path.ecg",
                             badgeCount: store.unreviewedAlertCount,
                             badgeColor: Theme.crimson,
                             isSelected: store.selectedTab == .activity,
-                            shortcutKey: "1"
+                            shortcutKey: "2"
                         ) {
                             store.selectedTab = .activity
                         }
@@ -934,7 +951,7 @@ private struct SidebarColumn: View {
                             badgeCount: store.authError != nil ? 1 : 0,
                             badgeColor: Theme.amber,
                             isSelected: store.selectedTab == .models,
-                            shortcutKey: "2"
+                            shortcutKey: "3"
                         ) {
                             store.selectedTab = .models
                         }
@@ -945,7 +962,7 @@ private struct SidebarColumn: View {
                             badgeCount: store.needsFda || (store.isAlive && !sensorConnected()) ? 1 : 0,
                             badgeColor: Theme.amber,
                             isSelected: store.selectedTab == .health,
-                            shortcutKey: "3"
+                            shortcutKey: "4"
                         ) {
                             store.selectedTab = .health
                         }
