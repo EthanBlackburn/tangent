@@ -838,7 +838,7 @@ pub async fn show_status(as_json: bool) -> Result<()> {
             format!("error: {msg}")
         }
         _ if unset => {
-            "model requires configuration (choose one in the app's Models & Keys, or with `tangent up --provider`)".to_string()
+            "needs configuration (choose a model in the app's Models & Keys, or with `tangent up --provider`)".to_string()
         }
         _ => "paused / not running (run `tangent up` to start)".to_string(),
     };
@@ -1096,8 +1096,8 @@ async fn choose_in_the_app(dir: &Path, ways: &str) -> Result<()> {
             .status();
     }
 
-    println!("Tangent is installed. Model requires configuration.");
-    println!("  Choose one in the window that opened, under Models & Keys. Watching starts once you do.");
+    println!("Tangent is installed and needs configuration.");
+    println!("  Choose a model in the window that opened, under Models & Keys. Watching starts once you do.");
     println!("  Or choose one here:\n");
     // the reason first, then the commands
     for line in ways.lines() {

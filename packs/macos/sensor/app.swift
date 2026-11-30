@@ -1120,7 +1120,7 @@ private struct SidebarColumn: View {
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
-        if store.needsModel { return "Needs a model" }
+        if store.needsModel { return "Needs setup" }
         return "Paused"
     }
 }
@@ -1462,10 +1462,10 @@ private struct ModelsSidebarSummary: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 } else {
-                    Text(store.needsModel ? "Model requires configuration" : "Watcher paused")
+                    Text(store.needsModel ? "Needs configuration" : "Watcher paused")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
-                    Text(store.needsModel ? "Choose one in Models & Keys" : "Zero CPU while paused")
+                    Text(store.needsModel ? "Choose a model in Models & Keys" : "Zero CPU while paused")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                 }
@@ -2258,10 +2258,10 @@ private struct ModelsAndKeysStage: View {
                             .font(.system(size: 13))
                             .foregroundColor(Theme.amber)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Model requires configuration")
+                            Text("Needs configuration")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(Theme.ink)
-                            Text("Tangent is installed but isn't watching yet. Choose a model below. A hosted provider receives a summary of each session; the local model keeps everything on this Mac.")
+                            Text("Choose a model below")
                                 .font(.system(size: 12.5))
                                 .foregroundColor(Theme.inkSecondary)
                                 .lineSpacing(3)
@@ -2345,13 +2345,16 @@ private struct ProviderSettingsRow: View {
                     Text(choice.name)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(Theme.ink)
+                        .fixedSize()
                     Text(choice.models)
                         .font(.system(size: 12.5))
                         .foregroundColor(Theme.inkSecondary)
+                        .lineLimit(1)
                 }
 
                 statusLine
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 12)
 
@@ -2397,9 +2400,6 @@ private struct ProviderSettingsRow: View {
                             store.keySheetChoice = choice
                         }
                     }
-                    quietRowButton("Use", emphasized: true) {
-                        store.onRunCLI?(choice.args, "Switching…")
-                    }
                 } else if !choice.envVars.isEmpty {
                     quietRowButton("Add key", emphasized: true) {
                         store.keySheetChoice = choice
@@ -2416,6 +2416,20 @@ private struct ProviderSettingsRow: View {
                 : (hovered && !unavailable ? Theme.selection.opacity(0.45) : Color.clear)
         )
         .onHover { hovered = $0 }
+        // The row is the choice: clicking one that can start starts it,
+        // and one that waits for a key asks for the key.
+        .contentShape(Rectangle())
+        .onTapGesture { select() }
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func select() {
+        guard store.busyAction == nil, !choice.current else { return }
+        if choice.ready {
+            store.onRunCLI?(choice.args, "Switching…")
+        } else if !choice.envVars.isEmpty {
+            store.keySheetChoice = choice
+        }
     }
 
     private func quietRowButton(_ title: String, emphasized: Bool = false, action: @escaping () -> Void) -> some View {

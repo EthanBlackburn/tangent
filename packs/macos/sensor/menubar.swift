@@ -574,7 +574,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             button.toolTip = "Tangent — Watching this Mac (\(count) checked)"
         } else if store.needsModel {
             dotColor = .systemOrange
-            button.toolTip = "Tangent — Model requires configuration"
+            button.toolTip = "Tangent — Needs configuration"
         } else {
             dotColor = nil
             button.toolTip = "Tangent — Paused"
@@ -647,7 +647,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             headerSymbol = "circle.fill"
             headerColor = .systemGreen
         } else if store.needsModel {
-            headerTitle = "Model requires configuration"
+            headerTitle = "Needs configuration"
             headerSymbol = "exclamationmark.circle.fill"
             headerColor = .systemOrange
         } else {
