@@ -42,7 +42,8 @@ pub struct ModelConfig {
     pub aws: AwsConfig,
 
     /// Requests in flight at once to this model, from every node that names
-    /// it and every worker together.
+    /// it and every worker together. Three unless it is written: a hosted
+    /// model takes more, and a server that answers one at a time is given 1.
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 
@@ -137,7 +138,7 @@ fn some_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>,
 }
 
 const fn default_concurrency() -> usize {
-    1
+    3
 }
 const fn default_timeout_ms() -> u64 {
     30_000

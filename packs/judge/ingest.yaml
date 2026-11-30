@@ -37,7 +37,6 @@ models:
     model: ${JUDGE_MODEL:-glm-4.7-flash}
     api_key: ${JUDGE_API_KEY:-none}
     timeout_ms: 90000
-    concurrency: 4
 
 inference:
   judge:

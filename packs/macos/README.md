@@ -423,8 +423,8 @@ window with `expire_after_ms: 10000`: each alert waits ten seconds before
 its review, and the table ends that long after the alert's last event, so a
 replay's review sees what a live one would. A
 grouped plugin has workers of its own, so a review that takes a minute
-holds up neither the capture nor the judge; reviews themselves go one at a
-time (`concurrency: 1`), a turn given two minutes and three tries before
+holds up neither the capture nor the judge; reviews themselves go three at a
+time (the plugin's `workers: 4`), a turn given two minutes and three tries before
 the review is an error. An alert still waiting when tangent stops is not
 reviewed: its record says `review.error`, and the alert stands. One still
 waiting when the input ends (a saved capture read through) is reviewed

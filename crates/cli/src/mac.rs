@@ -57,11 +57,11 @@ struct Models {
 /// served.
 const JUDGE_LIMITS: &str = "    timeout_ms: 90000
     retries: 6
-    concurrency: 16              # the one worker sends a request at a time
+    concurrency: 16              # the one worker sends a session's request at a time; one split in parts goes together
 ";
 const REVIEWER_LIMITS: &str = "    timeout_ms: 120000           # two minutes a try,
     retries: 2                   # three tries, then the review is an error and the alert stands
-    concurrency: 3               # as many reviews at once as plugin macos_review has workers
+    concurrency: 4               # as many reviews at once as plugin macos_review has workers
 ";
 
 /// What a provider's judge and reviewer are asked with on a Mac, under
@@ -495,7 +495,7 @@ mod tests {
         let (_dir, here) = written(&Mac::new(None));
         assert_eq!(here.models.len(), 1);
         assert!(here.models["inkling"].serve.is_some());
-        assert_eq!(here.models["inkling"].concurrency, 1);
+        assert_eq!(here.models["inkling"].concurrency, 3);
         assert_eq!(&*here.inference["judge"].model, "inkling");
         assert_eq!(&*here.inference["reviewer"].model, "inkling");
         assert!(Mac::new(None).records().starts_with("stay on this Mac"));
@@ -548,6 +548,12 @@ mod tests {
             assert_eq!(cfg.models["judge"].model, judge);
             assert_eq!(cfg.models["reviewer"].model, reviewer);
             assert_eq!(cfg.models["judge"].concurrency, 16, "{provider:?}");
+            assert_eq!(cfg.models["reviewer"].concurrency, 4, "{provider:?}");
+            assert_eq!(
+                cfg.plugins["macos_review"].workers,
+                Some(4),
+                "{provider:?}: a review each of the reviewer's requests at once"
+            );
             assert!(
                 cfg.inference["judge"].max_tokens >= 1200,
                 "{provider:?}: a session's verdict is longer than a record's"
