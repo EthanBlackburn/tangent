@@ -282,8 +282,9 @@ enum Commands {
         #[arg(long, value_name = "SPAN", default_value = "1d")]
         last: String,
         /// One program's own report, by the name the report gives it
-        /// (claude, "Google Chrome"): the jewels it touched, itself or
-        /// through what it ran, the hosts it connected to, and what it ran
+        /// (claude, "Google Chrome"): the same jewels, counting only what
+        /// it did, itself or through what it ran, then the hosts it
+        /// connected to and what it ran
         #[arg(long, value_name = "NAME")]
         program: Option<String>,
         /// Print the report as one JSON object, for a program to read
