@@ -270,10 +270,10 @@ enum Commands {
         purge: bool,
     },
 
-    /// Who touched this Mac's crown jewels: for the login Keychain, your
-    /// SSH keys, a cloud's credentials, a browser's passwords and cookies
-    /// and your AI agents' files, the programs that opened or changed each,
-    /// and the jewels nothing opened.
+    /// Who touched this Mac's crown jewels: for the Keychain, ~/.ssh, a
+    /// cloud's credentials, a browser's logins and your AI agents' files,
+    /// the programs that read each and the programs that wrote it, ranked,
+    /// and the jewels nothing touched.
     ///
     /// Read from the lake `tangent up` keeps, from the first minute of it:
     /// no model is asked, and nothing leaves the Mac.
@@ -281,6 +281,11 @@ enum Commands {
         /// How far back: a span with its unit (1h, 1d, 7d)
         #[arg(long, value_name = "SPAN", default_value = "1d")]
         last: String,
+        /// One program's own report, by the name the report gives it
+        /// (claude, "Google Chrome"): the jewels it touched, itself or
+        /// through what it ran, the hosts it connected to, and what it ran
+        #[arg(long, value_name = "NAME")]
+        program: Option<String>,
         /// Print the report as one JSON object, for a program to read
         #[arg(long)]
         json: bool,
@@ -556,7 +561,11 @@ async fn main() -> Result<()> {
         }
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
 
-        Commands::Report { last, json } => report::run(&last, json).await?,
+        Commands::Report {
+            last,
+            program,
+            json,
+        } => report::run(&last, program.as_deref(), json).await?,
 
         Commands::Simulate { attack } => simulate::run(attack)?,
 
