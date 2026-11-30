@@ -270,6 +270,7 @@ pub async fn up(
     provider_flag: Option<Provider>,
     local_flag: bool,
     model_flag: Option<(String, String)>,
+    headless: bool,
 ) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("`tangent up` manages the macOS background watcher and menu bar, and this machine is not a Mac");
@@ -416,7 +417,18 @@ pub async fn up(
     let menu_bar_is_current = !app_replaced
         && is_agent_loaded(APP_LABEL)
         && fs::read_to_string(&app_plist_path).is_ok_and(|now| now == app_xml);
-    if !menu_bar_is_current {
+    if headless {
+        // No menu bar now, and none at the next login: its job is stopped
+        // and its plist goes. The app stays where it is, for the watch's
+        // notifications and its keys.
+        stop_agent(&gui_domain, APP_LABEL)?;
+        match fs::remove_file(&app_plist_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {}", app_plist_path.display()))
+            }
+            _ => {}
+        }
+    } else if !menu_bar_is_current {
         stop_agent(&gui_domain, APP_LABEL)?;
         fs::write(&app_plist_path, app_xml)
             .with_context(|| format!("writing {}", app_plist_path.display()))?;
@@ -458,7 +470,11 @@ pub async fn up(
     }
 
     println!("Tangent is watching this Mac in the background.");
-    println!("  Menu bar   Tangent icon in your top bar");
+    if headless {
+        println!("  Menu bar   none (--headless); `tangent status --follow` says what it finds");
+    } else {
+        println!("  Menu bar   Tangent icon in your top bar");
+    }
     println!("  Models     {model_label}");
     println!("  Logs       {}", dir.join("watch.log").display());
     println!("\nTry `tangent simulate agent` to see it catch an attack, or `tangent status` anytime.");

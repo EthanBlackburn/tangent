@@ -208,7 +208,8 @@ enum Commands {
         keychain: bool,
     },
 
-    /// Start watching this Mac in the background with the native menu bar.
+    /// Start watching this Mac in the background with the native menu bar,
+    /// or with --headless without it.
     ///
     /// Installs `/Applications/Tangent.app` and the root sensor LaunchDaemon
     /// on first run (asks for sudo once), then runs Tangent unprivileged as
@@ -230,6 +231,11 @@ enum Commands {
         /// is that provider's pair again
         #[arg(long, conflicts_with = "local")]
         model: Option<String>,
+        /// Without the menu bar: the watcher and the sensor run, and a
+        /// review that upholds an alert is still a notification. It is of
+        /// this start: a `tangent up` without it puts the menu bar back
+        #[arg(long)]
+        headless: bool,
     },
 
     /// Pause background Mac watching (zero sudo; sensor drops to 0% CPU).
@@ -532,9 +538,10 @@ async fn main() -> Result<()> {
             provider,
             local,
             model,
+            headless,
         } => {
             let models = model.as_deref().map(init::models).transpose()?;
-            service::up(provider, local, models).await?
+            service::up(provider, local, models, headless).await?
         }
         Commands::Down { all } => service::down(all).await?,
         Commands::Status { json, follow } => {
