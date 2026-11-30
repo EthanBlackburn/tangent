@@ -3,7 +3,8 @@
 // jewel's name (Keychain, ~/.ssh, Browser logins, MCP servers) the programs
 // that read it and the programs that wrote it, ranked, and last the jewels
 // nothing touched. A click on a program is that program's own report: the
-// jewels it touched, the hosts it connected to, what it ran. No model is
+// same jewels, counting only what it did, then the hosts it connected to
+// and what it ran. No model is
 // asked, so it has something to say within a minute of Tangent starting,
 // and on a Mac where nothing is ever flagged.
 
@@ -40,6 +41,14 @@ struct ReportJewel: Identifiable, Equatable {
     let written: [ReportRow]
     var id: String { name }
 
+    static func parse(_ jewel: [String: Any]) -> ReportJewel {
+        ReportJewel(
+            kind: jewel["kind"] as? String ?? "",
+            name: jewel["name"] as? String ?? "",
+            read: ReportRow.parse(jewel["read"]),
+            written: ReportRow.parse(jewel["written"]))
+    }
+
     var symbol: String {
         switch kind {
         case "keys": return "key.fill"
@@ -75,38 +84,31 @@ struct MacReport: Equatable {
             since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
             records: int("records"),
             programs: int("programs"),
-            jewels: jewels.map {
-                ReportJewel(
-                    kind: $0["kind"] as? String ?? "",
-                    name: $0["name"] as? String ?? "",
-                    read: ReportRow.parse($0["read"]),
-                    written: ReportRow.parse($0["written"]))
-            },
+            jewels: jewels.map(ReportJewel.parse),
             untouched: (obj["untouched"] as? [[String: Any]] ?? []).map {
                 UntouchedJewel(name: $0["name"] as? String ?? "", at: $0["at"] as? String ?? "")
             })
     }
 }
 
-/// A part of one program's report, ranked: `Crown jewels`, `Network`, `Ran`.
+/// A part of one program's report after its jewels, ranked: `Network`, `Ran`.
 struct ProgramSection: Identifiable, Equatable {
     let title: String
     let rows: [ReportRow]
     var id: String { title }
 
     var symbol: String {
-        switch title {
-        case "Crown jewels": return "key.fill"
-        case "Network": return "network"
-        default: return "terminal.fill"
-        }
+        title == "Network" ? "network" : "terminal.fill"
     }
 }
 
-/// One program's own report, as `tangent report --program` prints it.
+/// One program's own report, as `tangent report --program` prints it: the
+/// report's jewels, counting only what the program did, and then where it
+/// connected and what it ran.
 struct ProgramReport: Equatable {
     let program: String
     let since: Date?
+    let jewels: [ReportJewel]
     let sections: [ProgramSection]
 
     static func parse(_ data: Data) -> ProgramReport? {
@@ -116,6 +118,7 @@ struct ProgramReport: Equatable {
         return ProgramReport(
             program: program,
             since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
+            jewels: (obj["jewels"] as? [[String: Any]] ?? []).map(ReportJewel.parse),
             sections: (obj["sections"] as? [[String: Any]] ?? []).map {
                 ProgramSection(title: $0["title"] as? String ?? "", rows: ReportRow.parse($0["rows"]))
             })
@@ -191,11 +194,9 @@ final class ReportModel: ObservableObject {
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 let said = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 proc.waitUntilExit()
-                if program == nil {
-                    report = MacReport.parse(data)
-                } else {
-                    own = ProgramReport.parse(data)
-                }
+                // a program's own is the report with its name in it
+                own = ProgramReport.parse(data)
+                if own == nil { report = MacReport.parse(data) }
                 if report == nil && own == nil {
                     let why = said.trimmingCharacters(in: .whitespacesAndNewlines)
                     failure = why.isEmpty ? "`tangent report` gave no report." : String(why.suffix(400))
@@ -407,10 +408,15 @@ struct ReportStage: View {
     private func own(_ program: String) -> some View {
         title(program)
         if let own = model.own, own.program == program {
-            if own.sections.isEmpty {
+            if own.jewels.isEmpty && own.sections.isEmpty {
                 subtitle("Nothing is recorded of it in this range.")
             } else {
                 subtitle("What it did\(own.since.map { " since \(sinceWords($0))" } ?? ""), itself and through the programs it ran.")
+                // the report's own jewels, counting only this program's doing
+                ForEach(own.jewels) { jewel in
+                    rule
+                    JewelView(jewel: jewel) { model.open($0) }
+                }
                 ForEach(own.sections) { section in
                     rule
                     Heading(symbol: section.symbol, title: section.title)
