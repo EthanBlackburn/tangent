@@ -332,6 +332,10 @@ const RULES: &[Rule] = &[
     rule(Group::Persistence, "/private/etc/sudoers", "", ""),
     rule(Group::Persistence, "/private/etc/hosts", "", ""),
     rule(Group::Persistence, "/Library/StartupItems/", "", ""),
+    // Spotlight's importers: plugins its indexing worker loads, and runs when
+    // it meets a file of their kind; one in the home needs no password
+    rule(Group::Persistence, "~/Library/Spotlight/", "", ""),
+    rule(Group::Persistence, "/Library/Spotlight/", "", ""),
     // the rest of a Codex home, after its state, memory and skills have their own
     rule(Group::Settings, "", "/.codex/", ""),
 ];
@@ -498,9 +502,16 @@ mod tests {
             "/private/etc/sudoers.d/x",
             "/Users/a/.venv/lib/python3.14/site-packages/evil.pth",
             "/private/var/at/tabs/a",
+            "/Users/a/Library/Spotlight/Notes.mdimporter/Contents/MacOS/Notes",
+            "/Library/Spotlight/Notes.mdimporter/Contents/Info.plist",
         ] {
             assert_eq!(g(p), Some("persistence"), "{p}");
         }
+        // the system's own importers are on the sealed volume, and an app's are in its bundle
+        assert_eq!(
+            g("/System/Library/Spotlight/PDF.mdimporter/Contents/MacOS/PDF"),
+            None
+        );
         // a browser's other files are its own business
         assert_eq!(
             g("/Users/a/Library/Application Support/Google/Chrome/Default/History"),
