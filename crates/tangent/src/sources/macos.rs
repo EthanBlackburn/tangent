@@ -227,6 +227,55 @@ async fn daemon_handshake<R: AsyncRead + Unpin>(
     Ok(())
 }
 
+/// What the kernel dropped of one sensor's stream. While the sensor's
+/// reader is too slow to take them the kernel drops events, and it numbers
+/// the ones of each type as it queues them, so a gap in a type's `seq_num`
+/// is what was dropped, and is in no session. The sensor says the same of
+/// itself on its stderr, which under the daemon is a log of root's that a
+/// watch does not read.
+#[derive(Default)]
+struct Gaps {
+    /// By `event_type`, the last `seq_num` read.
+    last: std::collections::HashMap<u64, u64>,
+}
+
+impl Gaps {
+    /// How many events went missing before this line's. None did before a
+    /// line that is not an event's (a row of the snapshot), or a type's
+    /// first.
+    fn before(&mut self, line: &[u8]) -> u64 {
+        let (Some(kind), Some(seq)) = (
+            number(line, b"\"event_type\":"),
+            number(line, b"\"seq_num\":"),
+        ) else {
+            return 0;
+        };
+        match self.last.insert(kind, seq) {
+            Some(before) if seq > before + 1 => seq - before - 1,
+            _ => 0,
+        }
+    }
+
+    /// Counts what went missing before each of `frames`
+    /// ([`crate::SENSOR_DROPPED_TOTAL`]).
+    fn count(&mut self, frames: &[BytesMut]) {
+        let dropped: u64 = frames.iter().map(|line| self.before(line)).sum();
+        if dropped > 0 {
+            crate::SENSOR_DROPPED_TOTAL.inc_by(dropped);
+        }
+    }
+}
+
+/// The number after `key` in a line of JSON, where `key` is a name with its
+/// quotes and colon. A string's own text cannot be taken for it: a quote in
+/// one is written `\"`, so no string has the name's closing quote and colon
+/// after it.
+fn number(line: &[u8], key: &[u8]) -> Option<u64> {
+    let at = memchr::memmem::find(line, key)? + key.len();
+    let digits = line[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    std::str::from_utf8(&line[at..at + digits]).ok()?.parse().ok()
+}
+
 /// Streams NDJSON Endpoint Security frames from `out` until `shutdown`
 /// (returning `Ok(false)`) or unexpected EOF (returning `Ok(true)`).
 async fn stream_es<R: AsyncRead + Unpin>(
@@ -237,9 +286,11 @@ async fn stream_es<R: AsyncRead + Unpin>(
     router: &Router,
     shutdown: &CancellationToken,
 ) -> Result<bool> {
+    let mut gaps = Gaps::default();
     if !buf.is_empty() {
         let frames = drain_ndjson_lines(&mut buf);
         if !frames.is_empty() {
+            gaps.count(&frames);
             router.forward(from, frames, Vec::new()).await?;
         }
     }
@@ -264,6 +315,7 @@ async fn stream_es<R: AsyncRead + Unpin>(
                 }
                 let frames = drain_ndjson_lines(&mut buf);
                 if !frames.is_empty() {
+                    gaps.count(&frames);
                     router.forward(from, frames, Vec::new()).await?;
                 }
             }
@@ -716,6 +768,29 @@ PID PPID STARTED COMMAND
         assert!(me["ps"]["start"].is_string(), "{me}");
         assert!(me["ps"]["command"].is_string(), "{me}");
         assert!(lines.len() > 20, "{} processes", lines.len());
+    }
+
+    /// A gap in a type's numbers is what the kernel dropped: each type is
+    /// numbered on its own, and a row with no number is no event.
+    #[test]
+    fn a_gap_in_a_types_numbers_is_what_was_dropped() {
+        let mut gaps = Gaps::default();
+        let line = |kind: u64, seq: u64| {
+            format!(r#"{{"event":{{"open":{{}}}},"event_type":{kind},"seq_num":{seq},"global_seq_num":9}}"#)
+        };
+        // each type's first, whatever its number, then the next in order
+        for (kind, seq) in [(10, 5), (9, 700), (10, 6), (9, 701)] {
+            assert_eq!(gaps.before(line(kind, seq).as_bytes()), 0);
+        }
+        assert_eq!(gaps.before(line(10, 10).as_bytes()), 3);
+        assert_eq!(gaps.before(line(9, 702).as_bytes()), 0);
+        assert_eq!(gaps.before(br#"{"event":{"ps":{}},"pid":7}"#), 0);
+        // a new client numbers from the start again, and nothing is missing
+        assert_eq!(gaps.before(line(10, 0).as_bytes()), 0);
+        assert_eq!(gaps.before(line(10, 2).as_bytes()), 1);
+        // a command line that says seq_num is text, not the event's number
+        let said = r#"{"event":{"exec":{"args":["\"seq_num\":99999","x"]}},"seq_num":3,"event_type":10}"#;
+        assert_eq!(gaps.before(said.as_bytes()), 0);
     }
 
     #[test]
