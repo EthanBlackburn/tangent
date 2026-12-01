@@ -377,32 +377,6 @@ struct ReportStage: View {
     @ViewBuilder
     private func summary(_ report: MacReport) -> some View {
         title(report.since.map { "Your crown jewels since \(sinceWords($0))" } ?? "Your crown jewels")
-
-        let jewels = report.jewels.count + report.untouched.count
-        HStack(spacing: 10) {
-            tile(grouped(jewels), "on this Mac")
-            tile(grouped(report.jewels.count), "read or written")
-            tile(grouped(report.programs), report.programs == 1 ? "program touched one" : "programs touched them")
-        }
-        .padding(.top, 18)
-    }
-
-    private func tile(_ number: String, _ what: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(number)
-                .font(.system(size: 22, weight: .semibold).monospacedDigit())
-                .tracking(-0.3)
-                .foregroundColor(Theme.ink)
-            Text(what)
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.inkSecondary)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
-        .cornerRadius(9)
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.hairline, lineWidth: 1))
     }
 
     /// One program's own report: what it touched, where it connected, and
