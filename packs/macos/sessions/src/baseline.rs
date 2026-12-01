@@ -1,0 +1,290 @@
+//! What a window's programs did, exactly, and whether it has been passed
+//! before: a window whose every program did only that is not judged again.
+
+use crate::summary::{gist, s, RUNS_CODE};
+use crate::tangent::logs::log::Scalar;
+use crate::tangent::logs::state;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Programs that run the code they are handed, whose own identity says
+/// nothing of what they do: [`RUNS_CODE`] and the JavaScript runtimes. What
+/// one of them does is never taken as known.
+pub const RUNTIMES: [&str; 3] = ["node", "bun", "deno"];
+
+pub fn runs_code(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNS_CODE.contains(&name) || RUNTIMES.contains(&name)
+}
+
+/// What a window's programs did, exactly: for each program, one text that
+/// holds who it is (its Developer ID team and signing identifier, or Apple's
+/// own), every program above it and the app responsible for it, and each
+/// thing it did in full: a command line with its working directory and the
+/// variables that steer it, a file with what was done to it, a destination
+/// with its port, an event with what it named. Nothing is cut, counted or
+/// matched by pattern: two windows have the same text when a program did
+/// the same things.
+///
+/// With them, whether every program in the window has one. A program
+/// cannot be known this way, and its window is judged whatever else it
+/// holds, when it has no signature of a vendor's or Apple's (an ad hoc
+/// signature is a name its author chose), is a script (its interpreter's
+/// identity is not the script's), is an interpreter or a shell however
+/// started, or was run from a scratch directory. A connection that names no
+/// host is its address: who owns the network is not who answers on it.
+pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
+    let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut every = true;
+    for r in records {
+        let event = s(r, "/event").unwrap_or("");
+        if event == "prompt" {
+            continue;
+        }
+        let team = s(r, "/process/team").unwrap_or("");
+        let platform = r.pointer("/process/platform") == Some(&json!(true));
+        let signer = s(r, "/process/signer").filter(|_| !team.is_empty() || platform);
+        let own =
+            s(r, "/process/path").filter(|p| !runs_code(p) && s(r, "/process/name").is_none());
+        let scratch = ["scratch_program", "unsigned"]
+            .iter()
+            .any(|f| r.pointer(&format!("/_facts/{f}")) == Some(&json!(true)));
+        let (Some(signer), Some(_), false) = (signer, own, scratch) else {
+            every = false;
+            continue;
+        };
+        let above: Vec<&str> = match r.pointer("/lineage") {
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let who = format!(
+            "{team}\x1f{signer}\x1f{platform}\n{}\n{}",
+            above.join("\x1f"),
+            s(r, "/responsible").unwrap_or("")
+        );
+        let did = by.entry(who).or_default();
+        if event == "exec" {
+            did.insert(format!(
+                "ran\x1f{}\x1f{}\x1f{}",
+                s(r, "/exec/cwd").unwrap_or(""),
+                r.pointer("/exec/args").unwrap_or(&Value::Null),
+                r.pointer("/exec/env").unwrap_or(&Value::Null)
+            ));
+        } else if let Some(c) = s(r, "/process/command") {
+            did.insert(format!("started\x1f{c}"));
+        }
+        if event == "connect" {
+            did.insert(format!(
+                "to\x1f{}\x1f{}\x1f{}",
+                s(r, "/connect/host")
+                    .or(s(r, "/connect/dst"))
+                    .unwrap_or("?"),
+                r.pointer("/connect/port").unwrap_or(&Value::Null),
+                s(r, "/connect/proto").unwrap_or("")
+            ));
+        }
+        if let Some(detail) = r.get("detail") {
+            did.insert(format!("other\x1f{event}\x1f{}", gist(event, detail)));
+        }
+        if let Some(file) = r.get("file") {
+            did.insert(format!(
+                "file\x1f{event}\x1f{}\x1f{}\x1f{file}\x1f{}",
+                s(r, "/access").unwrap_or(""),
+                r.pointer("/modified") == Some(&json!(true)),
+                s(r, "/from").unwrap_or("")
+            ));
+        }
+    }
+    let texts = by
+        .into_iter()
+        .map(|(who, did)| {
+            let did: Vec<String> = did.into_iter().collect();
+            format!("{who}\n{}", did.join("\n"))
+        })
+        .collect();
+    (texts, every)
+}
+
+/// Whether a text's entry says it is known: the entry holds the text itself
+/// (so two texts with one hash are never taken for each other) and the last
+/// verdict on it, and it is known when that is the judge's `pass` or the
+/// reviewer's `benign`. The reviewer's `malicious` takes it back, and no
+/// pass of the judge's after that makes it known again.
+pub fn passed(text: &str) -> bool {
+    let Ok(Some(Scalar::Str(v))) = state::get(&cleared_key(text)) else {
+        return false;
+    };
+    let kept: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+    kept["text"] == text && matches!(kept["verdict"].as_str(), Some("pass" | "benign"))
+}
+
+/// Where a text of [`tuples`] is kept with the last verdict on it.
+pub fn cleared_key(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    format!("baseline:cleared:{:016x}", h.finish())
+}
+
+/// Where a summary's texts wait for its verdict: `macos_verdicts` reads
+/// them there, by the session and the summary's first record.
+pub fn pending_key(rec: &Value) -> String {
+    format!(
+        "baseline:pending:{}:{}:{}",
+        s(rec, "/session/id").unwrap_or("?"),
+        s(rec, "/session/entry").unwrap_or("?"),
+        s(rec, "/session/from").unwrap_or("?")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn did(event: &str, more: Value) -> Value {
+        let mut r = json!({
+            "event": event,
+            "process": {"path": "/usr/bin/curl", "signer": "com.apple.curl", "platform": true},
+            "lineage": ["/Applications/Example.app/Contents/MacOS/Example", "/sbin/launchd"],
+        });
+        for (k, v) in more.as_object().unwrap() {
+            if k == "process" {
+                r["process"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(v.as_object().unwrap().clone());
+            } else {
+                r[k] = v.clone();
+            }
+        }
+        r
+    }
+
+    /// The same programs doing the same things are the same texts, in any
+    /// order and however often; a different working directory, argument,
+    /// file, port or parent is another text.
+    #[test]
+    fn a_window_is_known_by_exactly_what_its_programs_did() {
+        let run = did(
+            "exec",
+            json!({"exec": {"args": ["curl", "-L", "https://github.com/a/b"], "cwd": "/Users/x/code"}}),
+        );
+        let to = did(
+            "connect",
+            json!({"connect": {"host": "github.com", "port": 443}}),
+        );
+        let (once, every) = tuples(&[run.clone(), to.clone()]);
+        assert!(every);
+        assert_eq!(once.len(), 1, "{once:?}");
+        assert_eq!(tuples(&[to.clone(), run.clone(), to.clone()]).0, once);
+
+        let other_repo = did(
+            "exec",
+            json!({"exec": {"args": ["curl", "-L", "https://github.com/a/c"], "cwd": "/Users/x/code"}}),
+        );
+        let other_cwd = did(
+            "exec",
+            json!({"exec": {"args": ["curl", "-L", "https://github.com/a/b"], "cwd": "/tmp"}}),
+        );
+        let other_port = did(
+            "connect",
+            json!({"connect": {"host": "github.com", "port": 22}}),
+        );
+        let mut other_parent = run.clone();
+        other_parent["lineage"] = json!(["/usr/bin/make", "/sbin/launchd"]);
+        for changed in [
+            vec![other_repo, to.clone()],
+            vec![other_cwd, to.clone()],
+            vec![run.clone(), other_port],
+            vec![other_parent, to.clone()],
+            vec![
+                run.clone(),
+                to.clone(),
+                did(
+                    "open",
+                    json!({"file": "/Users/x/.ssh/id_ed25519", "access": "read"}),
+                ),
+            ],
+        ] {
+            assert_ne!(tuples(&changed).0, once, "{changed:?}");
+        }
+        // the same host from another program is that program's
+        let chrome = did(
+            "connect",
+            json!({"connect": {"host": "github.com", "port": 443},
+            "process": {"signer": "com.google.Chrome.helper", "team": "EQHXZ8M8AV", "platform": false}}),
+        );
+        assert_eq!(tuples(&[run, to, chrome]).0.len(), 2);
+    }
+
+    /// A connection with no host name is its address, and no other address
+    /// of the same network.
+    #[test]
+    fn an_address_is_only_itself() {
+        let at = |dst: &str| {
+            did(
+                "connect",
+                json!({"connect": {"dst": dst, "port": 443, "proto": "quic"},
+            "_facts": {"ips": {"connect.dst": {"org": "Example Cloud"}}}}),
+            )
+        };
+        assert_ne!(tuples(&[at("192.0.2.1")]), tuples(&[at("192.0.2.2")]));
+    }
+
+    /// A script, an interpreter, a shell, a program its author signed for
+    /// themselves or nobody signed, and one run from a scratch directory are
+    /// never known: their window is judged, and what its other programs did
+    /// still has its texts, for the verdict to be kept with.
+    #[test]
+    fn what_runs_code_or_has_no_vendor_is_never_known() {
+        let run = json!({"exec": {"args": ["x"], "cwd": "/"}});
+        let with = |more: Value| {
+            let mut r = did("exec", run.clone());
+            for (k, v) in more.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        for (what, r) in [
+            (
+                "a script",
+                with(
+                    json!({"process": {"path": "/opt/homebrew/bin/node", "name": "node ~/x/a.js", "signer": "node", "team": "HX7739G8FX"}}),
+                ),
+            ),
+            (
+                "a shell",
+                with(
+                    json!({"process": {"path": "/bin/zsh", "signer": "com.apple.zsh", "platform": true}}),
+                ),
+            ),
+            (
+                "python by its version",
+                with(
+                    json!({"process": {"path": "/usr/bin/python3.9", "signer": "com.apple.python3", "platform": true}}),
+                ),
+            ),
+            (
+                "an ad hoc signature",
+                with(
+                    json!({"process": {"path": "/opt/homebrew/bin/gh", "signer": "gh", "platform": false}}),
+                ),
+            ),
+            (
+                "no signature",
+                with(json!({"process": {"path": "/Users/x/a.out"}})),
+            ),
+            (
+                "a scratch program",
+                with(json!({"_facts": {"scratch_program": true}})),
+            ),
+        ] {
+            let (texts, every) = tuples(&[did("exec", run.clone()), r]);
+            assert!(!every, "{what}");
+            assert_eq!(texts.len(), 1, "{what}");
+        }
+        // a prompt is the session's, and no program's
+        assert!(tuples(&[did("exec", run), json!({"event": "prompt"})]).1);
+    }
+}
