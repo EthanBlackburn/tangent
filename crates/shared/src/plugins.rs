@@ -85,7 +85,9 @@ pub struct PluginConfig {
     pub group_by: Vec<String>,
 
     /// How many workers a grouped plugin has, each with a group at a time:
-    /// what its groups do at once. Unset: `runtime.workers`.
+    /// what its groups do at once. Unset: as many as the model its groups
+    /// go on to takes requests at once (`concurrency`), or `runtime.workers`
+    /// where they go on to none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workers: Option<usize>,
 

@@ -17,7 +17,8 @@ runtime:
   # The workers take a source's batches in turn, so with more than one a
   # process's fork and its exec could race: one worker keeps them in order.
   # The sessions are summed up and judged on plugin macos_sessions' own
-  # workers, below, so the judge is not held to one request at a time.
+  # workers, as many as the judge's `concurrency`: that is how many sessions
+  # the judge is asked about at once.
   workers: 1
 plugins:
   macos:
@@ -41,7 +42,6 @@ plugins:
     group_by: [session.id, session.window]   # a session's five minutes by when its events happened, or an agent's turn: from one prompt to the next
     max_age_ms: 900000           # and live, no later than fifteen minutes after the first of them: a long turn comes in parts
     expire_after_ms: 15000       # or fifteen seconds of the session's quiet
-    workers: 16                  # sixteen sessions summed up and judged at once, as many of them with the judge as its `concurrency`
   # What the judge said of each session: its running summary kept in state
   # for the session's next summary (`so_far`), and each `look` or `flag` a
   # person has not been told of in this turn passed on. Your config routes the

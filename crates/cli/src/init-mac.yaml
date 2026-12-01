@@ -47,7 +47,6 @@ plugins:
     group_by: [session.id, session.window]   # a session's five minutes, or an agent's turn: from one prompt to the next
     max_age_ms: 900000           # no later than fifteen minutes after the first of them: a long turn comes in parts
     expire_after_ms: 15000       # or fifteen seconds of the session's quiet
-    workers: 16                  # sixteen sessions summed up and judged at once, as many of them with the judge as its `concurrency`
 
   # After the judge. macos_verdicts keeps the judge's account of a session
   # for the session's next summary, and passes on what a person has not been
@@ -186,7 +185,7 @@ enrichment_tables:
   networks: { type: cidr, path: data/networks.csv }
 
 runtime:
-  workers: 1                     # one worker keeps a process's events in order; the sessions are judged on plugin macos_sessions' own workers
+  workers: 1                     # one worker keeps a process's events in order; the sessions are judged on plugin macos_sessions' own workers, as many as the judge's `concurrency`
   state:                         # where the judge's account of each session is kept
     backend: sqlite
     path: state.sqlite
