@@ -786,6 +786,8 @@ final class TangentStore: ObservableObject {
         return nil
     }
 
+    /// The entry a person chose, while the list still has it. With none
+    /// chosen the tab shows the run as a whole ([`FlowStage`]).
     var selectedEvent: FlaggedEntry? {
         if let id = selectedEventId, let found = filteredEvents.first(where: { $0.id == id }) {
             return found
@@ -793,7 +795,14 @@ final class TangentStore: ObservableObject {
         if let key = selectedSessionKey, let found = filteredEvents.first(where: { $0.sessionKey == key }) {
             return found
         }
-        return firstEvent
+        return nil
+    }
+
+    /// Back to the run as a whole: nothing is chosen.
+    func showOverview() {
+        selectedEventId = nil
+        selectedSessionKey = nil
+        selectedUnderway = nil
     }
 
     /// Chooses an entry to show, and remembers which session's it is.
@@ -835,8 +844,7 @@ final class TangentStore: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.events = loaded
-                // What was being read stays, whatever arrived: only when
-                // nothing is chosen is the first taken.
+                // What was being read stays, whatever arrived.
                 if let shown = self.selectedEvent {
                     self.choose(shown)
                 }
@@ -1017,6 +1025,8 @@ private struct SidebarColumn: View {
                             isSelected: store.selectedTab == .activity,
                             shortcutKey: "2"
                         ) {
+                            // the tab itself is the run as a whole
+                            store.showOverview()
                             store.selectedTab = .activity
                         }
 
@@ -1658,6 +1668,8 @@ private struct ActivityDetailStage: View {
             SessionStage(store: store, model: store.session, chosen: session)
         } else if let entry = store.selectedEvent {
             IncidentBriefView(store: store, entry: entry)
+        } else if store.status != nil {
+            FlowStage(store: store)
         } else {
             QuietEmptyStage(store: store)
         }
