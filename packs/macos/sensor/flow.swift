@@ -300,6 +300,7 @@ struct FlowStage: View {
                         .cornerRadius(6)
                 }
                 .buttonStyle(.plain)
+                .clickable()
             }
         }
     }
@@ -463,6 +464,7 @@ struct JudgedStage: View {
                     .foregroundColor(Theme.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .clickable()
                 .padding(.bottom, 16)
 
                 HStack(spacing: 10) {

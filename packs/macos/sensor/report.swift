@@ -315,6 +315,7 @@ struct ReportStage: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .clickable()
                 .keyboardShortcut(.cancelAction)
             } else {
                 Text("THIS MAC")
@@ -345,6 +346,7 @@ struct ReportStage: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .clickable()
                 }
             }
             .padding(2)
@@ -568,6 +570,7 @@ private struct Ranking: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .clickable()
             }
         }
         .padding(.leading, 40)
@@ -617,6 +620,7 @@ private struct RankingRow: View {
         if let open {
             Button { open(row.name) } label: { line }
                 .buttonStyle(.plain)
+                .clickable()
                 .onHover { hovered = $0 }
         } else {
             line.textSelection(.enabled)
