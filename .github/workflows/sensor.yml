@@ -4,9 +4,14 @@
 # A Mac that downloads it needs nothing from Apple: the entitlement is the
 # signer's, and travels in the bundle (packs/macos/sensor/README.md).
 #
+# Then the same again with the release's `tangent` in the bundle, as
+# Tangent.dmg: the whole app, for a person to drag to Applications.
+#
 # dist's release workflow calls this once the release exists
 # (dist-workspace.toml's publish-jobs). Run by hand (workflow_dispatch) it
-# builds the same zip and keeps it as the run's artifact, on no release.
+# builds the same zip and disk image and keeps them as the run's artifacts,
+# on no release: the image's tangent is then this checkout's, built here for
+# the runner's kind of Mac alone.
 #
 # It needs six secrets, which only that team can supply. Where they are not
 # set (a fork, or this repository before they are) it says so and builds
@@ -87,6 +92,49 @@ jobs:
       - name: Upload it to the release
         if: steps.have.outputs.yes && inputs.plan
         run: gh release upload "$TAG" packs/macos/sensor/build/tangent-sensor-macos.zip --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+      # The whole app. The release's own tangent, which dist built and
+      # uploaded before this ran: one binary of its two, for both kinds of Mac.
+      - name: tangent, for the app to carry
+        if: steps.have.outputs.yes
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            for arch in aarch64 x86_64; do
+              mkdir -p "$RUNNER_TEMP/cli/$arch"
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "tangent-cli-$arch-apple-darwin.tar.xz" --dir "$RUNNER_TEMP/cli"
+              tar -xJf "$RUNNER_TEMP/cli/tangent-cli-$arch-apple-darwin.tar.xz" -C "$RUNNER_TEMP/cli/$arch" --strip-components 1
+            done
+            lipo -create "$RUNNER_TEMP/cli/aarch64/tangent" "$RUNNER_TEMP/cli/x86_64/tangent" -output "$RUNNER_TEMP/tangent"
+          else
+            cargo build --release -p tangent-cli
+            cp target/release/tangent "$RUNNER_TEMP/tangent"
+          fi
+          lipo -info "$RUNNER_TEMP/tangent"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+      - name: Build and sign, with tangent in it
+        if: steps.have.outputs.yes
+        run: TANGENT="$RUNNER_TEMP/tangent" packs/macos/sensor/build.sh "$RUNNER_TEMP/developer-id.provisionprofile" "Developer ID Application"
+      - name: Notarize the app
+        if: steps.have.outputs.yes
+        run: packs/macos/sensor/notarize.sh --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+      - name: Its disk image, notarized
+        if: steps.have.outputs.yes
+        run: packs/macos/sensor/dmg.sh --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+      - name: Keep the disk image with the run
+        if: steps.have.outputs.yes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tangent-dmg
+          path: packs/macos/sensor/build/Tangent.dmg
+          compression-level: 0   # it is compressed already
+      - name: Upload it to the release
+        if: steps.have.outputs.yes && inputs.plan
+        run: gh release upload "$TAG" packs/macos/sensor/build/Tangent.dmg --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}

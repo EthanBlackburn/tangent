@@ -118,7 +118,9 @@ the same App ID; then
 
 `notarize.sh` sends the bundle to Apple's notary, staples the ticket on and
 writes `build/tangent-sensor-macos.zip`, which Gatekeeper lets through on a
-Mac that has never seen it. `.github/workflows/sensor.yml` does the same on
+Mac that has never seen it. A bundle built with `TANGENT` is the whole app,
+and after `notarize.sh` it is `./dmg.sh` that hands it out: `build/Tangent.dmg`,
+the app beside a link to Applications, signed and notarized in its own right. `.github/workflows/sensor.yml` does the same on
 a release, from six secrets it lists, and uploads the zip beside the
 binaries; where the secrets are not set it builds nothing. The bundle's
 version is tangent's, from the workspace's Cargo.toml.

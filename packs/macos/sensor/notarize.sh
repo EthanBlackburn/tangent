@@ -28,5 +28,10 @@ rm build/notarize.zip
 
 xcrun stapler staple "$app"
 spctl --assess --type execute "$app"
+# With tangent in it, it is the whole app, and is handed out as a disk image.
+if [ -x "$app/Contents/MacOS/tangent" ]; then
+  echo "notarized: $(pwd)/$app, with tangent in it: ./dmg.sh makes its disk image"
+  exit 0
+fi
 ditto -c -k --keepParent "$app" build/tangent-sensor-macos.zip
 echo "notarized: $(pwd)/build/tangent-sensor-macos.zip"
