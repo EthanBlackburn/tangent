@@ -18,6 +18,7 @@ use tangent_runtime::query;
 mod report;
 mod scaffold;
 mod service;
+mod session;
 mod simulate;
 mod state;
 mod status;
@@ -316,6 +317,18 @@ enum Commands {
         /// Also delete `~/.local/share/tangent/mac` (alerts, reviews, lake).
         #[arg(long)]
         purge: bool,
+    },
+
+    /// One window of a session on this Mac as the judge reads it, as JSON:
+    /// what Tangent's app shows of a session that is not judged yet
+    #[command(hide = true)]
+    Session {
+        /// The session, as the watch's status names it
+        #[arg(long)]
+        id: String,
+        /// Its window
+        #[arg(long)]
+        window: String,
     },
 
     /// Who touched this Mac's crown jewels: for the Keychain, ~/.ssh, a
@@ -626,6 +639,8 @@ async fn main() -> Result<()> {
             }
         }
         Commands::Uninstall { purge } => service::uninstall(purge).await?,
+
+        Commands::Session { id, window } => session::run(&id, &window).await?,
 
         Commands::Report {
             last,
