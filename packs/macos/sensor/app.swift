@@ -2130,6 +2130,10 @@ private struct HealthStage: View {
                         row("Sessions checked", "\(s.checked)")
                         row("Flagged", "\(s.flagged)")
                         row("Being reviewed", "\(s.pending)")
+                        // what the last minute's row stops saying once it stops
+                        row("Events dropped by the kernel",
+                            s.dropped > 0 ? counted(Double(s.dropped)) : "None",
+                            s.dropped > 0 ? Theme.amber : nil)
                     }
                     group("Speed · median, 95th percentile") {
                         row("First pass", spread(s.judgeSeconds))
