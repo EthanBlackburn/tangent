@@ -102,6 +102,9 @@ pub struct Report {
     /// With `--program`: the program, whose doing the jewels above then
     /// are, and the rest of its own report.
     pub program: Option<(String, Vec<Section>)>,
+    /// And where that program is and who signed it, as its records say.
+    pub path: Option<String>,
+    pub signer: Option<String>,
 }
 
 fn rows_json(rows: &[Row]) -> Vec<Value> {
@@ -142,6 +145,8 @@ impl Report {
                 .map(|s| json!({ "title": s.title, "rows": rows_json(&s.rows) }))
                 .collect();
             report["program"] = json!(name);
+            report["path"] = json!(self.path);
+            report["signer"] = json!(self.signer);
             report["sections"] = json!(sections);
         }
         report
@@ -297,6 +302,10 @@ struct Touched {
 struct Own {
     hosts: BTreeMap<String, (u64, BTreeSet<String>)>,
     ran: BTreeMap<String, u64>,
+    /// Where the program is, as a person names the path, and who signed
+    /// it: a name alone (`security`) does not say which program it is.
+    path: Option<String>,
+    signer: Option<String>,
 }
 
 /// The records of a range, counted by the jewel each touched: every
@@ -406,6 +415,22 @@ impl Tally {
         let process = chain.first().cloned().unwrap_or_default();
         // through what, when not itself
         let via = Some(process.clone()).filter(|p| p != program);
+        if via.is_none() {
+            let of = &record["process"];
+            if self.own.path.is_none() {
+                // a path that is only the name says nothing more
+                self.own.path = of["path"].as_str().filter(|path| path != program).map(|path| {
+                    paths::home(path).map_or_else(|| path.to_string(), |(_, tilde)| tilde)
+                });
+            }
+            if self.own.signer.is_none() {
+                self.own.signer = match (of["platform"].as_bool(), of["signer"].as_str()) {
+                    (Some(true), _) => Some("Apple".to_string()),
+                    (_, Some(signer)) if !signer.is_empty() => Some(signer.to_string()),
+                    _ => None,
+                };
+            }
+        }
         match record["event"].as_str().unwrap_or_default() {
             "connect" => {
                 let to = &record["connect"];
@@ -505,6 +530,8 @@ impl Tally {
             records: self.records,
             programs: programs.len() as u64,
             program: self.program.clone().map(|name| (name, self.sections())),
+            path: self.own.path.clone(),
+            signer: self.own.signer.clone(),
             jewels,
             untouched,
         }
@@ -562,12 +589,20 @@ pub fn text(report: &Report) -> String {
         .map_or(0, |(to, since)| to - since);
     let own = report.program.as_ref();
     let _ = match own {
-        Some((name, _)) => writeln!(
-            out,
-            "{name}, the last {}: {} of its doing, its own or of what it ran.",
-            ago(watched),
-            count(report.records, "record"),
-        ),
+        Some((name, _)) => {
+            // which program the name is: where it is, and whose
+            let which = match (&report.path, &report.signer) {
+                (Some(path), Some(signer)) => format!(" ({path}, signed by {signer})"),
+                (Some(path), None) => format!(" ({path})"),
+                _ => String::new(),
+            };
+            writeln!(
+                out,
+                "{name}{which}, the last {}: {} of its doing, its own or of what it ran.",
+                ago(watched),
+                count(report.records, "record"),
+            )
+        }
         None => writeln!(
             out,
             "Your crown jewels, the last {}: {} of {} read or written, by {}.",
@@ -1021,13 +1056,25 @@ mod tests {
         let said = text(&report);
         assert!(
             said.starts_with(
-                "claude, the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Keychain\n    read     security "
+                "claude (~/.local/share/claude/versions/2.1.330), the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Keychain\n    read     security "
             ),
             "{said}"
         );
         assert!(said.contains("\n  Network\n"), "{said}");
         let json = report.to_json();
         assert_eq!(json["program"], "claude");
+        assert_eq!(json["path"], "~/.local/share/claude/versions/2.1.330");
+        assert_eq!(json["signer"], Value::Null);
+
+        // a program is said with where it is and who signed it, from a
+        // record that is its own
+        let mut tally = Tally::of(Some("security"));
+        tally.add(&json!({ "ts": NOW, "event": "exec",
+            "process": { "path": "/usr/bin/security", "platform": true }, "lineage": ["/bin/zsh"] }));
+        let report = tally.report(NOW, NOW, Path::new("/Users/sam"));
+        assert_eq!(report.to_json()["path"], "/usr/bin/security");
+        assert_eq!(report.to_json()["signer"], "Apple");
+        assert!(text(&report).starts_with("security (/usr/bin/security, signed by Apple), the last "), "{}", text(&report));
         assert_eq!(json["jewels"][0]["name"], "Keychain");
         assert_eq!(json["sections"][0]["rows"][1]["detail"], "via curl");
 

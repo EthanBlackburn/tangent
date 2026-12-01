@@ -110,6 +110,9 @@ struct ProgramSection: Identifiable, Equatable {
 /// connected and what it ran.
 struct ProgramReport: Equatable {
     let program: String
+    /// Where the program is, and who signed it: which program the name is.
+    let path: String
+    let signer: String
     let since: Date?
     let jewels: [ReportJewel]
     let sections: [ProgramSection]
@@ -120,6 +123,8 @@ struct ProgramReport: Equatable {
         else { return nil }
         return ProgramReport(
             program: program,
+            path: obj["path"] as? String ?? "",
+            signer: obj["signer"] as? String ?? "",
             since: (obj["since"] as? String).flatMap(ISO8601DateFormatter.flexible),
             jewels: (obj["jewels"] as? [[String: Any]] ?? []).map(ReportJewel.parse),
             sections: (obj["sections"] as? [[String: Any]] ?? []).map {
@@ -387,6 +392,13 @@ struct ReportStage: View {
     private func own(_ program: String) -> some View {
         title(program)
         if let own = model.own, own.program == program {
+            if !own.path.isEmpty {
+                Text([own.path, own.signer.isEmpty ? nil : "Signed by \(own.signer)"].compactMap { $0 }.joined(separator: "  ·  "))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(Theme.inkSecondary)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+            }
             if own.jewels.isEmpty && own.sections.isEmpty {
                 subtitle("Nothing is recorded of it in this range.")
             } else {
