@@ -1,0 +1,33 @@
+diff --git a/crates/cli/src/watch.rs b/crates/cli/src/watch.rs
+index 4fe755a5..20641ded 100644
+--- a/crates/cli/src/watch.rs
++++ b/crates/cli/src/watch.rs
+@@ -744,9 +744,18 @@ pub async fn config(config: PathBuf, once: bool, no_notify: bool) -> Result<()>
+     let config = config.canonicalize().unwrap_or(config);
+     // A sink's path is read against the directory tangent runs in.
+     let dir = std::env::current_dir().context("reading the directory this runs in")?;
+-    let ready = (!once).then(|| Ready::for_config(&config, None));
++    // The demo's (docs/demo): a config-file watch keeps a status, as the
++    // kept watch does, so that the app can read a replayed recording.
++    let status = std::env::var_os("TANGENT_DEMO_STATUS").map(|_| {
++        let (who, pair) = mac::brief_of(Some(Provider::Anthropic), None);
++        Tracker::start(&dir, "hosted", &format!("{pair} · {who}"))
++    });
++    let ready = (!once).then(|| Ready::for_config(&config, status.clone()));
+     let log = init_logging(&dir, ready);
+     fetch::missing(&config).await?;
++    if status.is_some() {
++        crate::tables::fetch(&dir.join("data")).await;
++    }
+     let notifier = match notify::app(&config, no_notify).await {
+         Some(app) => Notifier::start(app).await,
+         None => None,
+@@ -764,7 +773,7 @@ pub async fn config(config: PathBuf, once: bool, no_notify: bool) -> Result<()>
+         once,
+         ..Default::default()
+     };
+-    following(&dir, &config, opts, notifier, None).await
++    following(&dir, &config, opts, notifier, status).await
+ }
+ 
+ /// How long the pipeline's review plugin holds an alert before starting the

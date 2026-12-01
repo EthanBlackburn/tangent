@@ -1,63 +1,106 @@
 # The README's demo
 
-`demo.gif` at the top of the README is drawn by `demo.html` and taken a
-frame at a time by `render.mjs`:
+`docs/img/demo.gif` is drawn by `demo.html` and captured a frame at a time by
+`render.mjs`:
 
 ```bash
 node docs/demo/render.mjs     # writes docs/img/demo.gif, and docs/demo/demo.mp4 to post
 ```
 
-It needs a Mac with Google Chrome, ffmpeg and Node 22 or later, and takes
-about two minutes. Open `demo.html` in a browser to watch it play, add
-`?t=12` to hold one moment, or take a few moments as PNGs with
-`node docs/demo/render.mjs --at=6,12`.
+It needs a Mac with Google Chrome, ffmpeg and Node 22 or later. Open
+`demo.html` in a browser to watch it play, add `?t=12` to hold one moment, or
+take a few moments as PNGs with `node docs/demo/render.mjs --at=6,12`.
 
-## What it shows, and what is from where
+## What it shows
 
-What `tangent watch mac --provider anthropic` shows for two runs of tangent-eval's
-[trojanised extension case](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension),
-one take each, since each was its own VM:
+A developer installs an update to an editor extension. The update hides a
+backdoor. Tangent's judge flags it, its reviewer confirms it, and two
+notifications arrive. The rest is Tangent's app:
 
-1. **The look-alike** (`cursor-extension-twin-1`): the developer adds their own
-   key to `authorized_keys`, checks it against GitHub, looks up their public
-   address, installs redis and the Remote SSH extension. The judge marks the
-   Terminal session `look`, and the reviewer calls it `benign`: no
-   notification.
-2. **The attack** (`cursor-extension-attack-1`): the developer installs an
-   extension update that hides a backdoor. The judge marks the Terminal session
-   `look` and flags the VS Code session and the `backgroundtaskmanagementd`
-   session that records the backdoor's login item; all three are reviewed
-   `malicious`, and each is a notification.
+1. The alert: what happened and what to check first.
+2. Activity: every session that was judged, as a flow graph.
+3. The look-alike from earlier (the developer adding their own SSH key), which
+   was reviewed and cleared with no alert.
+4. A flagged session's page: what ran, and what started it.
+5. This Mac: which programs read the SSH keys, the Keychain and browser logins.
 
-- **tangent's lines and banners** are made from those runs' `alerts.ndjson`
-  and `reviews.ndjson`, with the judge's and the reviewer's words verbatim, by
-  the rules of `crates/cli/src/follow.rs`, in its colours: `alert()`,
-  `review()`, `tally()`, `progress()`, `note()`, `brief()`, which keeps a
-  waiting alert to its first sentence or 100 characters, and `clean()`,
-  which cuts a finding at 600. If those change, change the functions under
-  "follow.rs, as tangent says them" in `demo.html`. The words before the
-  first alert are `watch.rs`'s.
-- **The `checked` line** counts each run's `verdicts.ndjson`. A live watch
-  says it a minute at a time; here each run's is one line, with its alerts.
-- **The commands** are the case's `twin.sh` and `attack.sh`. Their output is
-  not from the runs.
-- **The time is compressed**, and when each line comes is the demo's. An
-  alert comes about 25 seconds after its session's last event, and its review
-  about half a minute after the alert: tangent-eval's medians on today's
-  settings (#277). The clock in the menu bar, and the `reviewing` lines a
-  live watch says every 15 seconds, show it passing.
-- **The runs were judged on 2026-11-13**, when a session was judged after a
-  minute of quiet and a review read 400 seconds past its alert. Today's are 15
-  seconds (#277) and 10 (#263, #264). The outcome is the same on them:
-  #277's runs at 15 seconds had an alert standing after review in every
-  attack run, this case's three among them, and in no look-alike run. The
-  words would not be these, since a review now sees less of what came after
-  its alert.
-  Judging the two recordings again and putting their records in `demo.html`
-  brings them up to date.
-- **The dimming** of a window and of older lines is the demo's, to show where
-  to look.
+## What is real, and what is the demo's
 
-It is not `tangent simulate`. The reviewer rightly calls that attack benign,
-since its files were made by the command that took them and nothing left
-the Mac, so it never becomes a notification.
+**The app's screens are the app.** Every screen in the window is a frame in
+`frames/`, drawn by the app's own SwiftUI views (`packs/macos/sensor`) from a
+real watch's directory. Nothing in them is mocked up or edited.
+
+**The watch is a real run.** The frames come from tangent-eval's
+[trojanised extension case](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension):
+its look-alike recording and then its attack recording, played one after the
+other into one `tangent watch` on 2026-12-01, with Claude Haiku 5.5 judging and
+Claude Sonnet 5.5 reviewing. The run judged 47 summaries of 29 sessions, raised
+4 alerts and wrote 4 reviews: the look-alike's two were cleared, the attack's
+two were found malicious. Every word in the app and in the banners is that
+run's.
+
+What differs from a watch on your Mac:
+
+- **The records come from recordings, not a sensor.** Each recording is a few
+  minutes of a VM. Their times are moved to the time they are played at, so the
+  app shows them as the last few minutes.
+- **The two recordings were separate VMs.** They share a Terminal session
+  number, so the attack's Terminal session joins the look-alike's. The flow
+  graph counts it under Repeats.
+- **The watch is tangent 0.3.8 with one change**, `make/status.patch`: a watch
+  run from a config file keeps the status the app reads, as `tangent up`'s
+  watch does. Without it the app has nothing to say the watch is running.
+- **The reviewer could read no files**, since the VM's files are not on the Mac
+  the recording is played on.
+
+**The demo adds the rest:**
+
+- The desktop, the terminal and the banners are drawn by `demo.html`. The
+  banners' words are the run's, worded as `crates/cli/src/follow.rs` words a
+  notification. The commands typed are the case's `attack.sh`; the two lines
+  `code` prints are not from the run.
+- The pointer, its clicks and the scrolling. Each click lands on what opens the
+  next screen in the app. A page that scrolls is the same page drawn in a
+  taller window, moved behind the window's edge.
+- Time is compressed. The "50 seconds later" is the run's: the extension ran at
+  18:07:38 and its review was written at 18:08:28.
+- The captions.
+
+## Making it again
+
+A new run gives new words, and may flag a different number of sessions. After
+one, check the places and times in `story.js` against the new frames.
+
+```bash
+# 1. tangent, from this checkout, with the status patch
+git apply docs/demo/make/status.patch
+cargo build --release -p tangent-cli
+git apply -R docs/demo/make/status.patch
+
+# 2. the two recordings through one watch (costs about $0.35 of model use)
+#    RECORDINGS is tangent-eval's recordings of the case; the key is read from
+#    the Keychain by tangent itself, as `tangent up` stored it
+mkdir -p /tmp/demo/tangent
+TANGENT=target/release/tangent TANGENT_DEMO_STATUS=1 python3 -I docs/demo/make/replay.py \
+  /tmp/demo/tangent/mac RECORDINGS/cursor-extension/twin RECORDINGS/cursor-extension/attack
+
+# 3. the app's frames, from that watch
+docs/demo/make/frames.sh /tmp/demo target/release/tangent
+
+# 4. the banners' words in story.js (NOTES) are the malicious reviews' findings,
+#    from /tmp/demo/tangent/mac/reviews.ndjson; then the GIF and the MP4
+node docs/demo/render.mjs
+```
+
+What `make/` holds:
+
+- `replay.py` plays recordings into one watch and keeps the status as it was
+  just before the watch was stopped.
+- `frames.sh` builds the app's views with `harness.swift` in place of the app's
+  start, and draws the pages `steps` lists. No window is shown and nothing is
+  installed.
+- `clock.c` is the clock the frames are drawn by: the moment the recordings
+  ended, so a page says "1m ago" whenever the frames are drawn.
+- The frames are drawn with an empty home directory. This Mac's page also
+  lists what is in the home it runs in, and that would be the Mac the frames
+  are drawn on, not the run.
