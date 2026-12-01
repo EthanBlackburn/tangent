@@ -100,7 +100,7 @@ execFileSync('ffmpeg', [...input,
   '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-tune', 'stillimage', '-movflags', '+faststart', mp4], { stdio: 'inherit' });
 const gif = join(root, 'docs', 'img', 'demo.gif');
 execFileSync('ffmpeg', [...input,
-  '-vf', 'fps=15,scale=1280:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:max_colors=192[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
+  '-vf', 'fps=15,scale=1280:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full:max_colors=256[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
   '-loop', '0', gif], { stdio: 'inherit' });
 rmSync(work, { recursive: true, force: true });
 console.log(`wrote ${gif}\nwrote ${mp4}`);
