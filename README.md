@@ -46,17 +46,22 @@ Tangent never switches from a local model to a hosted one on its own.
 
 ### 1. Install
 
+On macOS, with Homebrew:
+
 ```bash
 brew tap ethanblackburn/tangent && brew install tangent-cli
 ```
 
-Or with the install script:
+On Linux, or on a Mac without Homebrew, with the install script:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/EthanBlackburn/tangent/releases/latest/download/tangent-cli-installer.sh | sh
 ```
 
-Or with Cargo: `cargo install --git https://github.com/EthanBlackburn/tangent tangent-cli`.
+If you would rather not pipe a script into a shell:
+
+- Download the archive for your platform from the [latest release](https://github.com/EthanBlackburn/tangent/releases/latest) and check it against its `.sha256` file. There are builds for Linux and macOS, on x86-64 and ARM.
+- Or build from source with Cargo: `cargo install --git https://github.com/EthanBlackburn/tangent tangent-cli`.
 
 ### 2. Watch your Mac
 
