@@ -676,6 +676,7 @@ final class TangentStore: ObservableObject {
     }
     /// What this Mac has been doing, and the drill being run, if one is.
     let report: ReportModel
+    let session: SessionModel
     let drill: Drill
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
@@ -689,6 +690,8 @@ final class TangentStore: ObservableObject {
     /// The session and window of the entry last chosen: when its alert is
     /// replaced by its review, the review is what stays chosen.
     private var selectedSessionKey: String?
+    /// The session not yet judged that is open, as it was when chosen.
+    @Published private(set) var selectedUnderway: UnderwaySession?
     @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
@@ -702,6 +705,7 @@ final class TangentStore: ObservableObject {
         self.watchDir = watchDir
         self.tangentBin = tangentBin
         self.report = ReportModel(tangentBin: tangentBin)
+        self.session = SessionModel(tangentBin: tangentBin)
         self.drill = Drill(tangentBin: tangentBin)
     }
 
@@ -803,7 +807,13 @@ final class TangentStore: ObservableObject {
     /// list is read again, is not.
     func open(_ entry: FlaggedEntry) {
         if section(of: entry) == .errored { see(entry) }
+        selectedUnderway = nil
         choose(entry)
+    }
+
+    /// Opens a session that is not judged yet.
+    func choose(_ session: UnderwaySession) {
+        selectedUnderway = session
     }
 
     /// An errored entry that has been opened is done with: it leaves
@@ -835,6 +845,7 @@ final class TangentStore: ObservableObject {
     }
 
     func selectAlert(matchingSubjectOrTs ts: String, subject: String) {
+        selectedUnderway = nil
         selectedTab = .activity
         if let hit = events.first(where: { (!ts.isEmpty && $0.ts == ts) || (!subject.isEmpty && ($0.subject == subject || $0.who == subject)) }) {
             choose(hit)
@@ -1265,7 +1276,7 @@ private struct ActivitySidebarList: View {
                 ForEach(all ? rows : Array(rows.prefix(ActivitySection.shown))) { entry in
                     SidebarActivityRow(
                         entry: entry,
-                        isSelected: store.selectedEvent?.id == entry.id,
+                        isSelected: store.selectedUnderway == nil && store.selectedEvent?.id == entry.id,
                         answer: store.answered[entry.feedbackKey],
                         blocked: store.authError != nil
                     )
@@ -1289,7 +1300,8 @@ private struct ActivitySidebarList: View {
             if !store.folded.contains(.underway) {
                 let all = store.unfurled.contains(.underway)
                 ForEach(all ? rows : Array(rows.prefix(ActivitySection.shown))) { session in
-                    UnderwayRow(session: session)
+                    UnderwayRow(session: session, isSelected: store.selectedUnderway?.key == session.key)
+                        .onTapGesture { store.choose(session) }
                 }
                 showAll(.underway, count: rows.count)
             }
@@ -1345,6 +1357,7 @@ private struct ActivitySidebarList: View {
 /// A session not yet judged, in a line: what it is, and where it is.
 private struct UnderwayRow: View {
     let session: UnderwaySession
+    let isSelected: Bool
 
     var body: some View {
         let name = (session.entry as NSString).lastPathComponent
@@ -1364,6 +1377,9 @@ private struct UnderwayRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
+        .background(isSelected ? Theme.selection : Color.clear)
+        .cornerRadius(6)
+        .contentShape(Rectangle())
         .help(session.entry)
     }
 }
@@ -1638,7 +1654,9 @@ private struct ActivityDetailStage: View {
     @ObservedObject var store: TangentStore
 
     var body: some View {
-        if let entry = store.selectedEvent {
+        if let session = store.selectedUnderway {
+            SessionStage(store: store, model: store.session, chosen: session)
+        } else if let entry = store.selectedEvent {
             IncidentBriefView(store: store, entry: entry)
         } else {
             QuietEmptyStage(store: store)

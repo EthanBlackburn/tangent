@@ -54,6 +54,11 @@ struct AlertItem {
 /// gathered, or with the judge.
 struct UnderwaySession: Identifiable, Equatable {
     let id: String
+    /// The session and the window of it: what `tangent session` is asked for.
+    let sid: String
+    let window: String
+    /// The same while it is gathered and while it is with the judge.
+    var key: String { "\(sid)|\(window)" }
     /// `grouping` or `judging`.
     let stage: String
     let entry: String
@@ -66,6 +71,8 @@ struct UnderwaySession: Identifiable, Equatable {
         let window = of["window"] as? String ?? ""
         return UnderwaySession(
             id: "\(stage)|\(sid)|\(window)",
+            sid: sid,
+            window: window,
             stage: stage,
             entry: of["entry"] as? String ?? "",
             events: of["events"] as? Int ?? 0,
