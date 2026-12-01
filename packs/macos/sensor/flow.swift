@@ -191,15 +191,35 @@ struct ActivityFlow {
     /// Sessions in progress, the ones not named among them.
     let underwayCount: Int
 
+    /// Where each flagged session with an alert ended up, by its key. A
+    /// session judged in parts can have several alerts and a review of
+    /// each, and is still one session, in one group: the gravest of what
+    /// was made of it.
+    private let outcome: [String: FlowGroup]
+
+    /// The kinds of entry a group's sessions are listed by, the gravest
+    /// group first.
+    private static let kinds: [(group: FlowGroup, kinds: Set<FlaggedKind>)] = [
+        (.alerts, [.malicious, .unresolved]),
+        (.reviewing, [.reviewing]),
+        (.errored, [.failed, .unreviewed]),
+        (.cleared, [.benign]),
+    ]
+
     init(judged: [JudgedSession], events: [FlaggedEntry], status: WatchStatus?, since: Date) {
         self.judged = judged
-        entries = events.filter { ISO8601DateFormatter.flexible($0.ts).map { $0 >= since } ?? false }
+        let entries = events.filter { ISO8601DateFormatter.flexible($0.ts).map { $0 >= since } ?? false }
+        self.entries = entries
+        var outcome: [String: FlowGroup] = [:]
+        // the gravest last, so that it is what a session is left with
+        for (group, kinds) in Self.kinds.reversed() {
+            for entry in entries where kinds.contains(entry.kind) { outcome[entry.sessionKey] = group }
+        }
+        self.outcome = outcome
         let alive = status?.isAlive ?? false
         underway = alive ? (status?.underway ?? []) : []
         underwayCount = alive ? (status?.grouping ?? 0) + (status?.judging ?? 0) : 0
     }
-
-    func entries(_ kinds: Set<FlaggedKind>) -> [FlaggedEntry] { entries.filter { kinds.contains($0.kind) } }
 
     func sessions(in group: FlowGroup) -> [JudgedSession] {
         switch group {
@@ -213,13 +233,16 @@ struct ActivityFlow {
         }
     }
 
+    /// A group's sessions, each by its newest entry of the group's kind:
+    /// one row a session, so that the groups add up to the flagged.
     func entries(in group: FlowGroup) -> [FlaggedEntry] {
-        switch group {
-        case .alerts: return entries([.malicious, .unresolved])
-        case .errored: return entries([.failed, .unreviewed])
-        case .reviewing: return entries([.reviewing])
-        case .cleared: return entries([.benign])
-        default: return []
+        guard let kinds = Self.kinds.first(where: { $0.group == group })?.kinds else { return [] }
+        var listed = Set<String>()
+        return entries.filter { entry in
+            guard kinds.contains(entry.kind) else { return false }
+            // an entry that names no session is its own
+            if entry.sessionKey.isEmpty || entry.sessionKey == "|" { return true }
+            return outcome[entry.sessionKey] == group && listed.insert(entry.sessionKey).inserted
         }
     }
 
