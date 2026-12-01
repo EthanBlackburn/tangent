@@ -663,6 +663,14 @@ final class TangentStore: ObservableObject {
     @Published var status: WatchStatus?
     @Published var choices: [ModelChoice] = []
     @Published var answered: [String: String] = [:]
+    /// The errored entries a person has opened: an error has nothing to
+    /// answer, and is done with once it has been read. Kept between runs.
+    @Published private(set) var seenErrors: Set<String> = Set(
+        UserDefaults.standard.stringArray(forKey: TangentStore.seenErrorsKey) ?? []
+    )
+    private static let seenErrorsKey = "seenErrors"
+    /// As many are kept as could still be in the list.
+    private static let seenErrorsKept = 500
     @Published var events: [FlaggedEntry] = [] {
         didSet { drill.saw(events) }
     }
@@ -721,7 +729,9 @@ final class TangentStore: ObservableObject {
     }
 
     var unreviewedAlertCount: Int {
-        events.filter { $0.kind.isAlert && $0.drill.isEmpty && answered[$0.feedbackKey] == nil }.count
+        events.filter {
+            $0.kind.isAlert && $0.drill.isEmpty && answered[$0.feedbackKey] == nil && !seenErrors.contains($0.id)
+        }.count
     }
 
     /// Which part of the list an entry is in: one a person has answered
@@ -732,7 +742,7 @@ final class TangentStore: ObservableObject {
         if !entry.drill.isEmpty && entry.kind != .reviewing { return .done }
         switch entry.kind {
         case .malicious, .unresolved: return .alerts
-        case .failed, .unreviewed: return .errored
+        case .failed, .unreviewed: return seenErrors.contains(entry.id) ? .done : .errored
         case .reviewing: return .inReview
         case .benign: return .done
         }
@@ -786,6 +796,26 @@ final class TangentStore: ObservableObject {
     func choose(_ entry: FlaggedEntry) {
         if selectedEventId != entry.id { selectedEventId = entry.id }
         selectedSessionKey = entry.sessionKey.isEmpty || entry.sessionKey == "|" ? nil : entry.sessionKey
+    }
+
+    /// Shows the entry a person clicked. An errored one is done with by
+    /// that; one shown for being first in the list, or kept shown as the
+    /// list is read again, is not.
+    func open(_ entry: FlaggedEntry) {
+        if section(of: entry) == .errored { see(entry) }
+        choose(entry)
+    }
+
+    /// An errored entry that has been opened is done with: it leaves
+    /// Errored and the tab's count, and is listed under Done.
+    private func see(_ entry: FlaggedEntry) {
+        seenErrors.insert(entry.id)
+        // those no longer in the list are let go once there are too many
+        if seenErrors.count > TangentStore.seenErrorsKept {
+            seenErrors.formIntersection(events.map(\.id))
+            seenErrors.insert(entry.id)
+        }
+        UserDefaults.standard.set(Array(seenErrors), forKey: TangentStore.seenErrorsKey)
     }
 
     func reloadHistory() {
@@ -1239,7 +1269,7 @@ private struct ActivitySidebarList: View {
                         answer: store.answered[entry.feedbackKey],
                         blocked: store.authError != nil
                     )
-                    .onTapGesture { store.choose(entry) }
+                    .onTapGesture { store.open(entry) }
                 }
                 showAll(section, count: rows.count)
             }
