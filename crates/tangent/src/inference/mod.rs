@@ -184,6 +184,27 @@ impl InferenceNode {
         reply
     }
 
+    /// Asks the node's model one short thing, to find whether it answers:
+    /// with the node's `max_tokens`, `temperature` and `extra`, so that it
+    /// is a request the model takes as it takes the node's own, and with
+    /// no prompt and no records.
+    pub async fn check(&self) -> Result<()> {
+        let ask = chat_message(&json!({"role": "user", "text": "Reply with the one word: ok"}))?;
+        let mut request =
+            CompletionRequest::new(ask).max_tokens(u64::from(self.cfg.max_tokens));
+        if let Some(t) = self.cfg.temperature {
+            request = request.temperature(t);
+        }
+        if !self.cfg.extra.is_empty() {
+            request = request.additional_params(Value::Object(self.cfg.extra.clone()));
+        }
+        let _place = self.model.turn().await;
+        if self.model.stop().finishing() {
+            bail!("tangent is stopping: the check was not sent");
+        }
+        self.model.check(&self.name, request).await
+    }
+
     /// One turn of [`Self::chat`], its request read.
     async fn turn(&self, request: Value) -> Result<String> {
         let said = request
@@ -918,6 +939,41 @@ pub fn nodes(
         nodes.insert(Arc::clone(name), Arc::new(node));
     }
     Ok(Arc::new(nodes))
+}
+
+/// What is logged once every model has answered its check.
+pub const CHECKED: &str = "every model answered its check";
+
+/// Asks each model once whether it answers, as a run starts
+/// ([`InferenceNode::check`]): a model two nodes name is asked by the first
+/// of them. One that does not answer is logged, and is down where it was
+/// not reached.
+pub async fn check(nodes: &Nodes) {
+    let mut asked: Vec<&Arc<InferenceNode>> = nodes.values().collect();
+    asked.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut models = std::collections::HashSet::new();
+    asked.retain(|node| models.insert(Arc::clone(&node.model.name)));
+    if asked.is_empty() {
+        return;
+    }
+    let answers =
+        futures::future::join_all(asked.iter().map(|node| async move { node.check().await })).await;
+    let mut all = true;
+    for (node, answer) in asked.iter().zip(answers) {
+        if let Err(e) = answer {
+            all = false;
+            // one that is down has said so, and why
+            if !node.down() {
+                tracing::warn!(
+                    node = %node.name, model = %node.model.name,
+                    "the model did not answer its check: {e:#}"
+                );
+            }
+        }
+    }
+    if all {
+        tracing::info!("{CHECKED}");
+    }
 }
 
 pub fn lookup<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
@@ -1938,6 +1994,33 @@ mod tests {
             !out[0]["judge"]["error"].as_str().unwrap().is_empty(),
             "{out:?}"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The check a run sends each model as it starts is one request with
+    /// no record in it. A model that answers it is not down, and one that
+    /// is not reached is down at once, with no request sent again.
+    #[tokio::test]
+    async fn a_model_is_asked_once_whether_it_answers() {
+        let (url, seen) = stub::model().await;
+        let dir = stub::dir("check");
+        let mut cfg = stub::config(&url);
+        cfg.model.retries = 6;
+        let nodes = cfg.clone().nodes("judge", &dir).unwrap();
+        check(&nodes).await;
+        assert!(!nodes["judge"].down());
+        let asked = seen.lock().await.clone();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(asked[0].contains("Reply with the one word: ok"), "{asked:?}");
+
+        // Nothing listens on port 1.
+        cfg.model.url = Some("http://127.0.0.1:1/v1".to_string());
+        let nodes = cfg.nodes("judge", &dir).unwrap();
+        let began = std::time::Instant::now();
+        check(&nodes).await;
+        assert!(nodes["judge"].down());
+        // six tries would wait a second, then two, then four
+        assert!(began.elapsed() < std::time::Duration::from_secs(1));
         let _ = std::fs::remove_dir_all(dir);
     }
 
