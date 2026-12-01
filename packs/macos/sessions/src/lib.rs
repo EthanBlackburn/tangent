@@ -30,7 +30,9 @@ use tangent::logs::enrichment::lookup;
 use tangent::logs::log::{Logview, Scalar};
 use tangent::logs::state;
 
+mod baseline;
 mod summary;
+use baseline::*;
 use summary::*;
 
 struct Component;
@@ -571,7 +573,20 @@ impl Guest for Component {
             if rec["programs"].as_array().is_some_and(Vec::is_empty) {
                 continue;
             }
-            for part in parts(rec) {
+            // A window whose every program did exactly what has been passed
+            // before is not judged again. Any other waits with its texts for
+            // the verdict, which macos_verdicts keeps with each of them.
+            let (texts, every) = tuples(&rs);
+            if every && texts.iter().all(|t| passed(t)) {
+                continue;
+            }
+            let waiting = pending_key(&rec);
+            let parts = parts(rec);
+            let keyed: Map<String, Value> =
+                texts.iter().map(|t| (cleared_key(t), json!(t))).collect();
+            let kept = json!({"whole": every && parts.len() == 1, "texts": keyed}).to_string();
+            let _ = state::set(&waiting, &Scalar::Str(kept), Some(ASKED_TTL_MS));
+            for part in parts {
                 serde_json::to_writer(&mut out, &part).map_err(|e| e.to_string())?;
                 out.push(b'\n');
             }

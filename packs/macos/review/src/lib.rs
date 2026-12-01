@@ -1002,6 +1002,35 @@ fn reviewed_mark(record: &Value) -> Option<Value> {
     Some(json!({"at": record["ts"], "verdict": verdict}))
 }
 
+/// The review's verdict, kept with each thing the session's programs did in
+/// the summaries the judge marked (macos_verdicts leaves them waiting under
+/// the session): `benign` makes them known, and a window that holds nothing
+/// else is not judged again; `malicious` makes them never known, whatever
+/// the judge says of them later. A review that reached neither changes
+/// nothing, and they wait for the next.
+fn known(record: &Value) {
+    let Some(verdict @ ("benign" | "malicious")) =
+        record.pointer("/review/verdict").and_then(Value::as_str)
+    else {
+        return;
+    };
+    let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
+    let alerted = format!(
+        "baseline:alerted:{}:{}",
+        at("/session/id"),
+        at("/session/entry")
+    );
+    let Ok(Some(Scalar::Str(v))) = state::get(&alerted) else {
+        return;
+    };
+    let _ = state::del(&alerted);
+    let texts: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+    for (key, text) in texts.as_object().into_iter().flatten() {
+        let entry = json!({"text": text, "verdict": verdict}).to_string();
+        let _ = state::set(key, &Scalar::Str(entry), None);
+    }
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -1038,6 +1067,7 @@ impl Guest for Component {
                     Some(REVIEWED_TTL_MS),
                 );
             }
+            known(&record);
             out.extend(record.to_string().into_bytes());
             out.push(b'\n');
         }

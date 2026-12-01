@@ -100,6 +100,70 @@ fn told(story: Value, rec: &Value) -> Option<(Value, bool)> {
     Some((json!({"so_far": so_far, "alerted": alerted}), tell))
 }
 
+/// A text passed by the judge, kept as passed unless it has an entry
+/// already: the judge makes a text known and never changes what is kept
+/// for one. Only a review does that.
+fn keep(key: &str, text: &Value) {
+    if let Ok(Some(Scalar::Str(v))) = state::get(key) {
+        let kept: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+        if kept["text"] == *text {
+            return;
+        }
+    }
+    let entry = json!({"text": text, "verdict": "pass"}).to_string();
+    let _ = state::set(key, &Scalar::Str(entry), None);
+}
+
+/// What a summary's programs did, as `macos_sessions` left it waiting for
+/// this verdict. A `pass` on a whole summary makes each text known, and a
+/// later window that holds nothing else is not judged again. A `look` or a
+/// `flag` changes nothing kept: its texts wait under the session for the
+/// reviewer, whose verdict is the one that makes a known text unknown, or
+/// an unknown one known (macos_review). Nothing here has a lifetime: what a
+/// program did does not become less known with time.
+fn known(rec: &Value) {
+    let at = |p: &str| rec.pointer(p).and_then(Value::as_str).unwrap_or("?");
+    let waiting = format!(
+        "baseline:pending:{}:{}:{}",
+        at("/session/id"),
+        at("/session/entry"),
+        at("/session/from")
+    );
+    let Ok(Some(Scalar::Str(v))) = state::get(&waiting) else {
+        return;
+    };
+    let kept: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
+    let Some(texts) = kept["texts"].as_object() else {
+        return;
+    };
+    // A pass makes them known only when it was on everything the window
+    // held: not on one part of a summary judged in parts, and not on a
+    // window with a program that is never known, whose pass was of both.
+    let whole = kept["whole"] == true;
+    let verdict = at("/judge/warrants_investigation");
+    if verdict == "pass" && whole {
+        texts.iter().for_each(|(k, t)| keep(k, t));
+    }
+    if matches!(verdict, "look" | "flag") {
+        let alerted = format!(
+            "baseline:alerted:{}:{}",
+            at("/session/id"),
+            at("/session/entry")
+        );
+        let mut all = match state::get(&alerted) {
+            Ok(Some(Scalar::Str(v))) => serde_json::from_str(&v).unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        if !all.is_object() {
+            all = json!({});
+        }
+        if let Some(m) = all.as_object_mut() {
+            m.extend(texts.clone());
+        }
+        let _ = state::set(&alerted, &Scalar::Str(all.to_string()), Some(TTL_MS));
+    }
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -132,6 +196,7 @@ impl Guest for Component {
                     Ok(Some(Scalar::Str(v))) => serde_json::from_str(&v).unwrap_or(Value::Null),
                     _ => Value::Null,
                 };
+                known(&rec);
                 if let Some((next, tell)) = told(story, &rec) {
                     if let Ok(v) = serde_json::to_string(&next) {
                         let _ = state::set(&k, &Scalar::Str(v), Some(TTL_MS));
