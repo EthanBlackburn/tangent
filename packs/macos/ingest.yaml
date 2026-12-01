@@ -16,8 +16,9 @@ runtime:
   # The plugin builds the process tree from fork, exec and exit, in order.
   # The workers take a source's batches in turn, so with more than one a
   # process's fork and its exec could race: one worker keeps them in order.
-  # It is the whole pipeline's, the judge's workers too, so the model gets one
-  # request at a time.
+  # The sessions are summed up and judged on plugin macos_sessions' own
+  # workers, as many as the judge's `concurrency`: that is how many sessions
+  # the judge is asked about at once.
   workers: 1
 plugins:
   macos:

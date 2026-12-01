@@ -200,7 +200,7 @@ impl DagRuntime {
         let mut groups = Vec::new();
         let mut groupers = std::collections::HashMap::new();
         for (name, p) in cfg.plugins.iter().filter(|(_, p)| !p.group_by.is_empty()) {
-            let workers = p.workers.unwrap_or(workers);
+            let workers = group_workers(&cfg, name);
             let (engines, components) = load(
                 &cfg,
                 &plugins,
@@ -688,6 +688,31 @@ fn load(
 
 /// What writes state besides the plugins: a grouped plugin's history, and
 /// the cursors of the sources that poll an API.
+/// How many groups grouped plugin `name` is given at once: its `workers`;
+/// or, where its groups go on to a model, as many as the model takes
+/// requests at once (its `concurrency`, the most of them where they go on
+/// to several); or `runtime.workers`.
+///
+/// A plugin's worker carries each group on to the model and waits for the
+/// answer. With fewer workers than the model's `concurrency`, the model is
+/// never asked that many at once, whatever its `concurrency` says.
+fn group_workers(cfg: &Config, name: &str) -> usize {
+    let Some(plugin) = cfg.plugins.get(name) else {
+        return cfg.runtime.workers;
+    };
+    let asked_at_once = cfg
+        .inference
+        .values()
+        .filter(|node| node.inputs.iter().any(|input| &**input == name))
+        .filter_map(|node| cfg.models.get(&node.model))
+        .map(|model| model.concurrency.max(1))
+        .max();
+    plugin
+        .workers
+        .or(asked_at_once)
+        .unwrap_or(cfg.runtime.workers)
+}
+
 fn state_writer(cfg: &Config) -> Option<String> {
     if let Some((name, _)) = cfg
         .plugins
@@ -1413,5 +1438,37 @@ sinks:
             state_writer(&cfg(history)).as_deref(),
             Some("plugin r's history")
         );
+    }
+
+    /// A grouped plugin whose groups go on to a model has as many workers
+    /// as the model takes requests at once, so that `concurrency` is how
+    /// many the model is asked at once. Its own `workers` is what it says,
+    /// and one that feeds no model has the pipeline's.
+    #[test]
+    fn a_grouped_plugin_before_a_model_has_the_model_s_concurrency_in_workers() {
+        let cfg = |workers: &str| -> Config {
+            let yaml = r#"
+runtime:
+  workers: 1
+plugins:
+  sessions:
+    module_type: rust
+    group_by: [id]
+    WORKERS
+  alone:
+    module_type: rust
+    group_by: [id]
+models:
+  judge: { type: openai, url: "http://127.0.0.1:1/v1", model: m, concurrency: 16 }
+  small: { type: openai, url: "http://127.0.0.1:1/v1", model: m, concurrency: 3 }
+inference:
+  judge: { inputs: [sessions], model: judge, prompt_file: judge.md }
+  second: { inputs: [sessions], model: small, prompt_file: judge.md }
+"#;
+            serde_yaml::from_str(&yaml.replace("    WORKERS\n", workers)).unwrap()
+        };
+        assert_eq!(group_workers(&cfg(""), "sessions"), 16);
+        assert_eq!(group_workers(&cfg("    workers: 2\n"), "sessions"), 2);
+        assert_eq!(group_workers(&cfg(""), "alone"), 1);
     }
 }

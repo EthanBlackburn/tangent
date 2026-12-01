@@ -185,7 +185,7 @@ enrichment_tables:
   networks: { type: cidr, path: data/networks.csv }
 
 runtime:
-  workers: 1                     # one worker keeps a process's events in order, which the judge's account of a session rests on
+  workers: 1                     # one worker keeps a process's events in order; the sessions are judged on plugin macos_sessions' own workers, as many as the judge's `concurrency`
   state:                         # where the judge's account of each session is kept
     backend: sqlite
     path: state.sqlite

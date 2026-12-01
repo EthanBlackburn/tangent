@@ -57,7 +57,7 @@ struct Models {
 /// served.
 const JUDGE_LIMITS: &str = "    timeout_ms: 90000
     retries: 6
-    concurrency: 16              # the one worker sends a session's request at a time; one split in parts goes together
+    concurrency: 16              # sessions with the judge at once: plugin macos_sessions has as many workers
 ";
 const REVIEWER_LIMITS: &str = "    timeout_ms: 120000           # two minutes a try,
     retries: 2                   # three tries, then the review is an error and the alert stands
@@ -578,6 +578,11 @@ mod tests {
                 cfg.plugins["macos_review"].workers,
                 Some(4),
                 "{provider:?}: a review each of the reviewer's requests at once"
+            );
+            assert_eq!(
+                cfg.plugins["macos_sessions"].workers,
+                None,
+                "{provider:?}: as many as the judge's `concurrency`, which the runtime reads"
             );
             assert!(
                 cfg.inference["judge"].max_tokens >= 1200,
