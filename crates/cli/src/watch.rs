@@ -651,6 +651,8 @@ async fn start(pipeline: Pipeline) -> Result<()> {
         status.set_error(&format!("{e:#}"));
         return Err(e);
     }
+    // what the enrichment tables read: an address's country and owner
+    crate::tables::fetch(&dir.join("data")).await;
     if pipeline.server == Server::Ollama {
         let root = local::root()?;
         let missing = local::missing(&root);

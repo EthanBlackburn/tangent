@@ -21,6 +21,7 @@ mod service;
 mod simulate;
 mod state;
 mod status;
+mod tables;
 mod trust;
 mod test;
 mod watch;
