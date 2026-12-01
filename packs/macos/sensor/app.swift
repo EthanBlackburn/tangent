@@ -747,6 +747,9 @@ final class TangentStore: ObservableObject {
     /// unasked. Nothing is watched until one is picked, here.
     var needsModel: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
     var needsFda: Bool { status?.needsFda ?? false }
+    /// Tangent's jobs are registered and macOS has not been told they may
+    /// run: its switch under Login Items is off. Nothing starts until it is on.
+    @Published var needsApproval = false
     /// What is wrong with a running watch's models apart from their
     /// credentials: the judge's is down, or is not keeping up.
     var modelsTrouble: (short: String, why: String)? { isAlive ? status?.modelsTrouble : nil }
@@ -1206,7 +1209,7 @@ private struct SidebarColumn: View {
 
     private var statusColor: Color {
         if store.busyAction != nil { return Theme.amber }
-        if store.needsFda || store.authError != nil { return Theme.amber }
+        if store.needsApproval || store.needsFda || store.authError != nil { return Theme.amber }
         if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
         if store.needsModel { return Theme.amber }
@@ -1215,6 +1218,7 @@ private struct SidebarColumn: View {
 
     private var statusWord: String {
         if let busy = store.busyAction { return busy }
+        if store.needsApproval { return "Needs approval" }
         if store.needsFda { return "Needs access" }
         if let err = store.authError { return AuthProblem(err).short }
         if let trouble = store.trouble { return trouble.short }
@@ -1637,6 +1641,18 @@ private struct ActionBannerStrip: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.needsApproval {
+                bannerRow(
+                    icon: "switch.2",
+                    tint: Theme.amber,
+                    title: "Allow Tangent in the background",
+                    detail: "Turn Tangent on in System Settings, under Login Items.",
+                    buttonTitle: "Open Settings"
+                ) {
+                    openLoginItems()
+                }
+            }
+
             if store.needsFda {
                 bannerRow(
                     icon: "lock.shield.fill",

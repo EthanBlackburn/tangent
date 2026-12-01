@@ -553,6 +553,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         answered = loadAnsweredAlerts(in: watchDir)
         store.status = currentStatus
         store.answered = answered
+        let waits = jobsWaitForApproval()
+        if store.needsApproval != waits { store.needsApproval = waits }
         if windowController?.window?.isVisible == true {
             store.reloadHistory()
         }

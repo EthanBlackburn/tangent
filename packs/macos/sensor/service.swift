@@ -42,6 +42,17 @@ private func printStatus() {
     print(String(decoding: data, as: UTF8.self))
 }
 
+/// Whether a job waits for its switch in System Settings: registered, and
+/// not allowed to run until the person turns Tangent on under Login Items.
+func jobsWaitForApproval() -> Bool {
+    jobs.contains { $0.service.status == .requiresApproval }
+}
+
+/// Opens System Settings where that switch is.
+func openLoginItems() {
+    SMAppService.openSystemSettingsLoginItems()
+}
+
 /// Entrypoint for `tangent-sensor service`.
 func runService() -> Never {
     let args = Array(CommandLine.arguments.dropFirst(2))
