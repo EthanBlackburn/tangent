@@ -345,6 +345,15 @@ func relativeTime(_ rfc3339: String) -> String {
 // MARK: menu bar controller
 
 private let openWindowNotification = Notification.Name("com.ethanblackburn.tangent.openWindow")
+/// Posted by the menu bar launchd runs when another already is: that one
+/// ends, and launchd's takes its place.
+private let giveWayNotification = Notification.Name("com.ethanblackburn.tangent.giveWay")
+/// The job `tangent up` gives launchd for the menu bar, as launchd names it
+/// to the process it starts.
+private let menuBarJob = "com.ethanblackburn.tangent.app"
+/// Left in the watch's directory by a menu bar that gave way with its
+/// window open, for the one that takes its place to open its own.
+private let windowWasOpen = "menubar.window-open"
 
 private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     let watchDir: String
@@ -414,6 +423,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             name: openWindowNotification,
             object: nil
         )
+        // launchd's own menu bar takes over from one started by hand
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(giveWay),
+            name: giveWayNotification,
+            object: nil
+        )
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
@@ -456,6 +472,16 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
 
     /// The app was opened while this runs, by its icon or by a `tangent up`
     /// that chose no model: where none is chosen yet, that is to choose one.
+    /// Ends this menu bar for launchd's, which waits for its lock. A window
+    /// that is open is said to be, so that the person does not lose it.
+    @objc private func giveWay() {
+        if windowController?.window?.isVisible == true {
+            let mark = (store.watchDir as NSString).appendingPathComponent(windowWasOpen)
+            FileManager.default.createFile(atPath: mark, contents: nil)
+        }
+        NSApp.terminate(nil)
+    }
+
     @objc private func openedAgain() {
         if store.needsModel { store.selectedTab = .models }
         openMainWindow()
@@ -1071,6 +1097,27 @@ private func acquireMenuBarLock(in dir: String) -> Bool {
     return true
 }
 
+/// Takes the lock from the menu bar that holds it, for the one launchd
+/// runs: asks that one to give way, and waits until it has. One too old to
+/// be asked is waited for all the same, until it is quit.
+///
+/// launchd keeps its job alive, so a menu bar of its own that ended because
+/// another was running was started again five seconds on, for as long as
+/// the other ran: a process every five seconds, each a session to judge.
+private func takeMenuBarLock(in dir: String) {
+    let lockPath = (dir as NSString).appendingPathComponent("menubar.lock")
+    let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, 0o600)
+    guard fd >= 0 else { return }
+    DistributedNotificationCenter.default().postNotificationName(
+        giveWayNotification,
+        object: nil,
+        userInfo: nil,
+        deliverImmediately: true
+    )
+    while flock(fd, LOCK_EX) != 0 && errno == EINTR {}
+    menuBarLockFd = fd
+}
+
 private var retainedMenuController: MenuBarController?
 
 /// Attaches the menu bar controller to an already-running `NSApplication`
@@ -1119,17 +1166,27 @@ func runMenuBar() -> Never {
         }
     }
 
-    guard acquireMenuBarLock(in: watchDir) else {
-        // Another menu bar instance is already running.
-        if openWindow {
-            DistributedNotificationCenter.default().postNotificationName(
-                openWindowNotification,
-                object: nil,
-                userInfo: nil,
-                deliverImmediately: true
-            )
+    if !acquireMenuBarLock(in: watchDir) {
+        // Another menu bar instance is already running. launchd's takes its
+        // place; any other leaves it be.
+        guard ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == menuBarJob else {
+            if openWindow {
+                DistributedNotificationCenter.default().postNotificationName(
+                    openWindowNotification,
+                    object: nil,
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+            }
+            exit(0)
         }
-        exit(0)
+        takeMenuBarLock(in: watchDir)
+    }
+    // the one before it gave way with its window open
+    let mark = (watchDir as NSString).appendingPathComponent(windowWasOpen)
+    if FileManager.default.fileExists(atPath: mark) {
+        try? FileManager.default.removeItem(atPath: mark)
+        openWindow = true
     }
 
     let app = NSApplication.shared
