@@ -143,7 +143,9 @@ sinks:
 # Files beside this one, none shipped. Without one, its facts are left out,
 # with a warning. profile.yaml is your company, what no log says:
 # https://github.com/EthanBlackburn/tangent/blob/main/packs/README.md#the-profile
-# The data/ files name each address's country, owner, hosting, Tor and VPN:
+# The data/ files name each address's country, owner, hosting, Tor and VPN.
+# `tangent watch cloud` fetches them when it starts, and again each week; for
+# a config of your own, examples/enrich/setup.sh does:
 # https://github.com/EthanBlackburn/tangent/blob/main/examples/enrich/README.md#data
 enrichment_tables:
   profile: { type: document, path: profile.yaml }

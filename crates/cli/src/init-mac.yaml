@@ -175,8 +175,8 @@ sinks:
 
 # Files beside this one. profiles.yaml is written with it: what each known
 # program is expected to read, start and connect to; add your own. The data/
-# files name each address's country and owner, and are not shipped; without
-# them a connection's owner is left out, with a warning:
+# files name each address's country and owner: tangent fetches them when the
+# watch starts, and again each week. Where they come from:
 # https://github.com/EthanBlackburn/tangent/blob/main/examples/enrich/README.md#data
 enrichment_tables:
   programs: { type: document, path: profiles.yaml }
