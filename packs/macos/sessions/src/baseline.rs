@@ -33,7 +33,28 @@ pub fn runs_code(path: &str) -> bool {
 /// signature is a name its author chose), is a script (its interpreter's
 /// identity is not the script's), is an interpreter or a shell however
 /// started, or was run from a scratch directory. A connection that names no
-/// host is its address: who owns the network is not who answers on it.
+/// host is its address, or its network when that is one of [`OWN_NETWORKS`].
+/// Networks whose every address is their owner's own service, by AS
+/// number: Apple's two. A connection to one with no host name is the
+/// network, since Apple answers on each of its addresses and they change by
+/// the hour. No other is here: on a network that hosts what its customers
+/// put there (a cloud's, a CDN's, Google's), who owns the address is not who
+/// answers on it, and one address passed says nothing of the next.
+const OWN_NETWORKS: [u64; 2] = [714, 6185];
+
+/// The network of a connection that names no host, when it is one of
+/// [`OWN_NETWORKS`] and the address is on no list of hosting, VPN or Tor
+/// ranges.
+fn network(r: &Value) -> Option<String> {
+    if s(r, "/connect/host").is_some() {
+        return None;
+    }
+    let ip = r.pointer("/_facts/ips/connect.dst")?;
+    let asn = ip["asn"].as_u64().filter(|a| OWN_NETWORKS.contains(a))?;
+    let listed = ip.get("hosting").is_some() || ip["vpn"] == true || ip["tor"] == true;
+    (!listed).then(|| format!("AS{asn}"))
+}
+
 pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
     let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut every = true;
@@ -75,9 +96,13 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
             did.insert(format!("started\x1f{c}"));
         }
         if event == "connect" {
+            let network = network(r);
             did.insert(format!(
-                "to\x1f{}\x1f{}\x1f{}",
-                s(r, "/connect/host")
+                "{}\x1f{}\x1f{}\x1f{}",
+                if network.is_some() { "net" } else { "to" },
+                network
+                    .as_deref()
+                    .or(s(r, "/connect/host"))
                     .or(s(r, "/connect/dst"))
                     .unwrap_or("?"),
                 r.pointer("/connect/port").unwrap_or(&Value::Null),
@@ -230,6 +255,55 @@ mod tests {
             )
         };
         assert_ne!(tuples(&[at("192.0.2.1")]), tuples(&[at("192.0.2.2")]));
+    }
+
+    /// On Apple's own networks a connection with no host name is the
+    /// network. One that names a host is the host, and an address a list
+    /// has as hosting is itself.
+    #[test]
+    fn an_address_on_apple_s_network_is_the_network() {
+        let at = |dst: &str, connect: Value, ip: Value| {
+            let mut c = json!({"dst": dst, "port": 443, "proto": "quic"});
+            c.as_object_mut()
+                .unwrap()
+                .extend(connect.as_object().unwrap().clone());
+            did(
+                "connect",
+                json!({"connect": c, "_facts": {"ips": {"connect.dst": ip}}}),
+            )
+        };
+        let apple = json!({"asn": 714, "org": "Apple Inc."});
+        let one = tuples(&[at("192.0.2.1", json!({}), apple.clone())]);
+        assert!(one.0[0].contains("net\x1fAS714\x1f443"));
+        assert_eq!(one, tuples(&[at("192.0.2.2", json!({}), apple.clone())]));
+        for (what, other) in [
+            (
+                "another of Apple's networks",
+                at("192.0.2.2", json!({}), json!({"asn": 6185})),
+            ),
+            (
+                "a named host",
+                at("192.0.2.2", json!({"host": "example.com"}), apple.clone()),
+            ),
+            (
+                "a hosting range",
+                at(
+                    "192.0.2.2",
+                    json!({}),
+                    json!({"asn": 714, "hosting": "datacenter"}),
+                ),
+            ),
+            (
+                "another owner",
+                at("192.0.2.2", json!({}), json!({"asn": 15169})),
+            ),
+        ] {
+            let other = tuples(&[other]);
+            assert_ne!(one, other, "{what}");
+            if what != "another of Apple's networks" {
+                assert!(!other.0[0].contains("net\x1f"), "{what}");
+            }
+        }
     }
 
     /// A script, an interpreter, a shell, a program its author signed for
