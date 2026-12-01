@@ -234,7 +234,7 @@ const ARROW = '<path d="M3 1.5v16l4.3-3.9 2.7 6.3 2.6-1.1-2.7-6.2h5.9z" fill="#0
 function pointer(t) {
   const el = $('cursor'), ring = $('ring');
   const first = POINTER[0][0];
-  el.style.display = t >= first ? '' : 'none';
+  el.style.display = t >= first && t < END ? '' : 'none';
   let x = POINTER[0][1], y = POINTER[0][2];
   for (let i = 1; i < POINTER.length; i++) {
     const [t1, x1, y1] = POINTER[i], [t0, x0, y0] = POINTER[i - 1];
@@ -286,6 +286,8 @@ function render(t) {
   $('stage').style.opacity = Math.min(out(t / 0.3), 1 - out((t - DURATION + 0.3) / 0.3)).toFixed(3);
 }
 
+// render.mjs asks how long it is
+window.DURATION = DURATION;
 const held = new URLSearchParams(location.search).get('t');
 if (held !== null) render(Number(held));
 else {

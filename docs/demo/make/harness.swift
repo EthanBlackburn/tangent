@@ -87,4 +87,5 @@ for raw in hSteps.split(separator: "\n") {
     }
     hWait(0.05)
 }
+try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + "tangent-demo-status-\(getpid())")
 exit(0)
