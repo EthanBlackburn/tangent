@@ -616,16 +616,24 @@ fn parquet_files(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Counts the records of `lake` (a `rolling_file` sink's directory, with
-/// `logs` and `wal` in it) from `from` on, into `tally`.
+/// Hands `each` every record of `lake` (a `rolling_file` sink's directory,
+/// with `logs` and `wal` in it) from `from` on that `wanted` keeps. `also`
+/// is more for the Parquet files' `WHERE`, which `wanted` holds as well.
 ///
 /// The lines not yet in a Parquet file are read first and the files listed
 /// after, and a line's file that has arrived among them by then is read
-/// there instead: so a record is counted once, in whichever it is found.
-pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
+/// there instead: so a record is handed over once, from whichever it is
+/// found in.
+pub async fn records(
+    lake: &Path,
+    from: &str,
+    also: &str,
+    wanted: impl Fn(&Value) -> bool,
+    mut each: impl FnMut(Value),
+) -> Result<()> {
     let within = |record: &Value| {
         let ts = record["ts"].as_str();
-        ts.is_some_and(|ts| second(ts) >= second(from))
+        ts.is_some_and(|ts| second(ts) >= second(from)) && wanted(record)
     };
     let unsealed = tangent_runtime::sinks::wal::unsealed_lines(&lake.join("wal"));
     let mut files = Vec::new();
@@ -641,11 +649,11 @@ pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
         // a line still being written is not a record yet
         let records = lines.lines().filter_map(|l| serde_json::from_str(l).ok());
         for record in records.filter(within) {
-            tally.add(&record);
+            each(record);
         }
     }
     if files.is_empty() {
-        return Ok(tally);
+        return Ok(());
     }
     let rows = query::run(&query::Query {
         tables: files
@@ -654,7 +662,7 @@ pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
             .collect(),
         views: Vec::new(),
         sql: format!(
-            "SELECT record FROM lake WHERE ts >= to_timestamp('{}')",
+            "SELECT record FROM lake WHERE ts >= to_timestamp('{}'){also}",
             // only its digits and separators, whatever was asked for
             from.replace(
                 |c: char| !(c.is_ascii_alphanumeric() || "-:.".contains(c)),
@@ -670,10 +678,16 @@ pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
     for row in rows.lines() {
         let row: Value = serde_json::from_str(row)?;
         let record = row["record"].as_str().map(serde_json::from_str::<Value>);
-        if let Some(Ok(record)) = record {
-            tally.add(&record);
+        if let Some(Ok(record)) = record.filter(|r| r.as_ref().is_ok_and(&wanted)) {
+            each(record);
         }
     }
+    Ok(())
+}
+
+/// Counts the records of `lake` from `from` on, into `tally`.
+pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
+    records(lake, from, "", |_| true, |record| tally.add(&record)).await?;
     Ok(tally)
 }
 
