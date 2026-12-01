@@ -677,6 +677,7 @@ final class TangentStore: ObservableObject {
     /// What this Mac has been doing, and the drill being run, if one is.
     let report: ReportModel
     let session: SessionModel
+    let flow: FlowModel
     let drill: Drill
     @Published var busyAction: String?
     @Published var lastErrorMessage: String?
@@ -692,6 +693,8 @@ final class TangentStore: ObservableObject {
     private var selectedSessionKey: String?
     /// The session not yet judged that is open, as it was when chosen.
     @Published private(set) var selectedUnderway: UnderwaySession?
+    /// The judged session that is open, from a list under the flow.
+    @Published private(set) var selectedJudged: JudgedSession?
     @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
@@ -706,6 +709,7 @@ final class TangentStore: ObservableObject {
         self.tangentBin = tangentBin
         self.report = ReportModel(tangentBin: tangentBin)
         self.session = SessionModel(tangentBin: tangentBin)
+        self.flow = FlowModel(dir: watchDir)
         self.drill = Drill(tangentBin: tangentBin)
     }
 
@@ -786,6 +790,8 @@ final class TangentStore: ObservableObject {
         return nil
     }
 
+    /// The entry a person chose, while the list still has it. With none
+    /// chosen the tab shows the run as a whole ([`FlowStage`]).
     var selectedEvent: FlaggedEntry? {
         if let id = selectedEventId, let found = filteredEvents.first(where: { $0.id == id }) {
             return found
@@ -793,7 +799,27 @@ final class TangentStore: ObservableObject {
         if let key = selectedSessionKey, let found = filteredEvents.first(where: { $0.sessionKey == key }) {
             return found
         }
-        return firstEvent
+        return nil
+    }
+
+    /// Back to the run as a whole: nothing is chosen.
+    func showOverview() {
+        selectedEventId = nil
+        selectedSessionKey = nil
+        selectedUnderway = nil
+        selectedJudged = nil
+        flow.group = nil
+    }
+
+    /// Opens a session the judge has read.
+    func choose(_ session: JudgedSession) {
+        selectedUnderway = nil
+        selectedJudged = session
+    }
+
+    /// Back from a judged session to the flow it was opened from.
+    func closeJudged() {
+        selectedJudged = nil
     }
 
     /// Chooses an entry to show, and remembers which session's it is.
@@ -808,11 +834,13 @@ final class TangentStore: ObservableObject {
     func open(_ entry: FlaggedEntry) {
         if section(of: entry) == .errored { see(entry) }
         selectedUnderway = nil
+        selectedJudged = nil
         choose(entry)
     }
 
     /// Opens a session that is not judged yet.
     func choose(_ session: UnderwaySession) {
+        selectedJudged = nil
         selectedUnderway = session
     }
 
@@ -835,8 +863,7 @@ final class TangentStore: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.events = loaded
-                // What was being read stays, whatever arrived: only when
-                // nothing is chosen is the first taken.
+                // What was being read stays, whatever arrived.
                 if let shown = self.selectedEvent {
                     self.choose(shown)
                 }
@@ -846,6 +873,7 @@ final class TangentStore: ObservableObject {
 
     func selectAlert(matchingSubjectOrTs ts: String, subject: String) {
         selectedUnderway = nil
+        selectedJudged = nil
         selectedTab = .activity
         if let hit = events.first(where: { (!ts.isEmpty && $0.ts == ts) || (!subject.isEmpty && ($0.subject == subject || $0.who == subject)) }) {
             choose(hit)
@@ -1017,6 +1045,8 @@ private struct SidebarColumn: View {
                             isSelected: store.selectedTab == .activity,
                             shortcutKey: "2"
                         ) {
+                            // the tab itself is the run as a whole
+                            store.showOverview()
                             store.selectedTab = .activity
                         }
 
@@ -1276,7 +1306,7 @@ private struct ActivitySidebarList: View {
                 ForEach(all ? rows : Array(rows.prefix(ActivitySection.shown))) { entry in
                     SidebarActivityRow(
                         entry: entry,
-                        isSelected: store.selectedUnderway == nil && store.selectedEvent?.id == entry.id,
+                        isSelected: store.selectedUnderway == nil && store.selectedJudged == nil && store.selectedEvent?.id == entry.id,
                         answer: store.answered[entry.feedbackKey],
                         blocked: store.authError != nil
                     )
@@ -1656,8 +1686,12 @@ private struct ActivityDetailStage: View {
     var body: some View {
         if let session = store.selectedUnderway {
             SessionStage(store: store, model: store.session, chosen: session)
+        } else if let session = store.selectedJudged {
+            JudgedStage(store: store, session: session)
         } else if let entry = store.selectedEvent {
             IncidentBriefView(store: store, entry: entry)
+        } else if store.status != nil {
+            FlowStage(store: store, model: store.flow)
         } else {
             QuietEmptyStage(store: store)
         }
