@@ -106,7 +106,12 @@ impl WasmEngine {
         models: &[Arc<str>],
         drop_on_error: bool,
     ) -> Result<Component> {
-        let comp = unsafe { Component::deserialize_file(&self.engine, &loc)? };
+        // Read, not mapped from its file. Under macOS's hardened runtime, which
+        // a notarized binary runs under, a process may not make an unsigned
+        // file's pages executable whatever it is entitled to, and may its own
+        // memory, with `allow-unsigned-executable-memory`.
+        let code = std::fs::read(loc).with_context(|| format!("reading {}", loc.display()))?;
+        let comp = unsafe { Component::deserialize(&self.engine, code)? };
 
         let ns: Arc<str> = state_ns.map_or_else(|| Arc::from(PLUGIN_NS), Arc::from);
         self.state_ns.insert(Arc::clone(&name), ns);
