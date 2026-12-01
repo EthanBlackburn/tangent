@@ -495,6 +495,7 @@ struct DrillSheet: View {
                 .cornerRadius(7)
         }
         .buttonStyle(.plain)
+        .clickable()
     }
 
     private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
@@ -509,6 +510,7 @@ struct DrillSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .clickable()
     }
 }
 

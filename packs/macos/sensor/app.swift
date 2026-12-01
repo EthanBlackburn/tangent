@@ -268,6 +268,34 @@ enum Theme {
     static let amber = dynamic(light: 0xD97706, dark: 0xF59E0B)
 }
 
+/// The pointer is a hand over what a click does something to, as it is over
+/// a link: a button, a row that opens, a menu. Not over one that is disabled.
+private struct Clickable: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    @State private var over = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in hand(inside && enabled) }
+            .onChange(of: enabled) { enabled in
+                if !enabled { hand(false) }
+            }
+            .onDisappear { hand(false) }
+    }
+
+    /// Put up once and taken down once, however the pointer comes and goes.
+    private func hand(_ up: Bool) {
+        guard up != over else { return }
+        over = up
+        if up { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+    }
+}
+
+extension View {
+    /// Marks what a click does something to ([`Clickable`]).
+    func clickable() -> some View { modifier(Clickable()) }
+}
+
 /// Renders incident prose with inline filesystem paths (`~/...`, `/Library/...`)
 /// and backticked spans cleanly set in SF Mono so commands and paths pop at a
 /// glance without adding visual clutter.
@@ -1117,6 +1145,7 @@ private struct SidebarColumn: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairlineStrong, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .clickable()
                     .disabled(store.busyAction != nil)
 
                     Spacer()
@@ -1136,6 +1165,7 @@ private struct SidebarColumn: View {
                         .padding(.vertical, 5)
                     }
                     .menuStyle(.borderlessButton)
+                    .clickable()
                     .fixedSize()
                 }
                 .padding(.horizontal, 14)
@@ -1236,6 +1266,7 @@ private struct SidebarNavButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .clickable()
         .keyboardShortcut(shortcutKey, modifiers: .command)
         .onHover { hovered = $0 }
     }
@@ -1261,6 +1292,7 @@ private struct ActivitySidebarList: View {
                             .foregroundColor(Theme.inkTertiary)
                     }
                     .buttonStyle(.plain)
+                    .clickable()
                 }
             }
             .padding(.horizontal, 9)
@@ -1311,6 +1343,7 @@ private struct ActivitySidebarList: View {
                         blocked: store.authError != nil
                     )
                     .onTapGesture { store.open(entry) }
+                    .clickable()
                 }
                 showAll(section, count: rows.count)
             }
@@ -1332,6 +1365,7 @@ private struct ActivitySidebarList: View {
                 ForEach(all ? rows : Array(rows.prefix(ActivitySection.shown))) { session in
                     UnderwayRow(session: session, isSelected: store.selectedUnderway?.key == session.key)
                         .onTapGesture { store.choose(session) }
+                        .clickable()
                 }
                 showAll(.underway, count: rows.count)
             }
@@ -1363,6 +1397,7 @@ private struct ActivitySidebarList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .clickable()
     }
 
     @ViewBuilder
@@ -1380,6 +1415,7 @@ private struct ActivitySidebarList: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .clickable()
         }
     }
 }
@@ -1570,6 +1606,7 @@ private struct ModelsSidebarSummary: View {
                         .foregroundColor(Theme.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .clickable()
 
                 Button { store.onOpenFolder?() } label: {
                     Label("Open data folder", systemImage: "folder")
@@ -1577,6 +1614,7 @@ private struct ModelsSidebarSummary: View {
                         .foregroundColor(Theme.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .clickable()
 
                 Button { store.onCopyStatus?() } label: {
                     Label("Copy diagnostics", systemImage: "doc.on.doc")
@@ -1584,6 +1622,7 @@ private struct ModelsSidebarSummary: View {
                         .foregroundColor(Theme.inkSecondary)
                 }
                 .buttonStyle(.plain)
+                .clickable()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1665,6 +1704,7 @@ private struct ActionBannerStrip: View {
                 Spacer()
                 Button(buttonTitle, action: action)
                     .buttonStyle(.borderedProminent)
+                    .clickable()
                     .tint(tint)
                     .controlSize(.small)
             }
@@ -1749,6 +1789,7 @@ private struct IncidentBriefView: View {
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
+                        .clickable()
                     }
 
                     // Editorial headline
@@ -1865,6 +1906,7 @@ private struct IncidentBriefView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .clickable()
 
                             if showJudgeNote {
                                 Text(entry.judgeNote)
@@ -1945,6 +1987,7 @@ private struct IncidentBriefView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .clickable()
                         }
                     }
                 }
@@ -2006,6 +2049,7 @@ private struct InvestigationView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .clickable()
 
             if open {
                 VStack(alignment: .leading, spacing: 14) {
@@ -2065,6 +2109,7 @@ private struct InvestigationView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .clickable()
 
             if isOpen && !call.result.isEmpty {
                 ScrollView(.horizontal) {
@@ -2128,6 +2173,7 @@ private struct QuietEmptyStage: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
             }
             .menuStyle(.borderlessButton)
+            .clickable()
             .fixedSize()
             .padding(.top, 6)
         }
@@ -2311,6 +2357,7 @@ private struct HealthStage: View {
                 .foregroundColor(Theme.inkSecondary)
         }
         .buttonStyle(.plain)
+        .clickable()
     }
 }
 
@@ -2461,6 +2508,7 @@ private struct ProviderSettingsRow: View {
                                 store.keySheetChoice = choice
                             }
                             .buttonStyle(.borderedProminent)
+                            .clickable()
                             .tint(Theme.amber)
                             .controlSize(.small)
                         } else {
@@ -2546,6 +2594,7 @@ private struct ProviderSettingsRow: View {
                 )
         }
         .buttonStyle(.plain)
+        .clickable()
         .disabled(store.busyAction != nil)
     }
 
@@ -2651,6 +2700,7 @@ private struct KeyEditorSheet: View {
                         store.clearKeys(for: choice)
                     }
                     .buttonStyle(.plain)
+                    .clickable()
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Theme.crimson)
                 }
@@ -2662,6 +2712,7 @@ private struct KeyEditorSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(.bordered)
+                .clickable()
 
                 Button {
                     store.saveKeyAndActivate(choice: choice, values: draftValues, activate: true)
@@ -2675,6 +2726,7 @@ private struct KeyEditorSheet: View {
                         .cornerRadius(7)
                 }
                 .buttonStyle(.plain)
+                .clickable()
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSave)
             }
