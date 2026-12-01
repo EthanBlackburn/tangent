@@ -1042,15 +1042,15 @@ mod tests {
         let said = text(&report);
         assert!(
             said.starts_with(
-                "claude, the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Keychain\n    read     security "
+                "claude (~/.local/share/claude/versions/2.1.330), the last 1m: 9 records of its doing, its own or of what it ran.\n\n  Keychain\n    read     security "
             ),
             "{said}"
         );
         assert!(said.contains("\n  Network\n"), "{said}");
         let json = report.to_json();
         assert_eq!(json["program"], "claude");
-        // its records here name no path of its own
-        assert_eq!(json["path"], Value::Null);
+        assert_eq!(json["path"], "~/.local/share/claude/versions/2.1.330");
+        assert_eq!(json["signer"], Value::Null);
 
         // a program is said with where it is and who signed it, from a
         // record that is its own
