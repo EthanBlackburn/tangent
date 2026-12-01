@@ -796,7 +796,14 @@ final class TangentStore: ObservableObject {
     func choose(_ entry: FlaggedEntry) {
         if selectedEventId != entry.id { selectedEventId = entry.id }
         selectedSessionKey = entry.sessionKey.isEmpty || entry.sessionKey == "|" ? nil : entry.sessionKey
+    }
+
+    /// Shows the entry a person clicked. An errored one is done with by
+    /// that; one shown for being first in the list, or kept shown as the
+    /// list is read again, is not.
+    func open(_ entry: FlaggedEntry) {
         if section(of: entry) == .errored { see(entry) }
+        choose(entry)
     }
 
     /// An errored entry that has been opened is done with: it leaves
@@ -1262,7 +1269,7 @@ private struct ActivitySidebarList: View {
                         answer: store.answered[entry.feedbackKey],
                         blocked: store.authError != nil
                     )
-                    .onTapGesture { store.choose(entry) }
+                    .onTapGesture { store.open(entry) }
                 }
                 showAll(section, count: rows.count)
             }
