@@ -260,7 +260,7 @@ struct FlowStage: View {
                     FlowList(store: store, flow: flow, group: group)
                         .padding(.top, 26)
                 } else {
-                    Text("Click a part of the flow to see the sessions in it.")
+                    Text("Click a bar or a band to see the sessions in it.")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                         .padding(.top, 22)
@@ -602,40 +602,98 @@ private struct FlowDiagram: View {
         return (out, deepest)
     }
 
+    /// The part of the flow the pointer is over.
+    @State private var hovered: FlowGroup?
+
+    /// Everything drawn for the nodes at one width: each one's band, bar
+    /// and label, and so which of them a point is in.
+    private struct Drawn {
+        var bands: [Path?] = []
+        var bars: [CGRect] = []
+        var labels: [CGRect] = []
+
+        /// The node drawn at `point`: its label, its bar, or the band that
+        /// leads to it, the one drawn last where bands cross.
+        func node(at point: CGPoint) -> Int? {
+            if let i = labels.firstIndex(where: { $0.contains(point) }) { return i }
+            if let i = bars.firstIndex(where: { $0.insetBy(dx: -4, dy: -3).contains(point) }) { return i }
+            return bands.indices.reversed().first { bands[$0]?.contains(point) == true }
+        }
+    }
+
+    private func drawn(_ nodes: [Node], _ laid: [(y: CGFloat, height: CGFloat)], width: CGFloat) -> Drawn {
+        let step = (width - Self.label - Self.bar) / CGFloat(Self.columns - 1)
+        let x = { (column: Int) in CGFloat(column) * step }
+        var out = Drawn()
+        for i in nodes.indices {
+            let bar = CGRect(x: x(nodes[i].column), y: laid[i].y, width: Self.bar, height: laid[i].height)
+            out.bars.append(bar)
+            out.labels.append(CGRect(x: bar.maxX + 4, y: bar.midY - Self.slot / 2, width: Self.label - 8, height: Self.slot))
+            out.bands.append(nodes[i].from.map { from in
+                let leaves = share(of: i, in: nodes, laid)
+                return band(
+                    from: CGRect(x: x(nodes[from].column) + Self.bar, y: leaves.y, width: 0, height: leaves.height),
+                    to: CGRect(x: bar.minX, y: bar.minY, width: 0, height: bar.height)
+                )
+            })
+        }
+        return out
+    }
+
     var body: some View {
         let nodes = self.nodes
         let laid = bars(nodes)
         GeometryReader { geo in
-            let step = (geo.size.width - Self.label - Self.bar) / CGFloat(Self.columns - 1)
-            let x = { (column: Int) in CGFloat(column) * step }
+            let drawn = drawn(nodes, laid.bars, width: geo.size.width)
             ZStack(alignment: .topLeading) {
                 // the bands, under the bars
                 ForEach(nodes.indices, id: \.self) { i in
-                    if let from = nodes[i].from {
-                        let leaves = share(of: i, in: nodes, laid.bars)
-                        band(
-                            from: CGRect(x: x(nodes[from].column) + Self.bar, y: leaves.y, width: 0, height: leaves.height),
-                            to: CGRect(x: x(nodes[i].column), y: laid.bars[i].y, width: 0, height: laid.bars[i].height)
-                        )
-                        .fill(nodes[i].color.opacity(nodes[i].count == 0 ? 0.07 : (chosen == nodes[i].group ? 0.34 : 0.20)))
+                    if let band = drawn.bands[i] {
+                        let lit = chosen == nodes[i].group || hovered == nodes[i].group
+                        band.fill(nodes[i].color.opacity(nodes[i].count == 0 ? (lit ? 0.16 : 0.07) : (lit ? 0.36 : 0.20)))
                     }
                 }
                 ForEach(nodes.indices, id: \.self) { i in
-                    let bar = laid.bars[i]
-                    let picked = chosen == nodes[i].group
+                    let bar = drawn.bars[i]
                     RoundedRectangle(cornerRadius: 2)
                         .fill(nodes[i].color.opacity(nodes[i].count == 0 ? 0.35 : 1))
-                        .frame(width: Self.bar, height: bar.height)
-                        .offset(x: x(nodes[i].column), y: bar.y)
-                    NodeLabel(count: grouped(nodes[i].count), name: nodes[i].group.rawValue, empty: nodes[i].count == 0, picked: picked) {
-                        choose(nodes[i].group)
-                    }
+                        .frame(width: bar.width, height: bar.height)
+                        .offset(x: bar.minX, y: bar.minY)
+                    NodeLabel(
+                        count: grouped(nodes[i].count),
+                        name: nodes[i].group.rawValue,
+                        empty: nodes[i].count == 0,
+                        picked: chosen == nodes[i].group,
+                        hovered: hovered == nodes[i].group
+                    )
                     .frame(height: Self.slot, alignment: .center)
-                    .offset(x: x(nodes[i].column) + Self.bar + 4, y: bar.y + bar.height / 2 - Self.slot / 2)
+                    .offset(x: drawn.labels[i].minX, y: drawn.labels[i].minY)
                 }
+            }
+            .frame(width: geo.size.width, height: laid.height, alignment: .topLeading)
+            // the drawing is what is clicked: a bar, its band or its label
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point): hover(over: drawn.node(at: point).map { nodes[$0].group })
+                case .ended: hover(over: nil)
+                }
+            }
+            .onTapGesture(coordinateSpace: .local) { point in
+                if let i = drawn.node(at: point) { choose(nodes[i].group) }
             }
         }
         .frame(height: laid.height)
+        .onDisappear { hover(over: nil) }
+    }
+
+    /// The pointer is a hand over a part of the flow, and that part is lit.
+    private func hover(over group: FlowGroup?) {
+        guard group != hovered else { return }
+        if (group == nil) != (hovered == nil) {
+            if group != nil { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        hovered = group
     }
 
     /// The part of its source's bar that node `i`'s band leaves from: the
@@ -672,14 +730,13 @@ private struct FlowDiagram: View {
     }
 }
 
-/// A node's count and name, which open its list when clicked.
+/// A node's count and name, beside its bar.
 private struct NodeLabel: View {
     let count: String
     let name: String
     let empty: Bool
     let picked: Bool
-    let open: () -> Void
-    @State private var hovered = false
+    let hovered: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -696,16 +753,5 @@ private struct NodeLabel: View {
         .padding(.vertical, 2)
         .background(picked ? Theme.selection : (hovered ? Theme.selection.opacity(0.5) : Color.clear))
         .cornerRadius(5)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: open)
-        .onHover { inside in
-            if inside != hovered {
-                hovered = inside
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
-        }
-        .onDisappear {
-            if hovered { NSCursor.pop() }
-        }
     }
 }
