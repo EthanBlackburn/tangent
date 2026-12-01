@@ -17,18 +17,14 @@ reqwest = "0.12.23"
 serde_json = "1.0.145"
 tokio = { version = "1.47.1", features = ["full"] }
 tracing = "0.1.41"
-tracing-subscriber = "0.3.20"
 prometheus = { workspace = true }
-prometheus_exporter = { workspace = true }
 lazy_static = { workspace = true }
-hdrhistogram = "7.5.4"
 libc = "0.2.177"
 futures = "0.3.31"
 tangent-shared = { path = "../shared" }
 rdkafka = { version = "0.38.0", features = ["cmake-build", "ssl"] }
 bytes = "1.10.1"
 aws-sdk-s3 = "1.106.0"
-aws-sdk-sqs = "1.84.1"
 aws-config = "1.8.6"
 chrono = "0.4.42"
 prometheus-parse = "0.2.5"
