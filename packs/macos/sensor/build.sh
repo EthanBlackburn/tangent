@@ -4,6 +4,7 @@
 #   ./build.sh /path/to/sensor.provisionprofile              # signed "Apple Development"
 #   ./build.sh /path/to/sensor.provisionprofile "Developer ID Application"
 #   ./build.sh                                               # signed ad hoc: shows notifications, and says "not entitled" as the sensor
+#   TANGENT=/path/to/tangent ./build.sh ...                  # with tangent itself in the bundle
 #
 # Endpoint Security's entitlement is one Apple grants to a team, and a
 # provisioning profile is what says so to macOS. A profile has to sit in a
@@ -12,11 +13,19 @@
 # itself lists: the bundle's identifier and the team are read from the
 # profile, and neither is written here. The bundle's version is tangent's,
 # from the workspace's Cargo.toml, so a sensor says which release it is of.
+#
+# TANGENT names a `tangent` to carry in the bundle, beside the sensor, as
+# Contents/MacOS/tangent: the one app is then all of tangent on a Mac. It is
+# signed as the sensor is, under the hardened runtime, with
+# tangent.entitlements, which says what it needs there and why. A release's
+# is one binary for both kinds of Mac (lipo), as the sensor is.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 profile=${1:-}
 identity=${2:-Apple Development}
+tangent=${TANGENT:-}
+[ -z "$tangent" ] || [ -f "$tangent" ] || { echo "TANGENT names no file: $tangent" >&2; exit 1; }
 # macOS names an app by its file, not its Info.plist: notifications say Tangent
 app=build/Tangent.app
 # a bundle's version is digits and dots: 0.2.0-rc.1 is written 0.2.0
@@ -33,6 +42,7 @@ for arch in arm64 x86_64; do
 done
 lipo -create build/tangent-sensor.arm64 build/tangent-sensor.x86_64 -output "$app/Contents/MacOS/tangent-sensor"
 rm build/tangent-sensor.arm64 build/tangent-sensor.x86_64
+[ -z "$tangent" ] || cp "$tangent" "$app/Contents/MacOS/tangent"
 
 if [ -z "$profile" ]; then
   sed -e "s/BUNDLE_ID/dev.tangent.sensor/" -e "s/VERSION/$version/" Info.plist > "$app/Contents/Info.plist"
@@ -59,7 +69,12 @@ cp "$profile" "$app/Contents/embedded.provisionprofile"
 # a build to hand out is notarized, and Apple's notary wants its time of signing
 stamp=--timestamp=none
 case "$identity" in "Developer ID"*) stamp=--timestamp ;; esac
+# what is inside is signed before what holds it: the bundle's seal covers it
+if [ -n "$tangent" ]; then
+  # named for the product, as the bundle is for its sensor: com.example.tangent of com.example.tangent.sensor
+  codesign --force --options runtime "$stamp" --sign "$identity" --identifier "${bundle_id%.*}" --entitlements tangent.entitlements "$app/Contents/MacOS/tangent"
+fi
 codesign --force --options runtime "$stamp" --sign "$identity" --entitlements build/entitlements.plist "$app"
-codesign --verify --strict "$app"
-echo "built and signed $app $version ($bundle_id)"
+codesign --verify --strict --deep "$app"
+echo "built and signed $app $version ($bundle_id)${tangent:+, with tangent $("$app/Contents/MacOS/tangent" --version | cut -d' ' -f2) inside}"
 echo "a macos source's sensor: $(pwd)/$app/Contents/MacOS/tangent-sensor"
