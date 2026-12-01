@@ -18,6 +18,8 @@ struct SessionSummary: Equatable {
         let parents: [String]
         let events: Int
         let ran: [String]
+        /// The command it was started with, when that was before this window.
+        let ranEarlier: String
         /// What was done to files, each kind with the files it was done to.
         let files: [Files]
         let connected: [String]
@@ -73,11 +75,12 @@ struct SessionSummary: Equatable {
                 // one the log has no name for is named by its path: its file's name here
                 name: ((p["program"] as? String ?? "?") as NSString).lastPathComponent,
                 path: p["path"] as? String ?? "",
-                signer: apple ? "Apple" : (signer.isEmpty ? "Unsigned" : [signer, team].filter { !$0.isEmpty }.joined(separator: " · ")),
+                signer: apple ? "Apple" : (signer.isEmpty ? "Unsigned" : (team.isEmpty ? signer : "\(signer) (\(team))")),
                 unsigned: !apple && signer.isEmpty,
                 parents: lines(p["parents"]),
                 events: p["events"] as? Int ?? 0,
-                ran: lines(p["ran"]) + ((p["ran_earlier"] as? String).map { ["earlier: \($0)"] } ?? []),
+                ran: lines(p["ran"]),
+                ranEarlier: p["ran_earlier"] as? String ?? "",
                 files: files,
                 connected: lines(p["connected"]),
                 other: lines(p["other"])
@@ -184,13 +187,19 @@ struct SessionStage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                Text(explained)
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.inkSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(height: 1)
-                    .padding(.vertical, 22)
+                    .padding(.vertical, 20)
                 if let summary = model.summary {
                     if summary.events == 0 {
-                        note("The watcher has no record of this window yet.")
+                        note("Nothing is recorded for it yet.")
                     } else {
                         content(summary)
                     }
@@ -217,14 +226,32 @@ struct SessionStage: View {
     private var stage: (String, Color) {
         switch live?.stage {
         case "judging": return ("With the judge", Theme.amber)
-        case "grouping": return ("Being gathered", Theme.inkSecondary)
+        case "grouping": return ("Collecting", Theme.inkSecondary)
         default: return ("No longer in progress", Theme.inkTertiary)
         }
     }
 
+    /// What is on the page, in a sentence or two, by where the session is.
+    private var explained: String {
+        let what = "A session is everything one launch started: a terminal tab, an app, a background service."
+        if model.summary?.idle == true {
+            return "\(what) This one is macOS starting a service of its own that did nothing else, so it is not sent to the judge."
+        }
+        switch live?.stage {
+        case "judging": return "\(what) The judge is reading this one now. Below is what it was sent."
+        case "grouping": return "\(what) Tangent is still collecting what this one does, and the judge reads it once it goes quiet. Below is what it has done so far."
+        default: return "\(what) This one is no longer in progress. Below is what it did."
+        }
+    }
+
+    /// The program the page is about: the one that did the most, which the
+    /// summary puts first. A session launchd started is entered through
+    /// xpcproxy, which says nothing of what it is.
+    private var main: SessionSummary.Program? { model.summary?.programs.first }
+
     @ViewBuilder
     private var header: some View {
-        let name = (chosen.entry as NSString).lastPathComponent
+        let entry = (chosen.entry as NSString).lastPathComponent
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Circle()
@@ -247,47 +274,59 @@ struct SessionStage: View {
             Spacer()
         }
 
-        Text(name.isEmpty ? "Unknown" : name)
+        Text(main?.name ?? (entry.isEmpty ? "Unknown" : entry))
             .font(.system(size: 24, weight: .semibold))
             .tracking(-0.4)
             .foregroundColor(Theme.ink)
             .textSelection(.enabled)
             .padding(.top, 16)
 
-        HStack(spacing: 8) {
-            Text(model.summary.map(\.entry).flatMap { $0.isEmpty ? nil : $0 } ?? chosen.entry)
-                .font(.system(size: 12, design: .monospaced))
+        if let main {
+            Text(about(main))
+                .font(.system(size: 12.5))
                 .foregroundColor(Theme.inkSecondary)
                 .textSelection(.enabled)
-                .lineLimit(2)
-            Text("#\(chosen.sid)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundColor(Theme.inkTertiary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Theme.surface)
-                .cornerRadius(4)
+                .padding(.top, 5)
         }
-        .padding(.top, 6)
+    }
+
+    /// A program in a line: who signed it, what started it, how much it did.
+    private func about(_ program: SessionSummary.Program) -> String {
+        var parts = [program.unsigned ? "Unsigned" : "Signed by \(program.signer)"]
+        if !program.parents.isEmpty {
+            let chain = program.parents.map { ($0 as NSString).lastPathComponent }
+            parts.append("started by \(chain.joined(separator: ", from "))")
+        }
+        parts.append("\(program.events) event\(program.events == 1 ? "" : "s")")
+        return parts.joined(separator: " · ")
+    }
+
+    /// What a program did, each kind with its lines. A command that is
+    /// only the program's own name says nothing the heading has not.
+    private func did(_ program: SessionSummary.Program) -> [(String, [String])] {
+        var out: [(String, [String])] = []
+        let ran = program.ran.filter { line in
+            let bare = line.components(separatedBy: " ×").first ?? line
+            return bare != program.path && (bare as NSString).lastPathComponent != program.name
+        }
+        if !ran.isEmpty { out.append(("Ran", ran)) }
+        if !program.ranEarlier.isEmpty { out.append(("Started earlier as", [program.ranEarlier])) }
+        for files in program.files {
+            out.append(("Files \(files.change)", files.paths))
+        }
+        if !program.connected.isEmpty { out.append(("Connected to", program.connected)) }
+        if !program.other.isEmpty { out.append(("Also", program.other)) }
+        return out
     }
 
     @ViewBuilder
     private func content(_ summary: SessionSummary) -> some View {
-        let programs = summary.programs.count
-        Text("\(summary.events) event\(summary.events == 1 ? "" : "s") from \(programs) program\(programs == 1 ? "" : "s")")
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundColor(Theme.inkSecondary)
-
-        if summary.idle {
-            note("Not sent to the judge. macOS started one of its own services here, and it did nothing else on record.")
-                .padding(.top, 12)
-        }
-
         if !summary.asked.isEmpty {
+            label("What was asked")
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(summary.asked) { asked in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text([asked.agent.isEmpty ? "Asked" : "Asked \(asked.agent)", clock(asked.at)].joined(separator: " · "))
+                        Text([asked.agent, clock(asked.at)].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.system(size: 11.5))
                             .foregroundColor(Theme.inkTertiary)
                         Text(asked.prompt)
@@ -304,86 +343,83 @@ struct SessionStage: View {
                     .cornerRadius(9)
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 22)
         }
 
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(summary.programs) { program in
-                card(program)
+        if let main = summary.programs.first {
+            label("What it did")
+            let actions = did(main)
+            if actions.isEmpty {
+                note("It started, and nothing else is recorded.")
+                    .padding(.top, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                        lines(action.0, action.1)
+                    }
+                }
+                .padding(.top, 10)
             }
         }
-        .padding(.top, 14)
 
-        Text("This window as the judge reads it. What earlier windows of the session add is not shown: what was asked before, and the judge's notes so far.")
-            .font(.system(size: 11.5))
-            .foregroundColor(Theme.inkTertiary)
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 18)
-    }
-
-    private func card(_ program: SessionSummary.Program) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(program.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Theme.ink)
-                    .textSelection(.enabled)
-                Text(program.signer)
-                    .font(.system(size: 11))
-                    .foregroundColor(program.unsigned ? Theme.amber : Theme.inkTertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text("\(program.events) event\(program.events == 1 ? "" : "s")")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundColor(Theme.inkTertiary)
-                    .fixedSize()
-            }
-            if !program.path.isEmpty {
-                row("Path", [program.path])
-            }
-            if !program.parents.isEmpty {
-                row("Started by", [program.parents.joined(separator: "  ‹  ")])
-            }
-            if !program.ran.isEmpty {
-                row("Ran", program.ran)
-            }
-            ForEach(program.files) { files in
-                row(files.change.prefix(1).uppercased() + files.change.dropFirst(), files.paths)
-            }
-            if !program.connected.isEmpty {
-                row("Connected to", program.connected)
-            }
-            if !program.other.isEmpty {
-                row("Also", program.other)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
-        .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
-    }
-
-    /// What it is, and each of them on a line of its own.
-    private func row(_ label: String, _ lines: [String]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .font(.system(size: 11.5))
-                .foregroundColor(Theme.inkTertiary)
-                .frame(width: 92, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(Theme.ink)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+        let others = Array(summary.programs.dropFirst())
+        if !others.isEmpty {
+            label("Other programs in this session")
+                .padding(.top, 26)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(others) { program in
+                    other(program)
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.top, 10)
         }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundColor(Theme.inkSecondary)
+    }
+
+    /// One kind of thing a program did, and each of them under it.
+    private func lines(_ what: String, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(what)
+                .font(.system(size: 11.5))
+                .foregroundColor(Theme.inkTertiary)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(Theme.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// A program other than the one the page is about, in a box of its own.
+    private func other(_ program: SessionSummary.Program) -> some View {
+        let actions = did(program)
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(program.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(Theme.ink)
+                    .textSelection(.enabled)
+                Text(about(program))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.inkTertiary)
+            }
+            ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                lines(action.0, action.1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+        .cornerRadius(9)
     }
 
     private func note(_ text: String) -> some View {
