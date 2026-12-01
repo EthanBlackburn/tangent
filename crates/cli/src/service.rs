@@ -475,7 +475,18 @@ pub async fn up(
         }
     }
 
-    println!("Tangent is watching this Mac in the background.");
+    // Said only of a watch that has said so itself: one that is slow to
+    // start, as a model on this Mac is to load, is starting, and one that
+    // has written nothing has not started.
+    match status::read(&dir).map(|snap| snap.state) {
+        Some(state) if state == "watching" => println!("Tangent is watching this Mac in the background."),
+        Some(_) => println!("Tangent is starting in the background: `tangent status` says when it is watching."),
+        None => {
+            println!("Tangent's jobs are registered, and its watch has not started yet.");
+            println!("  `tangent status` says when it has. What it says first is in {}", dir.join("daemon.log").display());
+            return Ok(());
+        }
+    }
     if headless {
         println!("  Menu bar   none (--headless); `tangent status --follow` says what it finds");
     } else {
