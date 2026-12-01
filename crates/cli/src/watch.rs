@@ -250,6 +250,9 @@ struct Ready {
     /// asked to stop for it.
     no_roots: AtomicBool,
     starting_over: AtomicBool,
+    /// The models that are down, each with why as the status says it: the
+    /// judge's is the error alone, and another's names its node.
+    down: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl Ready {
@@ -270,6 +273,7 @@ impl Ready {
                 credentials: std::sync::Mutex::new(None),
                 no_roots: AtomicBool::new(false),
                 starting_over: AtomicBool::new(false),
+                down: Default::default(),
             }
         } else {
             Self {
@@ -280,6 +284,7 @@ impl Ready {
                 credentials: std::sync::Mutex::new(None),
                 no_roots: AtomicBool::new(false),
                 starting_over: AtomicBool::new(false),
+                down: Default::default(),
             }
         }
     }
@@ -309,6 +314,7 @@ impl tracing::field::Visit for MessageMatches {
 struct Said {
     message: String,
     node: String,
+    model: String,
     all: String,
 }
 
@@ -317,6 +323,7 @@ impl tracing::field::Visit for Said {
         match field.name() {
             "message" => self.message = value.to_string(),
             "node" => self.node = value.trim_matches('"').to_string(),
+            "model" => self.model = value.trim_matches('"').to_string(),
             _ => {}
         }
         self.all.push_str(value);
@@ -483,12 +490,25 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                 if meta.target() == "tangent_runtime::inference::model" {
                     let mut said = Said::default();
                     event.record(&mut said);
-                    if said.node == "judge" {
-                        // the error is what follows the last "tries it: "
-                        if let Some(rest) = said.message.strip_prefix(DOWN) {
-                            let why = rest.split_once("tries it: ").map_or(rest, |(_, e)| e);
-                            status.set_down(Some(why.to_string()));
+                    // the error is what follows the last "tries it: "
+                    if let Some(rest) = said.message.strip_prefix(DOWN) {
+                        let why = rest.split_once("tries it: ").map_or(rest, |(_, e)| e);
+                        // a request sent once, as a model's check is, is
+                        // not tried again: what it was refused for is said
+                        // here
+                        let credentials = self.credentials.lock().unwrap().clone();
+                        if let Some(why) = refused(why, credentials.as_deref()) {
+                            status.set_refused(Some(why));
                         }
+                        let why = match said.node.as_str() {
+                            "judge" => why.to_string(),
+                            node => format!("{node}: {why}"),
+                        };
+                        let mut down = self.down.lock().unwrap();
+                        down.insert(said.model.clone(), why);
+                        status.set_down(down.values().next().cloned());
+                    }
+                    if said.node == "judge" {
                         if let Some((_, error)) = said
                             .message
                             .strip_prefix(TRIED_AGAIN)
@@ -508,8 +528,19 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
             {
                 let mut said = Said::default();
                 event.record(&mut said);
-                if said.node == "judge" && said.message == ANSWERS_AGAIN {
-                    status.set_down(None);
+                if said.message == ANSWERS_AGAIN {
+                    let mut down = self.down.lock().unwrap();
+                    down.remove(&said.model);
+                    status.set_down(down.values().next().cloned());
+                }
+            }
+            if meta.target() == "tangent_runtime::inference"
+                && *meta.level() == tracing::Level::INFO
+            {
+                let mut said = Message(String::new());
+                event.record(&mut said);
+                if said.0 == tangent_runtime::inference::CHECKED {
+                    status.set_answering();
                 }
             }
             if meta.target() == "tangent_runtime::dag" && *meta.level() == tracing::Level::ERROR {

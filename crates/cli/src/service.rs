@@ -638,9 +638,14 @@ fn health_lines(
             (flow("behind").and_then(Value::as_bool) == Some(true))
                 .then(|| format!("not keeping up: {with_the_judge}"))
         });
+    // and until one has answered, its check or a session, nothing says
+    // the models are reached at all
     let (models, wrong) = match trouble {
         Some(why) => said(why, true),
-        None => said(format!("answering ({})", s.models), false),
+        None if s.models_answer || s.checked > 0 => {
+            said(format!("answering ({})", s.models), false)
+        }
+        None => said(format!("no answer yet ({})", s.models), true),
     };
     lines.push(("Models", models, wrong));
     let a_minute = |k: &str, what: &str| match flow(k).and_then(Value::as_f64) {
@@ -1589,6 +1594,20 @@ mod tests {
         assert_eq!(said("Log input"), "measuring");
         let (_, lines) = health_lines(Some(&well), true, false);
         assert!(lines.contains(&("Sensor", "not healthy: not connected".to_string(), true)));
+
+        // a watch that has judged nothing: its models are healthy once
+        // they have answered the check sent at its start, and not before
+        let started = snap(&|v| v["checked"] = json!(0));
+        let (healthy, lines) = health_lines(Some(&started), true, true);
+        assert!(!healthy);
+        assert!(lines.contains(&("Models", "not healthy: no answer yet (a + b)".to_string(), true)));
+        let checked = snap(&|v| {
+            v["checked"] = json!(0);
+            v["models_answer"] = json!(true);
+        });
+        let (healthy, lines) = health_lines(Some(&checked), true, true);
+        assert!(healthy, "{lines:?}");
+        assert!(lines.contains(&("Models", "healthy: answering (a + b)".to_string(), false)));
 
         // a judge that answers, and not as fast as sessions come in
         let behind = snap(&|v| {

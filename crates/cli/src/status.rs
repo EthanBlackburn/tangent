@@ -175,6 +175,9 @@ pub struct Snapshot {
     /// Why the judge's model does not answer, while it is down: the error
     /// of the request that found it so. None while it answers.
     pub model_down: Option<String>,
+    /// Whether every model has answered the check a run sends each as it
+    /// starts. Until then nothing says the models can be reached.
+    pub models_answer: bool,
 }
 
 impl Snapshot {
@@ -205,6 +208,7 @@ impl Snapshot {
             "underway": self.underway,
             "flow": self.flow,
             "model_down": self.model_down,
+            "models_answer": self.models_answer,
         })
     }
 
@@ -246,6 +250,7 @@ impl Snapshot {
                 .get("model_down")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            models_answer: v.get("models_answer").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -755,6 +760,7 @@ impl Tracker {
             underway: None,
             flow: None,
             model_down: None,
+            models_answer: false,
         };
         let tracker = Self {
             inner: Arc::new(Mutex::new(TrackerInner {
@@ -886,6 +892,17 @@ impl Tracker {
             return;
         }
         g.snapshot.model_down = why;
+        g.snapshot.updated_at = now_rfc3339();
+        write_atomic(&g.dir, &g.snapshot);
+    }
+
+    /// Every model answered its check.
+    pub fn set_answering(&self) {
+        let mut g = self.inner.lock().unwrap();
+        if g.snapshot.models_answer {
+            return;
+        }
+        g.snapshot.models_answer = true;
         g.snapshot.updated_at = now_rfc3339();
         write_atomic(&g.dir, &g.snapshot);
     }
@@ -1371,6 +1388,10 @@ mod tests {
         assert_eq!(read(dir.path()).unwrap().model_down.as_deref(), Some("connection refused"));
         tracker.set_down(None);
         assert_eq!(read(dir.path()).unwrap().model_down, None);
+        // and that the models answered their check
+        assert!(!read(dir.path()).unwrap().models_answer);
+        tracker.set_answering();
+        assert!(read(dir.path()).unwrap().models_answer);
     }
 
     #[test]

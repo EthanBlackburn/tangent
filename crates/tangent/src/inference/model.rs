@@ -343,8 +343,19 @@ impl Model {
         reply
     }
 
+    /// One request to find whether the model answers, as a run sends each
+    /// model when it starts: a key the provider refuses or a server that is
+    /// not there is then known before the first record needs it. It is
+    /// sent once, and a model that does not answer it is down from then,
+    /// as it is from any request that got no answer ([`Self::admit`]).
+    pub async fn check(&self, node: &str, request: CompletionRequest) -> Result<()> {
+        self.ask(&self.client, node, &request, true).await?;
+        tracing::info!(node, model = %self.name, "the model answered its check");
+        Ok(())
+    }
+
     async fn answer(&self, node: &str, request: CompletionRequest) -> Result<CompletionResponse> {
-        let reply = self.ask(&self.client, node, &request).await?;
+        let reply = self.ask(&self.client, node, &request, false).await?;
         let declined = reply.finish_reason() == Some(FinishReason::ContentFilter);
         match &self.fallback {
             Some((id, second)) if declined && !self.stop.finishing() => {
@@ -352,7 +363,7 @@ impl Model {
                     node, model = %self.name,
                     "{} declined the request, asking {id}", self.cfg.model
                 );
-                self.ask(second, node, &request).await
+                self.ask(second, node, &request, false).await
             }
             _ => Ok(reply),
         }
@@ -362,15 +373,17 @@ impl Model {
     /// within `timeout_ms`, a dropped connection, a 429, a 5xx) is sent
     /// again, `retries` times, a longer wait before each. One the provider
     /// would refuse the same way again (a key it rejects, a request it
-    /// cannot read) is the error at once.
+    /// cannot read) is the error at once. So is every error of a request
+    /// sent `once`.
     async fn ask(
         &self,
         client: &DynModel<Completion>,
         node: &str,
         request: &CompletionRequest,
+        once: bool,
     ) -> Result<CompletionResponse> {
         let tries = match self.admit() {
-            Admit::Asked => false,
+            Admit::Asked => once,
             Admit::Tries => true,
             Admit::Refused => {
                 return Err(anyhow::Error::new(Unreached(format!(

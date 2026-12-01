@@ -142,6 +142,13 @@ impl DagRuntime {
         for node in models.values() {
             node.keep(pending.is_some());
         }
+        // A run asks each model once as it starts, so that one that does
+        // not answer is known before the first record needs it. A replay
+        // and a run that is fed its records ask when they have something.
+        if consumers.is_some() {
+            let models = Arc::clone(&models);
+            tokio::spawn(async move { crate::inference::check(&models).await });
+        }
         let (engines, components) = load(
             &cfg,
             &plugins,
