@@ -1,0 +1,28 @@
+# The demo's pages, in the order it visits them. frames.sh draws each twice:
+# as the window shows it, and in a taller window (@TALL@) for scrolling.
+# the status as it was before the watch was stopped: replay.py keeps it
+status @DATA@/tangent/mac/final
+tab activity
+wait 4
+shot @OUT@/flow@TALL@.png
+alert backgroundtaskmanagementd
+wait 2
+shot @OUT@/alert2@TALL@.png
+alert com.microsoft.VSCode
+wait 2
+shot @OUT@/alert@TALL@.png
+overview
+group cleared
+wait 1.5
+shot @OUT@/cleared@TALL@.png
+group flagged
+wait 1.5
+shot @OUT@/flagged@TALL@.png
+judged com.microsoft.VSCode
+wait 6
+shot @OUT@/session@TALL@.png
+closejudged
+tab mac
+report
+wait 6
+shot @OUT@/mac@TALL@.png

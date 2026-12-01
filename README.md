@@ -24,9 +24,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Two runs of a Mac's watch, as a terminal follows it. In the first, a developer adds their own SSH key, installs redis and an editor extension; Tangent's judge marks the session and its reviewer clears it as benign, with no notification. In the second, an editor extension update hides a backdoor; the judge flags the editor, the terminal and the login item the backdoor adds, all three are reviewed malicious, and each becomes a macOS notification.">
+  <img src="docs/img/demo.gif" alt="A developer installs an update to an editor extension in a terminal. Fifty seconds later two Tangent notifications arrive: malicious activity. Tangent's app then shows the alert, with what happened and what to check first; a flow graph of every session it judged; the developer's own earlier SSH key setup, reviewed and cleared with no alert; a flagged session's page, with the reverse tunnel that ran and what started it; and which programs read the SSH keys, the Keychain and browser logins.">
   <br>
-  <sub>Tangent's terminal view (<code>tangent status --follow</code>) of <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">two recorded runs</a>, replayed from their records and sped up.</sub>
+  <sub>Tangent's app on a <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">recorded attack</a>, sped up. Every screen in the window is the app's own, drawn from a real run: <a href="docs/demo/README.md">what is real and what is the demo's</a>.</sub>
 </p>
 
 ---
