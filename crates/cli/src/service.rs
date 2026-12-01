@@ -599,14 +599,13 @@ fn health_lines(
     lines.push(("Watcher", watcher, wrong));
     // connected, and then taking what the kernel has for it: an event the
     // kernel dropped is in no session
-    let dropping = snap
+    let dropped = snap
         .filter(|_| alive && sensor)
         .and_then(|s| s.flow.as_ref())
-        .and_then(|f| Some((f.get("dropped_per_minute")?.as_f64()?, f.get("dropped")?.as_f64()?)))
-        .filter(|(a_minute, _)| *a_minute > 0.0);
-    let (connected, wrong) = match (sensor, dropping) {
+        .and_then(|f| Some((f.get("dropped_per_minute")?.as_f64()?, f.get("dropped")?.as_f64()?)));
+    let (connected, wrong) = match (sensor, dropped) {
         (false, _) => said("not connected".to_string(), true),
-        (true, Some((a_minute, in_all))) => said(
+        (true, Some((a_minute, in_all))) if a_minute > 0.0 => said(
             format!(
                 "dropping events: {} in the last minute, {} in this run",
                 counted(a_minute),
@@ -614,7 +613,12 @@ fn health_lines(
             ),
             true,
         ),
-        (true, None) => said("connected".to_string(), false),
+        // it takes everything now, and what it lost earlier is still lost
+        (true, Some((_, in_all))) if in_all > 0.0 => said(
+            format!("connected, {} events dropped earlier in this run", counted(in_all)),
+            false,
+        ),
+        (true, _) => said("connected".to_string(), false),
     };
     lines.push(("Sensor", connected, wrong));
     let Some(s) = snap.filter(|_| alive) else {
@@ -1645,6 +1649,19 @@ mod tests {
             "Sensor",
             "not healthy: dropping events: 51.2k in the last minute, 2.7M in this run".to_string(),
             true
+        )));
+        // one that has stopped dropping still says what it lost
+        let dropped = snap(&|v| {
+            v["flow"] = json!({"records_per_minute": 9000.0, "judged_per_minute": 6.0,
+                "dropped_per_minute": 0.0, "dropped": 718476,
+                "waiting": 1, "behind_seconds": 8, "behind": false})
+        });
+        let (healthy, lines) = health_lines(Some(&dropped), true, true);
+        assert!(healthy, "{lines:?}");
+        assert!(lines.contains(&(
+            "Sensor",
+            "healthy: connected, 718.5k events dropped earlier in this run".to_string(),
+            false
         )));
 
         // a model that is down is said before one that is behind
