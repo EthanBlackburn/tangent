@@ -49,6 +49,15 @@ struct SessionSummary: Equatable {
     let programs: [Program]
     let asked: [Asked]
 
+    /// The program a page is about: the one that did the most, which the
+    /// summary puts first. Not xpcproxy where there is another: launchd
+    /// starts every job through it, and it says nothing of what the job is.
+    var main: Program? { programs.first { $0.name != "xpcproxy" } ?? programs.first }
+
+    /// What a person would call the session: the agent that was asked, or
+    /// that program.
+    var title: String? { asked.last.map { agentName($0.agent) } ?? main?.name }
+
     static func parse(_ data: Data) -> SessionSummary? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let events = obj["events"] as? Int
@@ -105,6 +114,11 @@ struct SessionSummary: Equatable {
             asked: asked
         )
     }
+}
+
+/// An agent as a person names it.
+func agentName(_ agent: String) -> String {
+    agent == "claude-code" || agent.isEmpty ? "Claude Code" : agent
 }
 
 /// Asks `tangent session` for the window that is open, and holds its answer.
@@ -253,7 +267,7 @@ struct SessionStage: View {
     /// The program the page is about: the one that did the most, which the
     /// summary puts first. A session launchd started is entered through
     /// xpcproxy, which says nothing of what it is.
-    private var main: SessionSummary.Program? { model.summary?.programs.first }
+    private var main: SessionSummary.Program? { model.summary?.main }
 
     @ViewBuilder
     private var header: some View {
@@ -280,7 +294,7 @@ struct SessionStage: View {
             Spacer()
         }
 
-        Text(main?.name ?? (entry.isEmpty ? "Unknown" : entry))
+        Text(model.summary?.title ?? (chosen.name.isEmpty ? (entry.isEmpty ? "Unknown" : entry) : chosen.name))
             .font(.system(size: 24, weight: .semibold))
             .tracking(-0.4)
             .foregroundColor(Theme.ink)
@@ -288,7 +302,7 @@ struct SessionStage: View {
             .padding(.top, 16)
 
         if let main {
-            Text(SessionContent.about(main))
+            Text(SessionContent.about(main, named: model.summary?.title != main.name))
                 .font(.system(size: 12.5))
                 .foregroundColor(Theme.inkSecondary)
                 .textSelection(.enabled)
@@ -318,8 +332,10 @@ struct SessionContent: View {
     }
 
     /// A program in a line: who signed it, what started it, how much it did.
-    static func about(_ program: SessionSummary.Program) -> String {
-        var parts = [program.unsigned ? "Unsigned" : "Signed by \(program.signer)"]
+    static func about(_ program: SessionSummary.Program, named: Bool = false) -> String {
+        // under a title that is not the program's name, its name goes first
+        var parts = named ? ["Mostly \(program.name)"] : []
+        parts.append(program.unsigned ? "Unsigned" : "Signed by \(program.signer)")
         if !program.parents.isEmpty {
             let chain = program.parents.map { ($0 as NSString).lastPathComponent }
             parts.append("started by \(chain.joined(separator: ", from "))")
@@ -374,7 +390,7 @@ struct SessionContent: View {
             .padding(.bottom, 22)
         }
 
-        if let main = summary.programs.first {
+        if let main = summary.main {
             label("What it did")
             let actions = did(main)
             if actions.isEmpty {
@@ -390,7 +406,7 @@ struct SessionContent: View {
             }
         }
 
-        let others = Array(summary.programs.dropFirst())
+        let others = summary.programs.filter { $0.id != summary.main?.id }
         if !others.isEmpty {
             label("Other programs in this session")
                 .padding(.top, 26)

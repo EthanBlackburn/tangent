@@ -62,6 +62,10 @@ struct UnderwaySession: Identifiable, Equatable {
     /// `grouping` or `judging`.
     let stage: String
     let entry: String
+    /// What it is called: the watcher's name for it (what was asked of an
+    /// agent, launchd's job, the shell and its terminal, the app), or the
+    /// name of what was launched.
+    let name: String
     let events: Int
     let since: String
 
@@ -75,6 +79,8 @@ struct UnderwaySession: Identifiable, Equatable {
             window: window,
             stage: stage,
             entry: of["entry"] as? String ?? "",
+            name: (of["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? ((of["entry"] as? String ?? "") as NSString).lastPathComponent,
             events: of["events"] as? Int ?? 0,
             since: of["since"] as? String ?? ""
         )
