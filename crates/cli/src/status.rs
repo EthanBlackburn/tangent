@@ -346,21 +346,22 @@ pub fn called(first: &Value) -> Option<String> {
         let short = if short.len() > 2 { short[2..].join(".") } else { job.to_string() };
         return Some(short);
     }
-    const SHELLS: [&str; 9] = ["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu"];
-    if SHELLS.contains(&entry.trim_start_matches('-')) {
-        let within = text("/responsible").map(|r| app_of(r).unwrap_or_else(|| base(r)));
-        let turn = text("/session/turn").map(|_| ", an agent's turn").unwrap_or("");
-        return match within.filter(|w| !w.eq_ignore_ascii_case(entry)) {
-            Some(within) => Some(format!("{entry} in {within}{turn}")),
-            None if !turn.is_empty() => Some(format!("{entry}{turn}")),
-            None => None,
-        };
+    let app = app_of(path).or_else(|| text("/responsible").and_then(app_of));
+    // an agent's turn whose prompt is not this record: where it runs
+    if text("/session/turn").is_some() {
+        return Some(match app {
+            Some(app) => format!("Agent turn in {app}"),
+            None => format!("Agent turn ({entry})"),
+        });
     }
-    // an app, by its bundle's name: its entry is its signing identifier
-    app_of(path)
-        .or_else(|| text("/responsible").and_then(app_of))
-        .filter(|app| !app.eq_ignore_ascii_case(entry))
-        .map(str::to_string)
+    // a program by its name (a shell, tmux) is called with what it runs
+    // in; an app's entry is its signing identifier, and its name says more
+    let entry = entry.trim_start_matches('-');
+    if entry.contains('.') {
+        return app.filter(|app| !app.eq_ignore_ascii_case(entry)).map(str::to_string);
+    }
+    let within = app.or_else(|| text("/responsible").map(base))?;
+    (!within.eq_ignore_ascii_case(entry)).then(|| format!("{entry} in {within}"))
 }
 
 /// The sessions the pipeline has in hand and has not judged, for the app:
@@ -1162,6 +1163,13 @@ mod tests {
         let helper = json!({"session": {"id": "4", "entry": "com.google.Chrome"},
             "process": {"path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"}});
         assert_eq!(called(&helper).as_deref(), Some("Google Chrome"));
+        let turn = json!({"session": {"id": "6", "entry": "/bin/zsh", "turn": "t"},
+            "process": {"path": "/usr/bin/git"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        assert_eq!(called(&turn).as_deref(), Some("Agent turn in Ghostty"));
+        let mux = json!({"session": {"id": "7", "entry": "/opt/homebrew/bin/tmux"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        assert_eq!(called(&mux).as_deref(), Some("tmux in Ghostty"));
         // nothing more to say than its entry does
         let plain = json!({"session": {"id": "5", "entry": "/usr/sbin/syspolicyd"},
             "process": {"path": "/usr/sbin/syspolicyd"}});
