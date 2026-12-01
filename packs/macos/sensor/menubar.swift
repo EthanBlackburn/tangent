@@ -399,6 +399,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onCopyStatus = { [weak self] in
             self?.copyDiagnostics()
         }
+        store.onUninstall = { [weak self] in
+            self?.confirmUninstall()
+        }
         store.onReloadRequested = { [weak self] in
             self?.reload()
             self?.refreshModelChoices()
@@ -895,6 +898,20 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
 
     @objc private func resumeWatching() {
         runTangentCLI(["up"], busyLabel: "Starting…")
+    }
+
+    /// Asks, and then has `tangent uninstall` take Tangent's jobs back from
+    /// macOS, this menu bar's last: dragging the app to the Trash alone
+    /// would leave them registered.
+    private func confirmUninstall() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Uninstall Tangent?"
+        alert.informativeText = "Tangent stops watching this Mac and no longer starts at login. Saved API keys are removed. Your logs are kept. Afterwards, move Tangent to the Trash."
+        alert.addButton(withTitle: "Uninstall")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runTangentCLI(["uninstall"], busyLabel: "Uninstalling…")
     }
 
     private func runTangentCLI(_ args: [String], busyLabel: String) {

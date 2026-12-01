@@ -730,6 +730,7 @@ final class TangentStore: ObservableObject {
     var onOpenLog: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onCopyStatus: (() -> Void)?
+    var onUninstall: (() -> Void)?
     var onReloadRequested: (() -> Void)?
 
     init(watchDir: String, tangentBin: String) {
@@ -2310,6 +2311,9 @@ private struct HealthStage: View {
                     link("Open data folder", "folder") { store.onOpenFolder?() }
                     link("Copy diagnostics", "doc.on.doc") { store.onCopyStatus?() }
                 }
+                // Apart from the rest: it is not one to click in passing.
+                link("Uninstall Tangent…", "trash") { store.onUninstall?() }
+                    .padding(.top, 6)
             }
             .frame(maxWidth: 560, alignment: .leading)
             .padding(.horizontal, 36)

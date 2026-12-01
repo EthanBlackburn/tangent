@@ -976,9 +976,10 @@ pub async fn uninstall(purge: bool) -> Result<()> {
     before_the_app()?;
     // The jobs are taken back from macOS while the app is still there to
     // ask it: one that is deleted first leaves them registered.
+    // The menu bar's last: asked from its window, this is its child.
     let app = app().ok();
     if let Some(app) = &app {
-        service(app, &["unregister", "watch", "app", "sensor"])?;
+        service(app, &["unregister", "watch", "sensor", "app"])?;
     }
     // Remove API keys from the macOS Login Keychain before Tangent.app goes.
     keychain_clear_all();
