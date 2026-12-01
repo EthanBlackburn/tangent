@@ -1,12 +1,18 @@
 // daemon.swift: privileged capture daemon for `Tangent.app`.
 //
-//   tangent-sensor daemon [--socket-dir /var/run/tangent] [--uid <uid>]
+//   tangent-sensor daemon [--socket-dir /var/run/tangent]
 //
 // Runs as root under launchd (LaunchDaemon) so the user's `tangent` process
 // never needs sudo after install and no LLM/WASM/network code runs as root.
 //
-// Exposes two Unix domain sockets in `socket-dir`, owned by `uid` (mode 0600),
-// and checks `getpeereid` on every connection:
+// Its job is the app's own (jobs/sensor.plist, registered by `tangent-sensor
+// service`): one file for every Mac, so it names no user. Who may connect is
+// decided here, for each connection, by who is on the other end
+// (`getpeereid`): whoever is at this Mac's screen, or an administrator. What
+// it serves is every user's activity, and neither of those gains by it: the
+// one is who is watched, and the other may already read anything.
+//
+// Exposes two Unix domain sockets in `socket-dir`:
 //   - `es.sock`  : NDJSON Endpoint Security stream (lazy-started on connect)
 //   - `net.sock` : raw `/usr/sbin/tcpdump` lines (lazy-started on connect)
 //
@@ -16,6 +22,7 @@
 import Darwin
 import EndpointSecurity
 import Foundation
+import SystemConfiguration
 
 private let defaultSocketDir = "/var/run/tangent"
 private let tcpdumpPath = "/usr/sbin/tcpdump"
@@ -38,13 +45,10 @@ private let tcpdumpArgs = [
 
 private struct DaemonArgs {
     let socketDir: String
-    let uid: uid_t
-    let gid: gid_t
 }
 
 private func parseDaemonArgs() -> DaemonArgs {
     var socketDir = defaultSocketDir
-    var uidArg: uid_t? = nil
     let args = Array(CommandLine.arguments.dropFirst(2))
     var i = 0
     while i < args.count {
@@ -53,26 +57,16 @@ private func parseDaemonArgs() -> DaemonArgs {
             guard i + 1 < args.count else { fail("--socket-dir requires a path") }
             socketDir = args[i + 1]
             i += 2
-        case "--uid":
-            guard i + 1 < args.count, let parsed = UInt32(args[i + 1]) else {
-                fail("--uid requires a numeric user id")
-            }
-            uidArg = uid_t(parsed)
-            i += 2
         default:
             fail("unknown daemon argument: \(args[i])")
         }
     }
-    let uid = uidArg ?? geteuid()
-    var gid: gid_t = getegid()
-    if let pw = getpwuid(uid) {
-        gid = pw.pointee.pw_gid
-    }
-    return DaemonArgs(socketDir: socketDir, uid: uid, gid: gid)
+    return DaemonArgs(socketDir: socketDir)
 }
 
-/// Binds a Unix stream socket at `path`, owned by `uid:gid` with mode 0600.
-private func bindUnixSocket(at path: String, uid: uid_t, gid: gid_t) -> Int32 {
+/// Binds a Unix stream socket at `path` that any user may connect to: who
+/// is let in is `peerAuthorized`'s to say, a connection at a time.
+private func bindUnixSocket(at path: String) -> Int32 {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else {
         fail("socket(\(path)) failed: \(String(cString: strerror(errno)))")
@@ -95,8 +89,7 @@ private func bindUnixSocket(at path: String, uid: uid_t, gid: gid_t) -> Int32 {
     }
     // Remove any stale socket file without following symlinks.
     _ = Darwin.unlink(path)
-    // Create the socket with restrictive umask so there is no window where it is world-accessible.
-    let oldMask = umask(0o177)
+    let oldMask = umask(0o111)
     let bound = withUnsafePointer(to: &addr) { ptr in
         ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
             Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -108,15 +101,7 @@ private func bindUnixSocket(at path: String, uid: uid_t, gid: gid_t) -> Int32 {
         Darwin.close(fd)
         fail("bind(\(path)) failed: \(msg)")
     }
-    if geteuid() == 0 {
-        if chown(path, uid, gid) != 0 {
-            let msg = String(cString: strerror(errno))
-            Darwin.close(fd)
-            _ = Darwin.unlink(path)
-            fail("chown(\(path)) failed: \(msg)")
-        }
-    }
-    if chmod(path, 0o600) != 0 {
+    if chmod(path, 0o666) != 0 {
         let msg = String(cString: strerror(errno))
         Darwin.close(fd)
         _ = Darwin.unlink(path)
@@ -136,16 +121,35 @@ private func bindUnixSocket(at path: String, uid: uid_t, gid: gid_t) -> Int32 {
     return fd
 }
 
-/// Verifies the connected Unix peer belongs to `allowedUid` (or root).
-private func peerAuthorized(_ clientFd: Int32, allowedUid: uid_t) -> Bool {
+/// The user at this Mac's screen, if anyone is: the one logged in at the
+/// window server, and nobody at the login window.
+private func consoleUser() -> uid_t? {
+    var uid: uid_t = 0
+    guard let name = SCDynamicStoreCopyConsoleUser(nil, &uid, nil) as String?,
+          !name.isEmpty, name != "loginwindow" else { return nil }
+    return uid
+}
+
+/// Whether `uid` is one of this Mac's administrators (group `admin`, 80).
+private func isAdministrator(_ uid: uid_t) -> Bool {
+    guard let pw = getpwuid(uid) else { return false }
+    var count: Int32 = 64
+    var groups = [Int32](repeating: 0, count: Int(count))
+    guard getgrouplist(pw.pointee.pw_name, Int32(bitPattern: pw.pointee.pw_gid), &groups, &count) >= 0 else { return false }
+    return groups.prefix(Int(count)).contains(80)
+}
+
+/// Whether the connected Unix peer may have what the sensor sees: root, the
+/// user at this Mac's screen, or an administrator.
+private func peerAuthorized(_ clientFd: Int32) -> Bool {
     var euid: uid_t = 0
     var egid: gid_t = 0
     guard getpeereid(clientFd, &euid, &egid) == 0 else {
         warn("getpeereid failed: \(String(cString: strerror(errno)))")
         return false
     }
-    guard euid == allowedUid || euid == 0 else {
-        warn("rejected connection from uid \(euid) (expected \(allowedUid))")
+    guard euid == 0 || euid == consoleUser() || isAdministrator(euid) else {
+        warn("rejected connection from uid \(euid): neither at this Mac's screen nor an administrator")
         return false
     }
     return true
@@ -498,7 +502,6 @@ private final class NetSession {
 
 private func acceptLoop(
     listenFd: Int32,
-    allowedUid: uid_t,
     queue: DispatchQueue,
     onClient: @escaping (Int32) -> Void
 ) -> DispatchSourceRead {
@@ -511,7 +514,7 @@ private func acceptLoop(
                 warn("accept failed: \(String(cString: strerror(errno)))")
                 break
             }
-            guard peerAuthorized(clientFd, allowedUid: allowedUid) else {
+            guard peerAuthorized(clientFd) else {
                 Darwin.close(clientFd)
                 continue
             }
@@ -543,17 +546,17 @@ func runDaemon() -> Never {
     let esPath = (args.socketDir as NSString).appendingPathComponent("es.sock")
     let netPath = (args.socketDir as NSString).appendingPathComponent("net.sock")
 
-    let esListenFd = bindUnixSocket(at: esPath, uid: args.uid, gid: args.gid)
-    let netListenFd = bindUnixSocket(at: netPath, uid: args.uid, gid: args.gid)
+    let esListenFd = bindUnixSocket(at: esPath)
+    let netListenFd = bindUnixSocket(at: netPath)
 
     let esSession = ESSession()
     let netSession = NetSession()
 
     let acceptQueue = DispatchQueue(label: "com.ethanblackburn.tangent.daemon.accept")
-    activeSources.append(acceptLoop(listenFd: esListenFd, allowedUid: args.uid, queue: acceptQueue) { fd in
+    activeSources.append(acceptLoop(listenFd: esListenFd, queue: acceptQueue) { fd in
         esSession.attach(fd: fd)
     })
-    activeSources.append(acceptLoop(listenFd: netListenFd, allowedUid: args.uid, queue: acceptQueue) { fd in
+    activeSources.append(acceptLoop(listenFd: netListenFd, queue: acceptQueue) { fd in
         netSession.attach(fd: fd)
     })
 

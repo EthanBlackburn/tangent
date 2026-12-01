@@ -8,7 +8,7 @@ documentation.workspace = true
 readme.workspace = true
 
 [features]
-alloc-prof = ["dep:libc", "dep:tikv-jemalloc-ctl"]
+alloc-prof = ["dep:tikv-jemalloc-ctl"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -26,7 +26,7 @@ tracing = "0.1.41"
 serde_yaml = "0.9.34"
 tikv-jemallocator = { version = "0.6.1", features = ["profiling"] }
 tikv-jemalloc-ctl = {version = "0.6.1", features = ["stats", "profiling"], optional=true}
-libc = {version = "0.2.177", optional=true}
+libc = "0.2.177"
 rand_chacha = "0.9.0"
 ahash = "0.8.12"
 reqwest = { version = "0.12.24", features = ["json"] }

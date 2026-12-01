@@ -1068,7 +1068,9 @@ private func defaultWatchDir() -> String {
 }
 
 private func findTangentBinary() -> String {
+    // the app's own, which is this version's, before one that was installed apart
     let candidates = [
+        (Bundle.main.bundlePath as NSString).appendingPathComponent("Contents/MacOS/tangent"),
         "/opt/homebrew/bin/tangent",
         "/usr/local/bin/tangent",
         (NSHomeDirectory() as NSString).appendingPathComponent(".cargo/bin/tangent"),

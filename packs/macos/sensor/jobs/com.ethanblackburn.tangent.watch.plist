@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The watch: `tangent watch mac`, as the person, with the bundle's tangent.
+  Who judges is read from service.json, and the keys from the Keychain.
+
+  It names no ProcessType: as Background, macOS throttles the watch's disk
+  reads, and a reviewer's query of the lake that takes half a second takes
+  most of a minute. And it may hold more files open than launchd's 256, which
+  a query over a lake of some days needs.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ethanblackburn.tangent.watch</string>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/tangent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>tangent</string>
+        <string>watch</string>
+        <string>mac</string>
+        <string>--keychain</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>BUNDLE_ID</string>
+</dict>
+</plist>

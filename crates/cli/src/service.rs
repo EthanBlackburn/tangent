@@ -1,23 +1,21 @@
 //! Background macOS service management: `tangent up`, `tangent down`,
 //! `tangent status`, and `tangent uninstall`.
 //!
-//! Privilege split:
-//! - `/Library/LaunchDaemons/com.ethanblackburn.tangent.sensor.plist` (root):
-//!   runs `tangent-sensor daemon` from root's own copy of the app, under
-//!   `/Library/Application Support/Tangent`, exclusively for Endpoint
-//!   Security + tcpdump over `0600` user-owned Unix sockets under
-//!   `/var/run/tangent`. Lazy-starts on client connect (0% CPU when paused).
-//!   The copy in `/Applications` is never run as root: an administrator's
-//!   programs can replace what is there without a password.
-//! - `~/Library/LaunchAgents/com.ethanblackburn.tangent.watch.plist` (user):
-//!   runs the watch (`tangent watch mac`, which only launchd may start) unprivileged, connecting to the daemon sockets
-//!   with zero sudo prompts.
-//! - `~/Library/LaunchAgents/com.ethanblackburn.tangent.app.plist` (user Aqua):
-//!   runs `/Applications/Tangent.app/Contents/MacOS/tangent-sensor menubar`.
+//! The three jobs are Tangent.app's own, in its bundle, and the app registers
+//! them with macOS (`tangent-sensor service`, packs/macos/sensor/service.swift):
+//! nothing is written outside the bundle and nothing asks for a password. The
+//! person approves them once, with a switch in System Settings.
+//! - the sensor (root): `tangent-sensor daemon`, exclusively for Endpoint
+//!   Security + tcpdump over Unix sockets under `/var/run/tangent`.
+//!   Lazy-starts on client connect (0% CPU when paused). macOS runs it from
+//!   the app only as the app's signer signed it.
+//! - the watch (user): `tangent watch mac`, which only launchd may start,
+//!   unprivileged, connecting to the daemon's sockets.
+//! - the menu bar (user, with a screen): `tangent-sensor menubar`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{IsTerminal as _, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -33,27 +31,16 @@ pub const SENSOR_LABEL: &str = "com.ethanblackburn.tangent.sensor";
 pub const WATCH_LABEL: &str = "com.ethanblackburn.tangent.watch";
 pub const APP_LABEL: &str = "com.ethanblackburn.tangent.app";
 
-const DAEMON_PLIST: &str = "/Library/LaunchDaemons/com.ethanblackburn.tangent.sensor.plist";
-const DAEMON_LOG: &str = "/var/log/tangent-sensor.log";
-/// How long a LaunchAgent told to stop is waited for. launchd kills what has
-/// not ended twenty seconds after it asked.
-const STOPS_WITHIN: Duration = Duration::from_secs(25);
+/// Where a tangent from before the app registered its own jobs put the
+/// sensor's, with sudo.
+const OLD_DAEMON_PLIST: &str = "/Library/LaunchDaemons/com.ethanblackburn.tangent.sensor.plist";
+/// How long the switch in System Settings is waited for.
+const APPROVED_WITHIN: Duration = Duration::from_secs(300);
 const SERVICE_FILE: &str = "service.json";
 const LEGACY_ENV_FILE: &str = "env";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const FDA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
-/// What has macOS file a job under the app: with it, Login Items &
-/// Extensions lists the job under "Tangent", and without it under the name
-/// on the certificate the sensor is signed with. macOS takes it only from a
-/// job whose program is signed by the app's team, which the sensor is and
-/// the `tangent` the watcher's job runs is not: that job is listed as
-/// "tangent", from no developer macOS knows.
-const OF_THE_APP: &str = concat!(
-    "    <key>AssociatedBundleIdentifiers</key>\n",
-    "    <string>com.ethanblackburn.tangent.sensor</string>"
-);
-
 /// A provider as `--provider` and service.json name it.
 fn provider_name(provider: Provider) -> String {
     use clap::ValueEnum as _;
@@ -90,6 +77,31 @@ fn read_named(dir: &Path) -> Option<(String, String)> {
     match val.get("models")?.as_array()?.as_slice() {
         [Value::String(judge), Value::String(reviewer)] => Some((judge.clone(), reviewer.clone())),
         _ => None,
+    }
+}
+
+/// Who judges, as `tangent up` last left it in `dir`: the provider, none
+/// being the model on this Mac, and the models it named, if it named any.
+/// The watch's job names neither: it is one file for every Mac.
+pub fn chosen(dir: &Path) -> (Option<Provider>, Option<(String, String)>) {
+    let provider = read_choice(dir).flatten();
+    (provider, read_named(dir).filter(|_| provider.is_some()))
+}
+
+/// Has what this process prints from here on go to `dir`'s `daemon.log`:
+/// what the watch says before it has a log of its own, and a panic's last
+/// words. launchd would write them to a file its job named, and the job is
+/// one file for every Mac, which can name nobody's home.
+pub fn says_in(dir: &Path) {
+    use std::os::fd::AsRawFd as _;
+    let Ok(log) = fs::OpenOptions::new().create(true).append(true).open(dir.join("daemon.log")) else {
+        return;
+    };
+    // SAFETY: both are open descriptors of this process, and dup2 only
+    // makes 1 and 2 name the file the first does.
+    unsafe {
+        libc::dup2(log.as_raw_fd(), 1);
+        libc::dup2(log.as_raw_fd(), 2);
     }
 }
 
@@ -137,19 +149,11 @@ fn write_service_state(
 /// Locates `Tangent.app/Contents/MacOS/tangent-sensor` to broker macOS Login
 /// Keychain operations under the app's Developer ID signing identity.
 fn keychain_broker() -> Option<PathBuf> {
-    if let Some(custom) = std::env::var_os("TANGENT_SENSOR_APP")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        let bin = custom.join("Contents/MacOS/tangent-sensor");
-        if bin.is_file() {
-            return Some(bin);
-        }
+    if let Ok(app) = app() {
+        return Some(app.join(SENSOR_IN_APP));
     }
-    let installed = tangent_shared::sensor::installed_binary();
-    if installed.is_file() {
-        return Some(installed);
-    }
+    // A pipeline of the owner's own (`tangent watch --config`), with no app
+    // installed: the sensor fetched for it has the same keys.
     if let Ok(cache_dir) = tangent_shared::sensor::dir() {
         let cached = tangent_shared::sensor::binary(&cache_dir);
         if cached.is_file() {
@@ -286,6 +290,11 @@ pub async fn up(
         bail!("`tangent up` manages the macOS background watcher and menu bar, and this machine is not a Mac");
     }
 
+    // The app, whose jobs these are, before anything is written: without
+    // it, or over an earlier Tangent's, nothing here can start.
+    let app = app()?;
+    before_the_app()?;
+
     let dir = watch::data_dir("mac")?;
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
 
@@ -387,11 +396,7 @@ pub async fn up(
         }
     }
 
-    // 1. Ensure `/Applications/Tangent.app` + root LaunchDaemon are installed and running
-    //    first, so Keychain items are written under `/Applications/Tangent.app`'s own signature.
-    let uid = current_uid()?;
-    let app_replaced = ensure_sensor_daemon(uid).await?;
-
+    // 1. The keys, kept under the app's signature.
     for (var, val) in &pending_secrets {
         keychain_set(var, val)?;
     }
@@ -404,44 +409,27 @@ pub async fn up(
     // Remove any legacy plaintext `env` file now that secrets live in Keychain.
     let _ = fs::remove_file(dir.join(LEGACY_ENV_FILE));
 
-    // 2. Install & bootstrap the unprivileged user LaunchAgents (watcher + menu bar).
-    let agents_dir = launch_agents_dir()?;
-    fs::create_dir_all(&agents_dir)
-        .with_context(|| format!("creating {}", agents_dir.display()))?;
-
-    // The path tangent was run by, not what it links to: Homebrew's
-    // /opt/homebrew/bin/tangent is a link into a directory named for the
-    // version, which the next upgrade removes.
-    let tangent_bin = std::env::current_exe().context("finding current tangent executable")?;
-    let tangent_bin = std::path::absolute(&tangent_bin).unwrap_or(tangent_bin);
-
-    let watch_plist_path = agents_dir.join(format!("{WATCH_LABEL}.plist"));
-    let watch_xml = watch_agent_plist(&tangent_bin, &dir, provider, named.as_ref(), provider.is_some());
-    let app_plist_path = agents_dir.join(format!("{APP_LABEL}.plist"));
-    let app_xml = app_agent_plist(&tangent_shared::sensor::installed_binary(), &dir, &tangent_bin);
-
-    let gui_domain = format!("gui/{uid}");
-    stop_agent(&gui_domain, WATCH_LABEL)?;
+    // 2. The jobs. The watch reads who judges from service.json, so one that
+    //    is up already is started again to read this choice.
+    let watching = is_agent_loaded(WATCH_LABEL);
     // What the last watch left is not this one's: without this, the wait
     // below reads yesterday's error as today's.
     let _ = fs::remove_file(dir.join(status::FILE));
-    fs::write(&watch_plist_path, watch_xml)
-        .with_context(|| format!("writing {}", watch_plist_path.display()))?;
-    start_agent(&gui_domain, WATCH_LABEL, &watch_plist_path)?;
-
-    if headless {
-        // No menu bar now, and none at the next login: its job is stopped
-        // and its plist goes. The app stays where it is, for the watch's
-        // notifications and its keys.
-        stop_agent(&gui_domain, APP_LABEL)?;
-        match fs::remove_file(&app_plist_path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).with_context(|| format!("removing {}", app_plist_path.display()))
-            }
-            _ => {}
-        }
+    let wanted: &[&str] = if headless {
+        // No menu bar now, and none at the next login. The app stays where
+        // it is, for the watch's notifications and its keys.
+        service(&app, &["unregister", "app"])?;
+        &["sensor", "watch"]
     } else {
-        start_menu_bar(&gui_domain, &app_plist_path, &app_xml, app_replaced)?;
+        &["sensor", "watch", "app"]
+    };
+    if !registered(&app, wanted).await? {
+        println!("Tangent is not watching yet: its switch in System Settings is still off.");
+        println!("  General -> Login Items & Extensions -> Tangent. Then `tangent up` again.");
+        return Ok(());
+    }
+    if watching {
+        kickstart(WATCH_LABEL)?;
     }
 
     // 3. Wait briefly for watcher startup to confirm watching vs missing FDA.
@@ -491,18 +479,17 @@ pub async fn up(
     Ok(())
 }
 
-/// `tangent down [--all]`: stops the background Mac watcher (zero sudo; sensor
-/// daemon automatically drops to 0% CPU). Keeps the menu bar running showing
-/// "Paused" unless `--all` is passed.
+/// `tangent down [--all]`: stops the background Mac watcher (the sensor
+/// daemon automatically drops to 0% CPU), until `tangent up`. Keeps the menu
+/// bar running showing "Paused" unless `--all` is passed.
 pub async fn down(all: bool) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("`tangent down` manages the macOS background watcher, and this machine is not a Mac");
     }
-    let uid = current_uid()?;
-    let gui_domain = format!("gui/{uid}");
-    let _ = bootout(&gui_domain, WATCH_LABEL);
-    if all {
-        let _ = bootout(&gui_domain, APP_LABEL);
+    before_the_app()?;
+    // Taken back from macOS, so it stays down across a restart too.
+    if let Ok(app) = app() {
+        service(&app, if all { &["unregister", "watch", "app"] } else { &["unregister", "watch"] })?;
     }
 
     if let Ok(dir) = watch::data_dir("mac") {
@@ -986,42 +973,15 @@ pub async fn uninstall(purge: bool) -> Result<()> {
         bail!("`tangent uninstall` removes the macOS background service, and this machine is not a Mac");
     }
 
-    let uid = current_uid()?;
-    let gui_domain = format!("gui/{uid}");
-    let agents_dir = launch_agents_dir()?;
-
-    for label in [WATCH_LABEL, APP_LABEL] {
-        let _ = bootout(&gui_domain, label);
-        let plist = agents_dir.join(format!("{label}.plist"));
-        let _ = fs::remove_file(&plist);
+    before_the_app()?;
+    // The jobs are taken back from macOS while the app is still there to
+    // ask it: one that is deleted first leaves them registered.
+    let app = app().ok();
+    if let Some(app) = &app {
+        service(app, &["unregister", "watch", "app", "sensor"])?;
     }
-
-    // Remove API keys from the macOS Login Keychain before removing Tangent.app.
+    // Remove API keys from the macOS Login Keychain before Tangent.app goes.
     keychain_clear_all();
-
-    let needs_root = Path::new(DAEMON_PLIST).exists()
-        || tangent_shared::sensor::installed_app().exists()
-        || Path::new(tangent_shared::sensor::DAEMON_APP_DIR).exists()
-        || Path::new(tangent_shared::sensor::DAEMON_DIR).exists();
-
-    if needs_root {
-        println!("Removing root sensor daemon and /Applications/Tangent.app (requires sudo)...");
-        let script = format!(
-            "launchctl bootout system/{SENSOR_LABEL} 2>/dev/null || true; \
-             rm -f '{DAEMON_PLIST}' '{DAEMON_LOG}'; \
-             rm -rf '{}' '{}' '{}'",
-            tangent_shared::sensor::DAEMON_DIR,
-            tangent_shared::sensor::DAEMON_APP_DIR,
-            tangent_shared::sensor::installed_app().display()
-        );
-        let status = Command::new("sudo")
-            .args(["-p", "tangent uninstall password: ", "--", "/bin/sh", "-c", &script])
-            .status()
-            .context("running sudo for uninstall")?;
-        if !status.success() {
-            bail!("sudo uninstall failed ({status})");
-        }
-    }
 
     if let Ok(dir) = watch::data_dir("mac") {
         // Also remove any legacy plaintext env file left by an older build.
@@ -1037,75 +997,173 @@ pub async fn uninstall(purge: bool) -> Result<()> {
         }
     }
 
-    println!("Tangent background service and menu bar removed.");
+    println!("Tangent's sensor, watch and menu bar are stopped and no longer start at login.");
+    if let Some(app) = app {
+        println!("{} can go to the Trash now.", app.display());
+    }
     Ok(())
 }
 
-// MARK: root LaunchDaemon installation
+// MARK: the app and its jobs
 
-/// Whether the app at `installed` is the one at `source`: the same sensor
-/// and the same Info.plist, which has its version.
-fn same_app(source: &Path, installed: &Path) -> bool {
-    ["Contents/MacOS/tangent-sensor", "Contents/Info.plist"]
-        .iter()
-        .all(|file| match (fs::read(source.join(file)), fs::read(installed.join(file))) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        })
+/// The sensor in an app: what registers the app's jobs and keeps its keys.
+const SENSOR_IN_APP: &str = "Contents/MacOS/tangent-sensor";
+
+/// The Tangent.app this tangent goes with: the one it is inside, as
+/// `Contents/MacOS/tangent`, or else the one in /Applications.
+/// `TANGENT_SENSOR_APP` names another, a build of one's own.
+fn app() -> Result<PathBuf> {
+    if let Some(named) = std::env::var_os("TANGENT_SENSOR_APP").filter(|p| !p.is_empty()) {
+        let named = PathBuf::from(named);
+        if !named.join(SENSOR_IN_APP).is_file() {
+            bail!(
+                "TANGENT_SENSOR_APP names {}, and there is no app with a sensor in it there",
+                named.display()
+            );
+        }
+        return Ok(named);
+    }
+    let inside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.canonicalize().ok())
+        .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf))
+        .filter(|app| app.join(SENSOR_IN_APP).is_file());
+    if let Some(app) = inside {
+        return Ok(app);
+    }
+    let installed = tangent_shared::sensor::installed_app();
+    if installed.join(SENSOR_IN_APP).is_file() {
+        return Ok(installed);
+    }
+    bail!(
+        "Tangent.app is what watches a Mac, and it is not in /Applications: \
+         Tangent.dmg, at https://github.com/EthanBlackburn/tangent/releases/latest, has it"
+    )
 }
 
-/// Installs or updates both copies of `Tangent.app` and the root LaunchDaemon
-/// unless they are this tangent's sensor already, with the daemon listening.
-/// Needs zero `sudo` when already up to date. Whether the app was installed
-/// or replaced, which what runs from it has to be started again for.
-/// Starts the menu bar from `plist`, whose text is `xml`, unless it runs
-/// as that already; whether it was running.
-///
-/// The menu bar's Resume runs `tangent up`, as the menu bar's child:
-/// stopping the menu bar would end the command before it was started
-/// again. One that is up and was started as it would be now is left
-/// running. One running from an app that has just been replaced is the
-/// old app still, whatever its plist says, and is started again from the
-/// new.
-fn start_menu_bar(gui_domain: &str, plist: &Path, xml: &str, app_replaced: bool) -> Result<bool> {
-    let current = !app_replaced
-        && is_agent_loaded(APP_LABEL)
-        && fs::read_to_string(plist).is_ok_and(|now| now == xml);
-    if !current {
-        stop_agent(gui_domain, APP_LABEL)?;
-        fs::write(plist, xml).with_context(|| format!("writing {}", plist.display()))?;
-        start_agent(gui_domain, APP_LABEL, plist)?;
+/// The app's three jobs as macOS has them: `enabled`, `requiresApproval`
+/// (its switch in System Settings is off), `notRegistered` or `notFound`.
+#[derive(Debug, Default, PartialEq)]
+struct Jobs {
+    sensor: String,
+    watch: String,
+    app: String,
+}
+
+impl Jobs {
+    /// The line `tangent-sensor service` ends with, read.
+    fn read(said: &str) -> Option<Self> {
+        let line = said.lines().rev().find(|l| l.trim_start().starts_with('{'))?;
+        let v: Value = serde_json::from_str(line).ok()?;
+        let of = |job: &str| v.get(job).and_then(Value::as_str).unwrap_or_default().to_string();
+        Some(Self { sensor: of("sensor"), watch: of("watch"), app: of("app") })
     }
-    Ok(current)
+
+    fn of(&self, job: &str) -> &str {
+        match job {
+            "sensor" => &self.sensor,
+            "watch" => &self.watch,
+            _ => &self.app,
+        }
+    }
+}
+
+/// Asks the app of its jobs: only it may register them, being whose they
+/// are. `args` is what follows `tangent-sensor service`.
+fn service(app: &Path, args: &[&str]) -> Result<Jobs> {
+    let sensor = app.join(SENSOR_IN_APP);
+    let out = Command::new(&sensor)
+        .arg("service")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {} service", sensor.display()))?;
+    let jobs = Jobs::read(&String::from_utf8_lossy(&out.stdout));
+    match (out.status.success(), jobs) {
+        (true, Some(jobs)) => Ok(jobs),
+        _ => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            bail!(
+                "{} service {} failed: {}",
+                sensor.display(),
+                args.join(" "),
+                said.lines().last().unwrap_or("it said nothing").trim()
+            )
+        }
+    }
+}
+
+/// Stops with how to remove it when a tangent from before the app registered
+/// its own jobs is installed: its jobs have these names, and macOS will not
+/// have two of one name.
+fn before_the_app() -> Result<()> {
+    let agents = launch_agents_dir().ok();
+    let old_agent = |label: &str| agents.as_ref().is_some_and(|dir| dir.join(format!("{label}.plist")).exists());
+    if !Path::new(OLD_DAEMON_PLIST).exists() && !old_agent(WATCH_LABEL) && !old_agent(APP_LABEL) {
+        return Ok(());
+    }
+    bail!(
+        "an earlier Tangent is installed on this Mac, whose sensor was installed with sudo, and this one \
+         cannot start or stop it. Remove it first, with the tangent that installed it (`tangent uninstall`, \
+         which forgets your keys), or by hand, which keeps them:\n  \
+         launchctl bootout gui/$(id -u)/{WATCH_LABEL}; launchctl bootout gui/$(id -u)/{APP_LABEL}\n  \
+         rm -f ~/Library/LaunchAgents/{WATCH_LABEL}.plist ~/Library/LaunchAgents/{APP_LABEL}.plist\n  \
+         sudo launchctl bootout system/{SENSOR_LABEL}\n  \
+         sudo rm -rf {OLD_DAEMON_PLIST} '{}'\n\
+         Your logs are kept either way.",
+        tangent_shared::sensor::DAEMON_APP_DIR
+    )
+}
+
+/// Has the app register `wanted` of its jobs, and waits for the person where
+/// macOS asks them: a job is `requiresApproval` until Tangent's switch under
+/// Login Items is on, which System Settings is opened at. Whether they are
+/// all on.
+async fn registered(app: &Path, wanted: &[&str]) -> Result<bool> {
+    let mut register = vec!["register"];
+    register.extend(wanted);
+    let on = |jobs: &Jobs| wanted.iter().all(|job| jobs.of(job) == "enabled");
+    let mut jobs = service(app, &register)?;
+    if on(&jobs) {
+        return Ok(true);
+    }
+    println!("Tangent runs in the background, and macOS asks you first:");
+    println!("  System Settings -> General -> Login Items & Extensions is open. Switch Tangent on.");
+    let _ = service(app, &["settings"]);
+    let deadline = Instant::now() + APPROVED_WITHIN;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // The sensor is started by the switch. The others are started by
+        // being registered again once it is on.
+        jobs = service(app, &register)?;
+        if on(&jobs) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `tangent up` for whoever has named nobody to judge, on a Mac where
-/// Inkling is not started unasked: the sensor and the app are installed,
-/// the menu bar is started, and the app's window opens on its models,
-/// where a provider's key is set and a pair is picked. Nothing is judged
-/// until one is, and nothing is remembered, so the next `tangent up` is
-/// this one again. `ways` is each way to say it in a terminal instead.
-async fn choose_in_the_app(dir: &Path, ways: &str) -> Result<()> {
-    let uid = current_uid()?;
-    let app_replaced = ensure_sensor_daemon(uid).await?;
-
-    let agents_dir = launch_agents_dir()?;
-    fs::create_dir_all(&agents_dir)
-        .with_context(|| format!("creating {}", agents_dir.display()))?;
-    let tangent_bin = std::env::current_exe().context("finding current tangent executable")?;
-    let tangent_bin = std::path::absolute(&tangent_bin).unwrap_or(tangent_bin);
-    let app_plist_path = agents_dir.join(format!("{APP_LABEL}.plist"));
-    let app_xml = app_agent_plist(&tangent_shared::sensor::installed_binary(), dir, &tangent_bin);
-    let was_running = start_menu_bar(&format!("gui/{uid}"), &app_plist_path, &app_xml, app_replaced)?;
+/// Inkling is not started unasked: the sensor and the menu bar are
+/// registered, and the app's window opens on its models, where a provider's
+/// key is set and a pair is picked. Nothing is judged until one is, and
+/// nothing is remembered, so the next `tangent up` is this one again. `ways`
+/// is each way to say it in a terminal instead.
+async fn choose_in_the_app(_dir: &Path, ways: &str) -> Result<()> {
+    let app = app()?;
+    before_the_app()?;
+    let was_running = is_agent_loaded(APP_LABEL);
+    if !registered(&app, &["sensor", "app"]).await? {
+        println!("Tangent's switch in System Settings is still off: General -> Login Items & Extensions -> Tangent. Then `tangent up` again.");
+        return Ok(());
+    }
     // One that starts now opens its window itself, having found nobody
     // chosen; one that was up is asked to, as opening the app again does.
     if was_running {
-        let _ = Command::new("/usr/bin/open")
-            .arg(tangent_shared::sensor::installed_app())
-            .status();
+        let _ = Command::new("/usr/bin/open").arg(&app).status();
     }
 
-    println!("Tangent is installed and needs configuration.");
+    println!("Tangent needs configuration.");
     println!("  Choose a model in the window that opened, under Models & Keys. Watching starts once you do.");
     println!("  Or choose one here:\n");
     // the reason first, then the commands
@@ -1114,185 +1172,6 @@ async fn choose_in_the_app(dir: &Path, ways: &str) -> Result<()> {
     }
     Ok(())
 }
-
-/// Whether a daemon answers on the socket. The file alone does not say: a
-/// daemon that was unloaded, or killed, leaves it behind, and the watcher that
-/// then finds nobody there falls back to a sudo it cannot have.
-fn listening(sock: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(sock).is_ok()
-}
-
-async fn ensure_sensor_daemon(uid: u32) -> Result<bool> {
-    let installed_app = tangent_shared::sensor::installed_app();
-    let daemon_app = tangent_shared::sensor::daemon_app();
-    let sock_dir = tangent_shared::sensor::daemon_dir();
-    let es_sock = tangent_shared::sensor::es_socket(&sock_dir);
-
-    // The daemon's sockets are one user's. Another's `tangent up` would find
-    // them listening and never be let in.
-    #[cfg(unix)]
-    if let Ok(meta) = fs::metadata(&es_sock) {
-        use std::os::unix::fs::MetadataExt as _;
-        if meta.uid() != uid {
-            bail!(
-                "the sensor daemon on this Mac is installed for user {}, and serves one user: \
-                 `tangent uninstall` as them, then `tangent up` here",
-                meta.uid()
-            );
-        }
-    }
-
-    // The app to install: this version's, from the cache, or the one named.
-    // One that is named and is not there is said, not passed over for the
-    // release's: that sensor may be older than this tangent, and is then
-    // installed in place of the one meant.
-    let custom_app = std::env::var_os("TANGENT_SENSOR_APP")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from);
-    if let Some(custom) = &custom_app {
-        if !tangent_shared::sensor::binary(custom.parent().unwrap_or(Path::new("/")))
-            .is_file()
-            || custom.file_name() != Some(std::ffi::OsStr::new(tangent_shared::sensor::APP))
-        {
-            bail!(
-                "TANGENT_SENSOR_APP names {}, and there is no {} with a sensor in it there",
-                custom.display(),
-                tangent_shared::sensor::APP
-            );
-        }
-    }
-    let verified = custom_app.is_none();
-    let source_app = if let Some(custom) = custom_app {
-        custom
-    } else {
-        let cache_dir = tangent_shared::sensor::dir()?;
-        if !tangent_shared::sensor::binary(&cache_dir).is_file() {
-            fetch::sensor(&cache_dir).await?;
-        }
-        tangent_shared::sensor::check(&cache_dir)?;
-        cache_dir.join(tangent_shared::sensor::APP)
-    };
-
-    // Fast path: both copies are this sensor, the plist is there, and the
-    // daemon answers on its socket. An upgrade of tangent brings a new sensor, and is
-    // not this.
-    if same_app(&source_app, &installed_app)
-        && same_app(&source_app, &daemon_app)
-        && Path::new(DAEMON_PLIST).is_file()
-        && listening(&es_sock)
-    {
-        return Ok(false);
-    }
-
-    if !std::io::stdin().is_terminal() {
-        bail!(
-            "the sensor daemon is to be installed or updated, which asks for your password: \
-             run `tangent up` in a terminal"
-        );
-    }
-
-    let plist_xml = sensor_daemon_plist(&tangent_shared::sensor::daemon_binary(), &sock_dir, uid);
-    let tmp_plist = tempfile::NamedTempFile::new().context("creating temporary daemon plist")?;
-    fs::write(tmp_plist.path(), plist_xml)?;
-
-    // Root's copy is made first, in a directory only root writes to, and it
-    // is that copy that is checked, as root, after it is made: what was
-    // checked above sits in your cache, where anything running as you could
-    // change it while the password is typed. The copy in /Applications is
-    // made from root's.
-    let verify = if verified {
-        format!(
-            "{} --verify --strict --deep '-R={}' '{}'; ",
-            tangent_shared::sensor::CODESIGN,
-            shell_escape_str(&tangent_shared::sensor::requirement()),
-            shell_escape(&daemon_app),
-        )
-    } else {
-        println!(
-            "TANGENT_SENSOR_APP is set: {} is installed to run as root without its signature being checked.",
-            source_app.display()
-        );
-        String::new()
-    };
-    println!("Installing Tangent.app and root sensor daemon (asks for your password once)...");
-    // `bootout` returns before launchd has let go of the daemon, and a
-    // `bootstrap` in the meantime is refused ("Bootstrap failed: 5"): the
-    // old one is waited for, up to half a minute, and the new one is tried
-    // once more if it is refused all the same.
-    let install_script = format!(
-        "set -eu; \
-         launchctl bootout system/{SENSOR_LABEL} 2>/dev/null || true; \
-         n=0; while launchctl print system/{SENSOR_LABEL} >/dev/null 2>&1 && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done; \
-         rm -rf '{daemon_dir}'; \
-         mkdir -p '{daemon_dir}'; \
-         chown root:wheel '{daemon_dir}'; \
-         chmod 755 '{daemon_dir}'; \
-         /usr/bin/ditto '{src_app}' '{daemon_app}'; \
-         chown -R root:wheel '{daemon_app}'; \
-         chmod -R go-w '{daemon_app}'; \
-         {verify}\
-         rm -rf '{dest_app}'; \
-         /usr/bin/ditto '{daemon_app}' '{dest_app}'; \
-         cp '{tmp_plist}' '{DAEMON_PLIST}'; \
-         chown root:wheel '{DAEMON_PLIST}'; \
-         chmod 644 '{DAEMON_PLIST}'; \
-         launchctl bootstrap system '{DAEMON_PLIST}' || {{ sleep 3; launchctl bootstrap system '{DAEMON_PLIST}'; }}",
-        daemon_dir = shell_escape(Path::new(tangent_shared::sensor::DAEMON_APP_DIR)),
-        daemon_app = shell_escape(&daemon_app),
-        src_app = shell_escape(&source_app),
-        dest_app = shell_escape(&installed_app),
-        tmp_plist = shell_escape(tmp_plist.path()),
-    );
-
-    let status = Command::new("sudo")
-        .args([
-            "-p",
-            "tangent installs the Mac sensor daemon once. Password: ",
-            "--",
-            "/bin/sh",
-            "-c",
-            &install_script,
-        ])
-        .status()
-        .context("running sudo to install sensor daemon")?;
-    if !status.success() {
-        bail!("installing the sensor daemon failed ({status})");
-    }
-
-    // Wait briefly for the LaunchDaemon to bind `/var/run/tangent/es.sock`.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if listening(&es_sock) {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    // It is not left starting over as root every few seconds. sudo has just
-    // been given the password, and is not asked to ask again.
-    let _ = Command::new("sudo")
-        .args(["-n", "--", LAUNCHCTL, "bootout", &format!("system/{SENSOR_LABEL}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let said = fs::read_to_string(DAEMON_LOG).unwrap_or_default();
-    let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("nothing");
-    // A sensor from before the daemon takes `daemon` for no argument and
-    // starts as the sensor a terminal runs, which says this.
-    let old = if last.contains("give the terminal") {
-        format!(
-            "\nThe sensor installed, from {}, is one from before the daemon. A build of this tangent's own is named with TANGENT_SENSOR_APP=/path/to/Tangent.app.",
-            source_app.display()
-        )
-    } else {
-        String::new()
-    };
-    bail!(
-        "the sensor daemon was installed and is not listening on {}, and has been stopped. It said: {last}{old}",
-        es_sock.display()
-    )
-}
-
-// MARK: launchd helpers & plist generators
 
 fn launch_agents_dir() -> Result<PathBuf> {
     let home = std::env::var_os("HOME")
@@ -1337,43 +1216,16 @@ fn is_agent_loaded(label: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn bootout(domain: &str, label: &str) -> Result<()> {
-    let _ = Command::new(LAUNCHCTL)
-        .args(["bootout", &format!("{domain}/{label}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    Ok(())
-}
-
-/// Stops a LaunchAgent and waits until launchd has let go of it. `bootout`
-/// returns before that, and a `bootstrap` in the meantime is refused, or is
-/// taken for done when it is the old one still ending.
-fn stop_agent(domain: &str, label: &str) -> Result<()> {
-    if !is_agent_loaded(label) {
-        return Ok(());
-    }
-    let _ = bootout(domain, label);
-    let deadline = Instant::now() + STOPS_WITHIN;
-    while is_agent_loaded(label) {
-        if Instant::now() >= deadline {
-            bail!("{label} was told to stop and has not: `launchctl print {domain}/{label}` says what it is doing");
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(())
-}
-
-/// Starts a LaunchAgent that is not loaded, from its plist.
-fn start_agent(domain: &str, label: &str, plist: &Path) -> Result<()> {
+/// Has launchd end a job of this user's and start it again.
+fn kickstart(label: &str) -> Result<()> {
+    let uid = current_uid()?;
     let out = Command::new(LAUNCHCTL)
-        .args(["bootstrap", domain])
-        .arg(plist)
+        .args(["kickstart", "-k", &format!("gui/{uid}/{label}")])
         .output()
-        .with_context(|| format!("running launchctl bootstrap for {label}"))?;
+        .with_context(|| format!("running launchctl kickstart for {label}"))?;
     if !out.status.success() {
         bail!(
-            "launchctl bootstrap {label} failed: {}",
+            "launchctl kickstart {label} failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
@@ -1388,179 +1240,34 @@ fn open_fda_settings() {
         .status();
 }
 
-fn shell_escape(path: &Path) -> String {
-    shell_escape_str(&path.display().to_string())
-}
-
-/// `text` as it is written between single quotes in a shell.
-fn shell_escape_str(text: &str) -> String {
-    text.replace('\'', "'\\''")
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn plist_string_array(items: &[String]) -> String {
-    items
-        .iter()
-        .map(|item| format!("        <string>{}</string>", xml_escape(item)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Root LaunchDaemon plist for `tangent-sensor daemon`.
-pub fn sensor_daemon_plist(sensor_bin: &Path, socket_dir: &Path, uid: u32) -> String {
-    let args = vec![
-        sensor_bin.display().to_string(),
-        "daemon".to_string(),
-        "--socket-dir".to_string(),
-        socket_dir.display().to_string(),
-        "--uid".to_string(),
-        uid.to_string(),
-    ];
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>{SENSOR_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-{args}
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ThrottleInterval</key>
-    <integer>5</integer>
-    <key>StandardErrorPath</key>
-    <string>/var/log/tangent-sensor.log</string>
-{OF_THE_APP}
-</dict>
-</plist>
-"#,
-        args = plist_string_array(&args),
-    )
-}
-
-/// User LaunchAgent plist for `tangent watch mac`.
-///
-/// It names no `ProcessType`: as `Background`, macOS throttles the watcher's
-/// disk reads, and a reviewer's query of the lake that takes half a second
-/// takes most of a minute. And it may hold more files open than launchd's
-/// 256, which a query over a lake of some days needs.
-pub fn watch_agent_plist(
-    tangent_bin: &Path,
-    data_dir: &Path,
-    provider: Option<Provider>,
-    named: Option<&(String, String)>,
-    use_keychain: bool,
-) -> String {
-    let mut args = vec![
-        tangent_bin.display().to_string(),
-        "watch".to_string(),
-        "mac".to_string(),
-    ];
-    if let Some(provider) = provider {
-        args.push("--provider".to_string());
-        args.push(provider_name(provider));
-        if let Some((judge, reviewer)) = named {
-            args.push("--model".to_string());
-            args.push(format!("{judge},{reviewer}"));
-        }
-    }
-    if use_keychain {
-        args.push("--keychain".to_string());
-    }
-    let daemon_log = xml_escape(&data_dir.join("daemon.log").display().to_string());
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>{WATCH_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-{args}
-    </array>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    </dict>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>SoftResourceLimits</key>
-    <dict>
-        <key>NumberOfFiles</key>
-        <integer>4096</integer>
-    </dict>
-    <key>ThrottleInterval</key>
-    <integer>5</integer>
-    <key>StandardOutPath</key>
-    <string>{daemon_log}</string>
-    <key>StandardErrorPath</key>
-    <string>{daemon_log}</string>
-</dict>
-</plist>
-"#,
-        args = plist_string_array(&args),
-    )
-}
-
-/// User Aqua LaunchAgent plist for the native menu bar (`tangent-sensor menubar`).
-pub fn app_agent_plist(sensor_bin: &Path, data_dir: &Path, tangent_bin: &Path) -> String {
-    let args = vec![
-        sensor_bin.display().to_string(),
-        "menubar".to_string(),
-        "--dir".to_string(),
-        data_dir.display().to_string(),
-        "--tangent".to_string(),
-        tangent_bin.display().to_string(),
-    ];
-    let log = xml_escape(&data_dir.join("menubar.log").display().to_string());
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>{APP_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-{args}
-    </array>
-    <key>LimitLoadToSessionType</key>
-    <string>Aqua</string>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ThrottleInterval</key>
-    <integer>5</integer>
-    <key>StandardErrorPath</key>
-    <string>{log}</string>
-{OF_THE_APP}
-</dict>
-</plist>
-"#,
-        args = plist_string_array(&args),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the app says of its jobs is its last line, whatever it warned
+    /// of before it.
+    #[test]
+    fn the_jobs_are_read_from_what_the_app_says() {
+        let said = "registering watch: Operation not permitted\n{\"app\":\"enabled\",\"sensor\":\"requiresApproval\",\"watch\":\"notRegistered\"}\n";
+        let jobs = Jobs::read(said).unwrap();
+        assert_eq!(jobs.of("sensor"), "requiresApproval");
+        assert_eq!(jobs.of("watch"), "notRegistered");
+        assert_eq!(jobs.of("app"), "enabled");
+        assert_eq!(Jobs::read("nothing of the kind"), None);
+    }
+
+    /// The watch's job names nobody: who judges is what `tangent up` left,
+    /// and models are a provider's.
+    #[test]
+    fn the_watch_reads_who_was_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(chosen(dir.path()), (None, None));
+        let named = ("j".to_string(), "r".to_string());
+        write_service_state(dir.path(), Some(Provider::Anthropic), Some(&named), None).unwrap();
+        assert_eq!(chosen(dir.path()), (Some(Provider::Anthropic), Some(named.clone())));
+        write_service_state(dir.path(), None, None, None).unwrap();
+        assert_eq!(chosen(dir.path()), (None, None));
+    }
 
     #[test]
     fn health_is_well_only_when_every_line_is() {
@@ -1713,65 +1420,6 @@ mod tests {
     }
 
     #[test]
-    fn plists_escape_xml_and_include_expected_arguments() {
-        let daemon = sensor_daemon_plist(
-            &tangent_shared::sensor::daemon_binary(),
-            Path::new("/var/run/tangent"),
-            501,
-        );
-        // root runs its own copy, never the one in /Applications
-        assert!(daemon.contains(
-            "<string>/Library/Application Support/Tangent/Tangent.app/Contents/MacOS/tangent-sensor</string>"
-        ));
-        assert!(!daemon.contains("/Applications/"));
-        assert!(daemon.contains("<string>com.ethanblackburn.tangent.sensor</string>"));
-        assert!(daemon.contains("<string>daemon</string>"));
-        assert!(daemon.contains("<string>501</string>"));
-        // named by the app in Login Items, not by who signed it
-        let of_the_app = format!(
-            "<key>AssociatedBundleIdentifiers</key>\n    <string>{}</string>",
-            tangent_shared::sensor::IDENTIFIER
-        );
-        assert!(daemon.contains(&of_the_app));
-
-        let watch = watch_agent_plist(
-            Path::new("/opt/homebrew/bin/tangent"),
-            Path::new("/Users/a&b/.local/share/tangent/mac"),
-            Some(Provider::Bedrock),
-            None,
-            true,
-        );
-        assert!(!watch.contains("--model"), "a pair names no model");
-        let named = ("us.anthropic.claude-haiku-5-5".to_string(), "us.anthropic.claude-sonnet-5".to_string());
-        let other = watch_agent_plist(
-            Path::new("/opt/homebrew/bin/tangent"),
-            Path::new("/tmp/mac"),
-            Some(Provider::Bedrock),
-            Some(&named),
-            true,
-        );
-        assert!(other.contains(
-            "<string>--model</string>\n        <string>us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5</string>"
-        ));
-        assert!(watch.contains("<string>--provider</string>\n        <string>bedrock</string>"));
-        assert!(watch.contains("<string>--keychain</string>"));
-        // throttled, a query of the lake outlasts its time
-        assert!(!watch.contains("ProcessType"));
-        assert!(watch.contains("<key>NumberOfFiles</key>\n        <integer>4096</integer>"));
-        assert!(watch.contains("/Users/a&amp;b/.local/share/tangent/mac/daemon.log"));
-
-        let app = app_agent_plist(
-            Path::new("/Applications/Tangent.app/Contents/MacOS/tangent-sensor"),
-            Path::new("/Users/dev/.local/share/tangent/mac"),
-            Path::new("/opt/homebrew/bin/tangent"),
-        );
-        assert!(app.contains("<string>menubar</string>"));
-        assert!(app.contains("<string>Aqua</string>"));
-        assert!(app.contains(&of_the_app));
-        assert!(!watch.contains("AssociatedBundleIdentifiers"));
-    }
-
-    #[test]
     fn service_json_stores_nonsecret_env_and_refuses_secrets() {
         let dir = tempfile::tempdir().unwrap();
         let mut vars = BTreeMap::new();
@@ -1786,28 +1434,6 @@ mod tests {
             read_nonsecret_env(dir.path()).get("AWS_PROFILE").map(String::as_str),
             Some("prod")
         );
-    }
-
-    #[test]
-    fn an_app_is_the_same_when_its_sensor_and_its_version_are() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = |name: &str, sensor: &str, plist: &str| {
-            let app = dir.path().join(name);
-            fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            fs::write(app.join("Contents/MacOS/tangent-sensor"), sensor).unwrap();
-            fs::write(app.join("Contents/Info.plist"), plist).unwrap();
-            app
-        };
-        let this = app("this", "sensor", "0.3.3");
-        assert!(same_app(&this, &app("same", "sensor", "0.3.3")));
-        assert!(!same_app(&this, &app("older", "sensor", "0.3.2")));
-        assert!(!same_app(&this, &app("other", "another", "0.3.3")));
-        assert!(!same_app(&this, &dir.path().join("absent")));
-    }
-
-    #[test]
-    fn a_requirement_is_quoted_whole_for_the_shell() {
-        assert_eq!(shell_escape_str("it's \"x\""), "it'\\''s \"x\"");
     }
 
     /// The menu bar is given each way to judge this Mac: the one in use,

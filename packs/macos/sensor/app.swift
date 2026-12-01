@@ -277,7 +277,7 @@ private struct Clickable: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onHover { inside in hand(inside && enabled) }
-            .onChange(of: enabled) { enabled in
+            .onChange(of: enabled) { _, enabled in
                 if !enabled { hand(false) }
             }
             .onDisappear { hand(false) }

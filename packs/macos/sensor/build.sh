@@ -36,9 +36,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # what its notifications are shown under (notify.swift)
 cp AppIcon.icns "$app/Contents/Resources/"
 
-# both kinds of Mac in one binary, for macOS 13 and later (Info.plist says so too)
+# both kinds of Mac in one binary, for macOS 14 and later (Info.plist says so
+# too): the first where macOS holds a job to who signed it (jobs/'s
+# SpawnConstraint), which is what lets the sensor run from the app itself
 for arch in arm64 x86_64; do
-  swiftc -O -target "$arch-apple-macos13.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift app.swift report.swift session.swift flow.swift drill.swift -lEndpointSecurity -lbsm
+  swiftc -O -target "$arch-apple-macos14.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift service.swift app.swift report.swift session.swift flow.swift drill.swift -lEndpointSecurity -lbsm
 done
 lipo -create build/tangent-sensor.arm64 build/tangent-sensor.x86_64 -output "$app/Contents/MacOS/tangent-sensor"
 rm build/tangent-sensor.arm64 build/tangent-sensor.x86_64
@@ -66,6 +68,14 @@ fi
 
 sed -e "s/BUNDLE_ID/$bundle_id/" -e "s/VERSION/$version/" Info.plist > "$app/Contents/Info.plist"
 cp "$profile" "$app/Contents/embedded.provisionprofile"
+# The jobs the app registers for itself (service.swift), where macOS looks
+# for them. The watch is tangent's, and is there when tangent is.
+team_id=$(plutil -extract Entitlements.com\\.apple\\.developer\\.team-identifier raw build/profile.plist)
+mkdir -p "$app/Contents/Library/LaunchDaemons" "$app/Contents/Library/LaunchAgents"
+job() { sed -e "s/BUNDLE_ID/$bundle_id/g" -e "s/TEAM_ID/$team_id/g" -e '/^<!--$/,/^-->$/d' -e '/^<!--.*-->$/d' "jobs/$1" > "$app/Contents/Library/$2/$1"; plutil -lint -s "$app/Contents/Library/$2/$1"; }
+job com.ethanblackburn.tangent.sensor.plist LaunchDaemons
+job com.ethanblackburn.tangent.app.plist LaunchAgents
+[ -z "$tangent" ] || job com.ethanblackburn.tangent.watch.plist LaunchAgents
 # a build to hand out is notarized, and Apple's notary wants its time of signing
 stamp=--timestamp=none
 case "$identity" in "Developer ID"*) stamp=--timestamp ;; esac
