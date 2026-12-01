@@ -82,8 +82,9 @@ a sink that takes the source itself (packs/macos/README.md has the lines).
   `macos_review` after `macos_verdicts`, `reviews.ndjson`, and the dialog.
 
 The pack runs the pipeline on one worker, which keeps a process's events in
-order, so the model gets one request at a time: a few sessions' summaries,
-48 KB at most. A session is held in memory until its five minutes close, and
+order, and sums up and judges the sessions on sixteen workers of plugin
+`macos_sessions`' own: as many sessions are with the model at once as its
+`concurrency` lets through, each a summary of 48 KB at most. A session is held in memory until its five minutes close, and
 a restart loses the open ones.
 
 What is kept stays here: `lake/` every record as Parquet (the pack's
