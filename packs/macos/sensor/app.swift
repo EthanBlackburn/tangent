@@ -777,7 +777,7 @@ final class TangentStore: ObservableObject {
     var underway: [UnderwaySession] {
         let all = status?.underway ?? []
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return q.isEmpty ? all : all.filter { $0.entry.lowercased().contains(q) }
+        return q.isEmpty ? all : all.filter { $0.entry.lowercased().contains(q) || $0.name.lowercased().contains(q) }
     }
 
     /// The entry shown when none is chosen: the first there is to act on,
@@ -1390,7 +1390,7 @@ private struct UnderwayRow: View {
     let isSelected: Bool
 
     var body: some View {
-        let name = (session.entry as NSString).lastPathComponent
+        let name = session.name
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Circle()
                 .fill(Theme.inkTertiary)

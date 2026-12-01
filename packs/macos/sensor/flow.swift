@@ -61,14 +61,21 @@ func loadJudged(in dir: String, since: Date, most: Int = 50_000) -> [JudgedSessi
         let sid = session["id"] as? String ?? ""
         let window = session["window"] as? String ?? ""
         let entry = session["entry"] as? String ?? ""
-        let most = ((obj["programs"] as? [[String: Any]])?.first?["program"] as? String) ?? entry
+        let programs = (obj["programs"] as? [[String: Any]] ?? []).compactMap { $0["program"] as? String }
+        let most = programs.first { ($0 as NSString).lastPathComponent != "xpcproxy" } ?? programs.first ?? entry
+        // an agent's turn is called by what was asked
+        let asked = (obj["asked"] as? [[String: Any]])?.last
+        let turn = asked.map { asked -> String in
+            let prompt = (asked["prompt"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return "\(agentName(asked["agent"] as? String ?? "")): \(prompt)"
+        }
         let part = JudgedSession(
             id: "\(start)",
             key: "\(sid)|\(window)",
             ts: ts,
             date: date,
             entry: entry,
-            name: (most as NSString).lastPathComponent,
+            name: turn ?? (most as NSString).lastPathComponent,
             events: session["events"] as? Int ?? 0,
             mark: judge["warrants_investigation"] as? String ?? "pass",
             assessment: judge["assessment"] as? String ?? "",
@@ -336,7 +343,7 @@ private struct FlowList: View {
                     ForEach(flow.underway.prefix(Self.shown)) { session in
                         row(
                             dot: Theme.inkTertiary,
-                            name: (session.entry as NSString).lastPathComponent,
+                            name: session.name,
                             note: session.stage == "judging" ? "With the judge" : "Collecting, \(session.events) event\(session.events == 1 ? "" : "s") so far",
                             time: clock(session.since)
                         ) { store.choose(session) }
@@ -477,15 +484,15 @@ struct JudgedStage: View {
                     Spacer()
                 }
 
-                let main = record?.summary.programs.first
-                Text(main?.name ?? (session.entry as NSString).lastPathComponent)
+                let main = record?.summary.main
+                Text(record?.summary.title ?? session.name)
                     .font(.system(size: 24, weight: .semibold))
                     .tracking(-0.4)
                     .foregroundColor(Theme.ink)
                     .textSelection(.enabled)
                     .padding(.top, 16)
                 if let main {
-                    Text(SessionContent.about(main))
+                    Text(SessionContent.about(main, named: record?.summary.title != main.name))
                         .font(.system(size: 12.5))
                         .foregroundColor(Theme.inkSecondary)
                         .textSelection(.enabled)

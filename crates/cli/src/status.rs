@@ -299,6 +299,73 @@ const UNDERWAY_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// How many sessions underway are named; the rest are counted.
 const UNDERWAY_NAMED: usize = 40;
 
+/// What the sessions in hand were called while they were gathered, by
+/// session and window, for the moment each is with the judge.
+static NAMES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+const NAMES_KEPT: usize = 2000;
+
+/// The app a path is inside, by its outermost bundle: `Google Chrome` for
+/// one of Chrome's helpers.
+fn app_of(path: &str) -> Option<&str> {
+    let (before, _) = path.split_once(".app/")?;
+    before.rsplit('/').next().filter(|name| !name.is_empty())
+}
+
+/// A path's last part.
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// What a person would call a session, from its first record: what was
+/// asked of an agent, the job launchd started, the shell and the terminal
+/// it is in, or the app. None where the record says no more than the
+/// session's entry does.
+///
+/// A session's entry is whatever was launched first, which is seldom what
+/// a person would name it by: launchd starts every service through
+/// `xpcproxy`, and a terminal tab is a shell.
+pub fn called(first: &Value) -> Option<String> {
+    let text = |ptr: &str| first.pointer(ptr).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let entry = base(text("/session/entry").unwrap_or(""));
+    // an agent's turn is what was asked for
+    if let Some(asked) = text("/prompt/text") {
+        let agent = match text("/prompt/agent") {
+            Some("claude-code") | None => "Claude Code",
+            Some(other) => other,
+        };
+        let asked: String = asked.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Some(format!("{agent}: {asked}"));
+    }
+    let path = text("/process/path").unwrap_or("");
+    // launchd's job, by the name it was started under
+    if base(path) == "xpcproxy" {
+        let job = first.pointer("/exec/args/1").and_then(Value::as_str)?;
+        // an instance's number says nothing of what the job is
+        let numbered = |part: &&str| part.len() == 36 && part.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit());
+        let short: Vec<&str> = job.split('.').filter(|part| !numbered(part)).collect();
+        // `com.apple.screencaptureui.agent` is `screencaptureui.agent`
+        let short = if short.len() > 2 { short[2..].join(".") } else { job.to_string() };
+        return Some(short);
+    }
+    let app = app_of(path).or_else(|| text("/responsible").and_then(app_of));
+    // an agent's turn whose prompt is not this record: where it runs
+    if text("/session/turn").is_some() {
+        return Some(match app {
+            Some(app) => format!("Agent turn in {app}"),
+            None => format!("Agent turn ({entry})"),
+        });
+    }
+    // a program by its name (a shell, tmux) is called with what it runs
+    // in; an app's entry is its signing identifier, and its name says more
+    let entry = entry.trim_start_matches('-');
+    if entry.contains('.') {
+        return app.filter(|app| !app.eq_ignore_ascii_case(entry)).map(str::to_string);
+    }
+    let within = app.or_else(|| text("/responsible").map(base))?;
+    (!within.eq_ignore_ascii_case(entry)).then(|| format!("{entry} in {within}"))
+}
+
 /// The sessions the pipeline has in hand and has not judged, for the app:
 /// how many are still being gathered (`grouping`) and how many are with the
 /// judge (`judging`), and the latest of them by name. A session is one
@@ -342,12 +409,32 @@ pub fn underway(
             .since
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
+        // what it is called: worked out from its first record while it is
+        // gathered, and kept for when only its summary is in hand
+        let key = format!("{}\t{}", session["id"], session["window"]);
+        let name = {
+            let mut names = NAMES.lock().unwrap();
+            if names.len() > NAMES_KEPT {
+                names.clear();
+            }
+            match h.stage {
+                Stage::Asking => names.get(&key).cloned(),
+                _ => {
+                    let name = called(&h.record);
+                    if let Some(name) = &name {
+                        names.insert(key, name.clone());
+                    }
+                    name
+                }
+            }
+        };
         named.push((
             h.since,
             json!({
                 "stage": stage,
                 "id": session["id"],
                 "entry": session["entry"],
+                "name": name,
                 "window": session["window"],
                 "events": events,
                 "since": format_rfc3339(since),
@@ -1053,10 +1140,62 @@ mod tests {
         // the latest first
         assert_eq!(
             sessions[0],
-            json!({"stage": "judging", "id": "9", "entry": "Python", "window": null, "events": 4, "since": "1970-01-01T00:03:20Z"})
+            json!({"stage": "judging", "id": "9", "entry": "Python", "name": null, "window": null, "events": 4, "since": "1970-01-01T00:03:20Z"})
         );
         assert_eq!(sessions[1]["stage"], "grouping");
         assert_eq!(sessions[1]["events"], 12);
+    }
+
+    /// A session is called what a person would call it, where its first
+    /// record says: what was asked, launchd's job, the shell and its
+    /// terminal, the app. Its name is kept for when it is with the judge.
+    #[test]
+    fn a_session_in_hand_is_named_by_what_it_is() {
+        let asked = json!({"session": {"id": "1", "entry": "/bin/zsh", "turn": "t"},
+            "prompt": {"agent": "claude-code", "text": "fix the\n  login test"}});
+        assert_eq!(called(&asked).as_deref(), Some("Claude Code: fix the login test"));
+        let job = json!({"session": {"id": "2", "entry": "/usr/libexec/xpcproxy"},
+            "process": {"path": "/usr/libexec/xpcproxy"},
+            "exec": {"args": ["xpcproxy", "com.apple.screencaptureui.agent"]}});
+        assert_eq!(called(&job).as_deref(), Some("screencaptureui.agent"));
+        let instance = json!({"session": {"id": "8", "entry": "/usr/libexec/xpcproxy"},
+            "process": {"path": "/usr/libexec/xpcproxy"},
+            "exec": {"args": ["xpcproxy", "com.apple.WebKit.Networking.C719624A-C05E-47FC-B5F3-645E03173099"]}});
+        assert_eq!(called(&instance).as_deref(), Some("WebKit.Networking"));
+        let tab = json!({"session": {"id": "3", "entry": "/bin/zsh"},
+            "process": {"path": "/usr/bin/git"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        assert_eq!(called(&tab).as_deref(), Some("zsh in Ghostty"));
+        let helper = json!({"session": {"id": "4", "entry": "com.google.Chrome"},
+            "process": {"path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"}});
+        assert_eq!(called(&helper).as_deref(), Some("Google Chrome"));
+        let turn = json!({"session": {"id": "6", "entry": "/bin/zsh", "turn": "t"},
+            "process": {"path": "/usr/bin/git"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        assert_eq!(called(&turn).as_deref(), Some("Agent turn in Ghostty"));
+        let mux = json!({"session": {"id": "7", "entry": "/opt/homebrew/bin/tmux"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        assert_eq!(called(&mux).as_deref(), Some("tmux in Ghostty"));
+        // nothing more to say than its entry does
+        let plain = json!({"session": {"id": "5", "entry": "/usr/sbin/syspolicyd"},
+            "process": {"path": "/usr/sbin/syspolicyd"}});
+        assert_eq!(called(&plain), None);
+
+        use tangent_runtime::underway::{Stage, Underway};
+        let held = |stage, node: &str, record: Value| Underway {
+            stage,
+            node: std::sync::Arc::from(node),
+            record,
+            records: 1,
+            since: UNIX_EPOCH,
+        };
+        let tab = json!({"session": {"id": "named-3", "entry": "/bin/zsh", "window": "w"},
+            "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
+        let told = underway(&[held(Stage::Grouping, "macos_sessions", tab)], "macos_sessions", "judge");
+        assert_eq!(told["sessions"][0]["name"], "zsh in Ghostty");
+        let summary = json!({"session": {"id": "named-3", "entry": "/bin/zsh", "window": "w", "events": 2}});
+        let told = underway(&[held(Stage::Asking, "judge", summary)], "macos_sessions", "judge");
+        assert_eq!(told["sessions"][0]["name"], "zsh in Ghostty");
     }
 
     #[test]

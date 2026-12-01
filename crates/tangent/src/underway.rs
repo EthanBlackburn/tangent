@@ -118,14 +118,22 @@ pub fn underway() -> Vec<Underway> {
 /// A string kept whole is no longer than this.
 const SMALL: usize = 200;
 
+/// A list kept whole has no more than this many items, each small.
+const FEW: usize = 8;
+
 /// The record's small fields: a number, a boolean, a short string, and an
-/// object of a few of those. What says which record it is, without what it
+/// object of a few of those, a short list of them among its own (a command
+/// line of a few words). What says which record it is, without what it
 /// carries.
 fn small(record: &Value) -> Value {
-    let scalar = |v: &Value| match v {
+    let one = |v: &Value| match v {
         Value::String(s) => s.len() <= SMALL,
         Value::Number(_) | Value::Bool(_) => true,
         _ => false,
+    };
+    let scalar = |v: &Value| match v {
+        Value::Array(items) => !items.is_empty() && items.len() <= FEW && items.iter().all(one),
+        v => one(v),
     };
     let Value::Object(fields) = record else {
         return Value::Null;
@@ -133,7 +141,7 @@ fn small(record: &Value) -> Value {
     let mut kept = Map::new();
     for (name, v) in fields {
         match v {
-            v if scalar(v) => {
+            v if one(v) => {
                 kept.insert(name.clone(), v.clone());
             }
             Value::Object(inner) if inner.len() <= 12 => {
@@ -163,7 +171,8 @@ mod tests {
         let mine =
             || -> Vec<Underway> { underway().into_iter().filter(|u| u.node == node).collect() };
         let record = json!({
-            "session": {"id": "41", "entry": "/bin/zsh", "events": 3, "files": ["a", "b"]},
+            "session": {"id": "41", "entry": "/bin/zsh", "events": 3, "files": ["a", "b"],
+                "long": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]},
             "event": "exec",
             "transcript": "x".repeat(SMALL + 1),
             "parents": ["/sbin/launchd"],
@@ -176,7 +185,7 @@ mod tests {
         assert_eq!(held[0].records, 2);
         assert_eq!(
             held[0].record,
-            json!({"session": {"id": "41", "entry": "/bin/zsh", "events": 3}, "event": "exec"})
+            json!({"session": {"id": "41", "entry": "/bin/zsh", "events": 3, "files": ["a", "b"]}, "event": "exec"})
         );
         // closed, it waits from then, the same group of the same records
         let opened = held[0].since;
