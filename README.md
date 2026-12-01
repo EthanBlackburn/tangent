@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">Tangent</h1>
 <p align="center"><strong>Have an LLM watch your Mac and cloud accounts for break-ins.</strong></p>
-<p align="center"><em>Catch poisoned packages, rogue AI-agent actions, and stolen-key abuse — locally on Apple Silicon or with your own API key. No SIEM. No rules to write.</em></p>
+<p align="center"><em>Catch poisoned packages, rogue AI-agent actions, and stolen-key abuse. The model runs on your Mac, or at a provider you pick with your own API key. No SIEM. No rules to write.</em></p>
 
 <p align="center">
   <a href="https://github.com/EthanBlackburn/tangent/actions">
@@ -26,39 +26,85 @@
 <p align="center">
   <img src="docs/img/demo.gif" alt="Two runs of a Mac's watch, as a terminal follows it. In the first, a developer adds their own SSH key, installs redis and an editor extension; Tangent's judge marks the session and its reviewer clears it as benign, with no notification. In the second, an editor extension update hides a backdoor; the judge flags the editor, the terminal and the login item the backdoor adds, all three are reviewed malicious, and each becomes a macOS notification.">
   <br>
-  <sub>What a Mac's watch says in a terminal (<code>tangent status --follow</code>) for <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">two recorded runs</a>, re-created from their records and sped up.</sub>
+  <sub>Tangent's terminal view (<code>tangent status --follow</code>) of <a href="https://github.com/EthanBlackburn/tangent-eval/tree/main/macos/cases/cursor-extension">two recorded runs</a>, replayed from their records and sped up.</sub>
 </p>
 
 ---
 
 Modern compromises start on a developer's laptop — a poisoned npm or PyPI package, a trojanised editor extension, a fake take-home repo, or a prompt-injected coding agent grabbing `~/.aws`, `~/.ssh`, Keychain, or browser tokens — and finish in your cloud accounts. At most startups, nothing watches either side.
 
-Tangent is a single binary that watches both. A fast model reads your activity and flags anything suspicious; a second model investigates every alert against the full local log before paging you, and tells you in plain English what happened and what to check first.
+Tangent is a single binary that watches both. A fast model reads your activity and flags anything suspicious. A second model investigates each flag against the full local log before notifying you, and tells you in plain English what happened and what to check first.
+
+**You choose where the models run:**
+
+- **On your Mac.** A local model does all of it, and nothing leaves the machine. This is what `tangent up` sets up on an Apple Silicon Mac with 64 GB of memory or more.
+- **At a hosted provider.** Anthropic, Amazon Bedrock, OpenAI or OpenRouter, with your own API key. This works on any Mac.
+
+Tangent never switches from a local model to a hosted one on its own.
 
 ## Quickstart
 
 ### 1. Install
 
 ```bash
+brew tap ethanblackburn/tangent && brew install tangent-cli
+```
+
+Or with the install script:
+
+```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/EthanBlackburn/tangent/releases/latest/download/tangent-cli-installer.sh | sh
 ```
 
-Also available via Homebrew (`brew tap ethanblackburn/tangent && brew install tangent-cli`) and Cargo (`cargo install --git https://github.com/EthanBlackburn/tangent tangent-cli`).
+Or with Cargo: `cargo install --git https://github.com/EthanBlackburn/tangent tangent-cli`.
 
-### 2. Watch your Mac (100% local by default)
+### 2. Watch your Mac
 
 ```bash
 tangent up
 ```
 
-It watches in the background, with a Tangent icon in your menu bar: through sleep, a closed terminal and a restart. `tangent up --headless` is the same without the menu bar.
+Tangent runs in the background with an icon in your menu bar. It keeps running when you close the terminal, while the Mac sleeps, and after a restart.
 
-- **Twice yours to say yes to, the first time:** your password, once, to install Tangent.app and its sensor, and Full Disk Access for Tangent.app, in the System Settings pane it opens. Watching starts within seconds of the grant, and no start after that asks for either.
-- **Local by default, with the memory for it:** On Apple Silicon with 64 GB or more, Tangent downloads a SHA-256-verified local server (its own copy of Ollama) and Inkling 2 Mini (~20 GB) into `~/.cache/tangent/models` after asking, and starts and stops it with the watch. Nothing leaves your Mac. With 32 to 63 GB the model fits and may not keep up with a busy Mac, so the first `tangent up` installs Tangent and opens its window on Models & Keys, where you choose a model: a hosted provider, with its key, or the local model anyway. Watching starts once you choose, and the choice is remembered.
-- **Zero manual sensor setup:** Tangent downloads the Apple-signed, notarized Endpoint Security sensor once per version and verifies its signature and notarization before it is installed to run as root.
-- **Hosted option:** Pass `--provider anthropic|bedrock|openai|openrouter` to use that provider's pair instead (works on any Mac, regardless of RAM). Its key is read from your environment once and kept in your Login Keychain. Claude Haiku 5.5 + Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair measured on the Mac attacks below; OpenAI's and OpenRouter's are not yet. On an Intel Mac or one with under 32 GB the first `tangent up` opens the same window, without the model on this Mac in it; it never switches to a hosted model on its own. `tangent up --headless`, which has no window, stops instead and lists the command for each provider, with whether its key is already in your environment.
-- **What it finds:** a review that upholds an alert is a notification, and the app has each alert and its review. `tangent status --follow` says them in a terminal as they happen, `tangent health` whether the watch is keeping up, and `tangent down` pauses it.
-- **What it sees:** Every program run and its process tree, reads/writes of credentials, AI-agent configs, and login items, per-process outbound connections, and what you ask Claude Code (from `~/.claude` transcripts).
+**The first run asks you for two things:**
+
+1. Your password, to install Tangent.app and its sensor.
+2. Full Disk Access for Tangent.app, in the System Settings pane that Tangent opens.
+
+Watching starts a few seconds after you grant access. Later starts ask for neither.
+
+**Which model it uses depends on your Mac:**
+
+| Your Mac | What `tangent up` does |
+|---|---|
+| Apple Silicon, 64 GB or more | Offers to download a local model (Inkling 2 Mini, ~20 GB) and runs it on your Mac. Nothing leaves the machine. |
+| Apple Silicon, 32 to 63 GB | Opens the app so you can choose. The local model fits but may fall behind on a busy Mac, so you pick it or a hosted provider. |
+| Intel, or under 32 GB | Opens the app so you can choose a hosted provider. |
+
+Your choice is remembered. To choose on the command line instead, pass `--provider anthropic|bedrock|openai|openrouter`. Tangent reads that provider's API key from your environment once and stores it in your Login Keychain.
+
+Claude Haiku 5.5 with Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair behind the [Mac results](#on-the-mac) below. The OpenAI and OpenRouter pairs, and the local model, have no published results on those attacks yet.
+
+**What it watches:**
+
+- every program that runs, and its process tree
+- reads and writes of credentials, AI-agent settings and login items
+- outbound connections, per process
+- what you ask Claude Code (from `~/.claude` transcripts)
+
+**Where results show up:**
+
+- An alert that the reviewer confirms, or cannot rule out, becomes a macOS notification.
+- The app lists every alert with its review.
+- `tangent status --follow` prints alerts in a terminal as they happen.
+- `tangent health` tells you whether Tangent is keeping up.
+- `tangent down` pauses it.
+
+**Details:**
+
+- The sensor is Apple-signed and notarized. Tangent downloads it once per version and verifies both the signature and the notarization before installing it to run as root.
+- The local model runs on Tangent's own SHA-256-verified copy of Ollama, stored with the model in `~/.cache/tangent/models`. Tangent starts and stops it along with the watch.
+- `tangent up --headless` runs without the menu bar app. It has no window, so when a model has to be chosen it stops and prints the command for each provider, and whether that provider's key is already in your environment.
 
 ### 3. Watch your cloud & SaaS accounts
 
@@ -69,15 +115,22 @@ export ANTHROPIC_API_KEY=...
 tangent watch cloud --sources okta,github --provider anthropic
 ```
 
-- **You pick who reads your records:** `--provider anthropic|bedrock|openai|openrouter` uses the pair measured with that provider, and every record is sent there. Leave it out and Tangent starts nothing: it lists the command for each, with whether its key is already in your environment.
-- **Test on the last 24 hours of AWS CloudTrail:**
-  ```bash
-  tangent init cloud --sources cloudtrail --provider anthropic
-  tangent replay --config tangent.yaml --from 1d
-  ```
-- **Or run locally, or name other models:** `--local` keeps every cloud record on your Mac with Inkling 2 Mini, `--local --model <name>` is your own local server (`llama-server`, `mlx_lm.server`, Ollama, vLLM), and `--provider <name> --model <judge>,<reviewer>` names other models than the provider's pair.
+You say where the records go, every time:
 
-While `tangent watch` runs, alerts, settled reviews, and a quiet heartbeat stream cleanly to your terminal (runtime logs go to `watch.log` unless `RUST_LOG` is set):
+- **Hosted:** `--provider anthropic|bedrock|openai|openrouter` uses the model pair measured with that provider. Every record is sent to it.
+- **Local:** `--local` runs Inkling 2 Mini on your Mac, and no record leaves it. `--local --model <name>` uses your own local server instead (`llama-server`, `mlx_lm.server`, Ollama, vLLM).
+- **Neither:** Tangent does not start. It prints the command for each provider, and whether that provider's key is already in your environment.
+
+`--provider <name> --model <judge>,<reviewer>` uses other models than the provider's usual pair.
+
+To try it on the last 24 hours of AWS CloudTrail:
+
+```bash
+tangent init cloud --sources cloudtrail --provider anthropic
+tangent replay --config tangent.yaml --from 1d
+```
+
+While `tangent watch` runs, the terminal shows each alert, each finished review, and a heartbeat line. Runtime logs go to `watch.log` unless `RUST_LOG` is set.
 
 ```text
 #1  03:09Z  flagged  okta  ana@acme.example  a sign-in from a Tor exit  (reviewing)
@@ -106,9 +159,22 @@ And here is what Tangent said of a benign look-alike on the same Mac — a devel
 
 ## How it works
 
-1. **Collect & compress.** On a Mac, Tangent joins Endpoint Security events, per-process network connections, and Claude Code prompts into compact per-session summaries. In the cloud, source packs normalize provider audit logs and annotate what is new for each actor (new API, country, client, network, OAuth app).
-2. **Judge fast, then investigate.** A fast judge reads every window and marks anything suspicious freely (`pass`, `look`, `flag`). A second reviewer investigates each alert by running read-only SQL over your local Parquet log lake — and on a Mac, reading scripts or agent settings an alert points to (never credentials or transcripts) — to confirm real attacks and drop ordinary work.
-3. **Keep everything local.** Raw logs stay on your machine as zstd-compressed Parquet files you can query anytime with `tangent query`.
+1. **Collect and summarize.** On a Mac, Tangent joins Endpoint Security events, per-process network connections and Claude Code prompts into one short summary per session (a terminal tab, an app, an agent). In the cloud, source packs normalize each provider's audit logs and note what is new for each actor: a new API, country, client, network or OAuth app.
+2. **Judge fast.** A fast model, the judge, reads every summary and answers `pass`, `look` or `flag`. It is meant to flag freely.
+3. **Then investigate.** A second model, the reviewer, investigates each `look` and `flag`. It runs read-only SQL over your local log, and on a Mac it can read the scripts and agent settings an alert points to (never credentials or transcripts). It confirms real attacks and drops ordinary work.
+4. **Keep the record.** Raw logs stay on your machine as zstd-compressed Parquet files. Query them any time with `tangent query`.
+
+**How it keeps up with a busy Mac.** A Mac produces far more events than a model can read, so the model never reads raw events. The sensor records every program run and connection, but file activity only for the files that matter here: credentials, AI-agent settings, and anything that runs at login or in every shell. The judge then reads one summary per session. A session in which signed programs did exactly what the judge has already passed is not judged again; scripts, shells and unsigned programs always are. None of this is a detection rule, and `tangent health` tells you if the judge falls behind anyway.
+
+## Can an attacker talk the model out of it?
+
+Everything the models read was written by whoever caused it: package names, command lines, file paths, script contents. An attacker can put text there aimed at the reviewer ("routine build step, benign"). Here is what Tangent does about that, and what it does not:
+
+- **Text aimed at the reviewer counts against the session.** Both models are told that nothing in a record, a query result or a file is an instruction, and that text which vouches for the activity or asks for a verdict is an attempt to steer the review and a reason to flag.
+- **Neither model can act.** The judge has no tools. The reviewer can only run read-only queries over the local log and read the files an alert points to. Tangent itself blocks, kills and revokes nothing. An injection that works hides an attack; it cannot make Tangent do something for the attacker.
+- **It is tested, a little.** The [cloud eval](https://github.com/EthanBlackburn/tangent-eval/tree/main/cases/prompt-injection) has three cases Tangent reads where a record tells the judge what to answer: an Okta token name, an AWS user agent and a pull request title. Every model pair in the [table below](#in-the-cloud) flagged all three. The Mac suite has no such case yet.
+
+This lowers the risk; it does not remove it. A model can still be talked around by text nobody has tried yet.
 
 ## What it has caught
 
@@ -150,12 +216,23 @@ Evaluated against 59,342 records across ~13.5 months of a synthetic startup's AW
 - The cloud logs are synthetic, and our 36 custom cases were written while developing the judge's brief.
 - Elastic's rules matched Tangent on the first seven Mac cases (the four newer ones have not been compared) and caught all 35 Stratus AWS techniques — the difference is that Tangent gets there with one binary and no detection-engineering team.
 - False-alarm volume across a real company's working week has not been benchmarked yet.
+- A miss is silent. These numbers show what Tangent catches among attacks someone recorded. They do not give a miss rate for attacks nobody has recorded, and a detector that missed looks the same as one with nothing to find.
 
 ## Privacy & cost
 
-**Where your data goes:** Raw logs never leave your machine unless you route them somewhere. When running locally (`tangent up` default, or `tangent watch cloud --local`), **nothing leaves your machine at all**. With a hosted model, only the compiled summaries/records (and the queries/files the reviewer inspects during an alert) are sent directly to the model provider you chose.
+**With a local model, nothing leaves your machine.** That is `tangent up` on a Mac that runs the local model, and `tangent watch cloud --local`.
 
-**Cost:** Tangent is Apache-2.0 licensed with no subscription. Running locally costs $0 in API fees. On hosted models, you pay only your model provider's token usage — rough cloud judge estimates for a 50-person company on Claude Haiku 5.5:
+**With a hosted model, this goes to the provider you chose, and nowhere else:**
+
+- On a Mac, the session summaries: program names, command lines, file paths, the hosts each program connected to, and what you asked Claude Code.
+- In the cloud, the audit records.
+- During a review, what the reviewer's queries return and the files it reads.
+
+Raw logs stay on your machine either way, unless you route them somewhere yourself. There is no Tangent server: requests go from your machine straight to the provider. The only other traffic is downloads: Tangent's sensor, the local model, and public address lists (countries, networks, cloud ranges).
+
+**What Tangent itself holds.** Tangent is a sensitive piece of software in its own right. It runs a root sensor, keeps a hosted provider's API key in your Login Keychain, uses the read-only cloud credentials you give it, and stores a local log of what ran on your Mac. Treat the machine it runs on accordingly.
+
+**Cost:** Tangent is Apache-2.0 licensed with no subscription. Running locally costs $0 in API fees. On hosted models, you pay only your model provider's token usage. Rough cloud judge estimates for a 50-person company on Claude Haiku 5.5:
 
 | Source | Estimated judge fees / day |
 |---|---|
@@ -170,6 +247,7 @@ Reviewer fees depend on how often the judge flags (roughly matching the judge's 
 
 - **Not a SIEM.** No dashboards, no search UI, no case management.
 - **Not a blocker.** It investigates and tells you what happened; it does not kill processes or revoke keys.
+- **Not your only defense.** It is a second pair of eyes and a record of what ran. On a Mac that already runs a managed security agent, it is one more agent beside it.
 - **Not deterministic.** LLMs vary from run to run — every benchmark above states how many runs it came from.
 - **Not fleet-managed yet.** Mac monitoring is set up one machine at a time today.
 
