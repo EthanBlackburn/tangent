@@ -73,9 +73,9 @@ cp "$profile" "$app/Contents/embedded.provisionprofile"
 team_id=$(plutil -extract Entitlements.com\\.apple\\.developer\\.team-identifier raw build/profile.plist)
 mkdir -p "$app/Contents/Library/LaunchDaemons" "$app/Contents/Library/LaunchAgents"
 job() { sed -e "s/BUNDLE_ID/$bundle_id/g" -e "s/TEAM_ID/$team_id/g" -e '/^<!--$/,/^-->$/d' -e '/^<!--.*-->$/d' "jobs/$1" > "$app/Contents/Library/$2/$1"; plutil -lint -s "$app/Contents/Library/$2/$1"; }
-job com.ethanblackburn.tangent.sensor.plist LaunchDaemons
-job com.ethanblackburn.tangent.app.plist LaunchAgents
-[ -z "$tangent" ] || job com.ethanblackburn.tangent.watch.plist LaunchAgents
+job com.ethanblackburn.tangent.sensor.daemon.plist LaunchDaemons
+job com.ethanblackburn.tangent.sensor.menubar.plist LaunchAgents
+[ -z "$tangent" ] || job com.ethanblackburn.tangent.sensor.watch.plist LaunchAgents
 # a build to hand out is notarized, and Apple's notary wants its time of signing
 stamp=--timestamp=none
 case "$identity" in "Developer ID"*) stamp=--timestamp ;; esac

@@ -8,7 +8,11 @@
 // The jobs are the three in the bundle (Contents/Library/LaunchDaemons and
 // LaunchAgents, from jobs/): the sensor, which runs as root; the watch, which
 // is `tangent watch mac`; and the menu bar. macOS starts each at login from
-// then on, and lists them under Login Items as Tangent's. Nothing is written
+// then on, and lists them under Login Items as Tangent's. Their names are the
+// app's own with a word added, and none that a tangent from before the app
+// registered its jobs gave its: macOS keeps what it knew of a job by its
+// name, and a new job of an old name is taken for the old one and goes when
+// macOS forgets that one. Nothing is written
 // outside the bundle, and nothing asks for a password: the person approves
 // the sensor once, with a switch in System Settings, and until they have a
 // job is `requiresApproval`.
@@ -20,9 +24,9 @@ import Foundation
 import ServiceManagement
 
 private let jobs: [(name: String, service: SMAppService)] = [
-    ("sensor", SMAppService.daemon(plistName: "com.ethanblackburn.tangent.sensor.plist")),
-    ("watch", SMAppService.agent(plistName: "com.ethanblackburn.tangent.watch.plist")),
-    ("app", SMAppService.agent(plistName: "com.ethanblackburn.tangent.app.plist")),
+    ("sensor", SMAppService.daemon(plistName: "com.ethanblackburn.tangent.sensor.daemon.plist")),
+    ("watch", SMAppService.agent(plistName: "com.ethanblackburn.tangent.sensor.watch.plist")),
+    ("app", SMAppService.agent(plistName: "com.ethanblackburn.tangent.sensor.menubar.plist")),
 ]
 
 private func said(_ status: SMAppService.Status) -> String {

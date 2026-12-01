@@ -12,7 +12,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.ethanblackburn.tangent.watch</string>
+    <string>com.ethanblackburn.tangent.sensor.watch</string>
     <key>BundleProgram</key>
     <string>Contents/MacOS/tangent</string>
     <key>ProgramArguments</key>

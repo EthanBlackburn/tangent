@@ -350,7 +350,7 @@ private let openWindowNotification = Notification.Name("com.ethanblackburn.tange
 private let giveWayNotification = Notification.Name("com.ethanblackburn.tangent.giveWay")
 /// The job `tangent up` gives launchd for the menu bar, as launchd names it
 /// to the process it starts.
-private let menuBarJob = "com.ethanblackburn.tangent.app"
+private let menuBarJob = "com.ethanblackburn.tangent.sensor.menubar"
 /// Left in the watch's directory by a menu bar that gave way with its
 /// window open, for the one that takes its place to open its own.
 private let windowWasOpen = "menubar.window-open"

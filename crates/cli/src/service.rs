@@ -27,9 +27,18 @@ use crate::init::{self, Provider, Server};
 use crate::mac::{self, Mac};
 use crate::{fetch, local, status, watch};
 
-pub const SENSOR_LABEL: &str = "com.ethanblackburn.tangent.sensor";
-pub const WATCH_LABEL: &str = "com.ethanblackburn.tangent.watch";
-pub const APP_LABEL: &str = "com.ethanblackburn.tangent.app";
+// The jobs' names: the app's own (its bundle identifier) with a word added.
+// The sensor's, which nothing here asks launchd of, is `….sensor.daemon`.
+pub const WATCH_LABEL: &str = "com.ethanblackburn.tangent.sensor.watch";
+pub const APP_LABEL: &str = "com.ethanblackburn.tangent.sensor.menubar";
+/// What a tangent from before the app registered its own jobs called its
+/// three. These are not used again: macOS remembers a job by its name, and
+/// takes a new one of an old name for the old one.
+const OLD_LABELS: [&str; 3] = [
+    "com.ethanblackburn.tangent.sensor",
+    "com.ethanblackburn.tangent.watch",
+    "com.ethanblackburn.tangent.app",
+];
 
 /// Where a tangent from before the app registered its own jobs put the
 /// sensor's, with sudo.
@@ -1024,12 +1033,7 @@ fn app() -> Result<PathBuf> {
         }
         return Ok(named);
     }
-    let inside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.canonicalize().ok())
-        .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf))
-        .filter(|app| app.join(SENSOR_IN_APP).is_file());
-    if let Some(app) = inside {
+    if let Some(app) = inside() {
         return Ok(app);
     }
     let installed = tangent_shared::sensor::installed_app();
@@ -1040,6 +1044,22 @@ fn app() -> Result<PathBuf> {
         "Tangent.app is what watches a Mac, and it is not in /Applications: \
          Tangent.dmg, at https://github.com/EthanBlackburn/tangent/releases/latest, has it"
     )
+}
+
+/// The app this tangent is inside, as `Tangent.app/Contents/MacOS/tangent`,
+/// when it is inside one.
+fn inside() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.canonicalize().ok())
+        .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf))
+        .filter(|app| app.join(SENSOR_IN_APP).is_file())
+}
+
+/// The sensor of the app this tangent is inside: what shows its
+/// notifications, wherever the app was put.
+pub fn own_sensor() -> Option<PathBuf> {
+    inside().map(|app| app.join(SENSOR_IN_APP))
 }
 
 /// The app's three jobs as macOS has them: `enabled`, `requiresApproval`
@@ -1095,21 +1115,22 @@ fn service(app: &Path, args: &[&str]) -> Result<Jobs> {
 }
 
 /// Stops with how to remove it when a tangent from before the app registered
-/// its own jobs is installed: its jobs have these names, and macOS will not
-/// have two of one name.
+/// its own jobs is installed: that one's sensor and watch would run beside
+/// this one's.
 fn before_the_app() -> Result<()> {
+    let [old_sensor, old_watch, old_app] = OLD_LABELS;
     let agents = launch_agents_dir().ok();
     let old_agent = |label: &str| agents.as_ref().is_some_and(|dir| dir.join(format!("{label}.plist")).exists());
-    if !Path::new(OLD_DAEMON_PLIST).exists() && !old_agent(WATCH_LABEL) && !old_agent(APP_LABEL) {
+    if !Path::new(OLD_DAEMON_PLIST).exists() && !old_agent(old_watch) && !old_agent(old_app) {
         return Ok(());
     }
     bail!(
         "an earlier Tangent is installed on this Mac, whose sensor was installed with sudo, and this one \
          cannot start or stop it. Remove it first, with the tangent that installed it (`tangent uninstall`, \
          which forgets your keys), or by hand, which keeps them:\n  \
-         launchctl bootout gui/$(id -u)/{WATCH_LABEL}; launchctl bootout gui/$(id -u)/{APP_LABEL}\n  \
-         rm -f ~/Library/LaunchAgents/{WATCH_LABEL}.plist ~/Library/LaunchAgents/{APP_LABEL}.plist\n  \
-         sudo launchctl bootout system/{SENSOR_LABEL}\n  \
+         launchctl bootout gui/$(id -u)/{old_watch}; launchctl bootout gui/$(id -u)/{old_app}\n  \
+         rm -f ~/Library/LaunchAgents/{old_watch}.plist ~/Library/LaunchAgents/{old_app}.plist\n  \
+         sudo launchctl bootout system/{old_sensor}\n  \
          sudo rm -rf {OLD_DAEMON_PLIST} '{}'\n\
          Your logs are kept either way.",
         tangent_shared::sensor::DAEMON_APP_DIR

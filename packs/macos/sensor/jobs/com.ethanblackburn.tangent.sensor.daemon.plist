@@ -10,7 +10,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.ethanblackburn.tangent.sensor</string>
+    <string>com.ethanblackburn.tangent.sensor.daemon</string>
     <key>BundleProgram</key>
     <string>Contents/MacOS/tangent-sensor</string>
     <key>ProgramArguments</key>
