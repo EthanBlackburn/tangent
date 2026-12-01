@@ -571,7 +571,6 @@ docker run --rm --init ghcr.io/telophasehq/tangent-toolchain <command>
   * Sources
     * [Overview](https://docs.telophasehq.com/configuration/sources/overview)
     * [SQS](https://docs.telophasehq.com/configuration/sources/sqs)
-    * [MSK](https://docs.telophasehq.com/configuration/sources/msk)
     * [Socket](https://docs.telophasehq.com/configuration/sources/socket)
     * [File](https://docs.telophasehq.com/configuration/sources/file)
   * Sinks

@@ -7,7 +7,6 @@ use crate::sources::github_audit::GithubAuditConfig;
 use crate::sources::github_webhook::GithubWebhookConfig;
 use crate::sources::google_workspace::GoogleWorkspaceConfig;
 use crate::sources::macos::MacosConfig;
-use crate::sources::msk::MSKConfig;
 use crate::sources::okta::OktaConfig;
 use crate::sources::socket::SocketConfig;
 use crate::sources::sqlite::SqliteConfig;
@@ -18,8 +17,6 @@ use crate::sources::tcp::TcpConfig;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type")]
 pub enum SourceConfig {
-    #[serde(rename = "msk")]
-    MSK(MSKConfig),
     #[serde(rename = "file")]
     File(FileConfig),
     #[serde(rename = "socket")]
@@ -59,8 +56,7 @@ impl SourceConfig {
             | SourceConfig::Okta(_)
             | SourceConfig::GoogleWorkspace(_)
             | SourceConfig::Supabase(_) => true,
-            SourceConfig::MSK(_)
-            | SourceConfig::File(_)
+            SourceConfig::File(_)
             | SourceConfig::Socket(_)
             | SourceConfig::Tcp(_)
             | SourceConfig::SQS(_)

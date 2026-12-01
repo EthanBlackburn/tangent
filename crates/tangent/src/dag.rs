@@ -740,17 +740,6 @@ fn spawn_consumers(
         // do say so in `SourceConfig::keeps_cursor`.
         let store = Arc::clone(&store);
         match src {
-            (name, SourceConfig::MSK(kc)) => {
-                let router = router.clone();
-                handles.push(tokio::spawn(async move {
-                    if let Err(e) =
-                        sources::msk::run_consumer(name, kc, batch_size, router, shutdown.clone())
-                            .await
-                    {
-                        tracing::error!("msk consumer error: {e}");
-                    }
-                }));
-            }
             (name, SourceConfig::File(fc)) => {
                 let router = router.clone();
                 handles.push(tokio::spawn(async move {
