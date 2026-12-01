@@ -53,8 +53,14 @@ struct SessionSummary: Equatable {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let events = obj["events"] as? Int
         else { return nil }
-        let summary = obj["summary"] as? [String: Any] ?? [:]
+        return of(obj["summary"] as? [String: Any] ?? [:], events: events, idle: obj["idle"] as? Bool ?? false)
+    }
+
+    /// From a summary as the plugin writes it: `tangent session`'s, or a
+    /// judged session's record, which is its summary with the verdict on it.
+    static func of(_ summary: [String: Any], events: Int? = nil, idle: Bool = false) -> SessionSummary {
         let session = summary["session"] as? [String: Any] ?? [:]
+        let events = events ?? (session["events"] as? Int ?? 0)
         // a value as a line: a string as it is, anything else as its JSON
         func line(_ v: Any) -> String {
             if let s = v as? String { return s }
@@ -91,7 +97,7 @@ struct SessionSummary: Equatable {
         }
         return SessionSummary(
             events: events,
-            idle: obj["idle"] as? Bool ?? false,
+            idle: idle,
             entry: session["entry"] as? String ?? "",
             from: session["from"] as? String ?? "",
             to: session["to"] as? String ?? "",
@@ -157,7 +163,7 @@ final class SessionModel: ObservableObject {
 }
 
 /// `10:42:07 AM`, from a record's time.
-private func clock(_ rfc3339: String) -> String {
+func clock(_ rfc3339: String) -> String {
     let parse = ISO8601DateFormatter()
     parse.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     var date = parse.date(from: rfc3339)
@@ -201,7 +207,7 @@ struct SessionStage: View {
                     if summary.events == 0 {
                         note("Nothing is recorded for it yet.")
                     } else {
-                        content(summary)
+                        SessionContent(summary: summary)
                     }
                 } else if let failure = model.failure {
                     note(failure)
@@ -282,7 +288,7 @@ struct SessionStage: View {
             .padding(.top, 16)
 
         if let main {
-            Text(about(main))
+            Text(SessionContent.about(main))
                 .font(.system(size: 12.5))
                 .foregroundColor(Theme.inkSecondary)
                 .textSelection(.enabled)
@@ -290,8 +296,29 @@ struct SessionStage: View {
         }
     }
 
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundColor(Theme.inkSecondary)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What a session did, as its summary has it: what was asked of an agent,
+/// what the program that did the most did, and the other programs. The same
+/// for a session still in progress and for one the judge has read.
+struct SessionContent: View {
+    let summary: SessionSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+    }
+
     /// A program in a line: who signed it, what started it, how much it did.
-    private func about(_ program: SessionSummary.Program) -> String {
+    static func about(_ program: SessionSummary.Program) -> String {
         var parts = [program.unsigned ? "Unsigned" : "Signed by \(program.signer)"]
         if !program.parents.isEmpty {
             let chain = program.parents.map { ($0 as NSString).lastPathComponent }
@@ -320,7 +347,7 @@ struct SessionStage: View {
     }
 
     @ViewBuilder
-    private func content(_ summary: SessionSummary) -> some View {
+    private var content: some View {
         if !summary.asked.isEmpty {
             label("What was asked")
             VStack(alignment: .leading, spacing: 8) {
@@ -407,7 +434,7 @@ struct SessionStage: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(Theme.ink)
                     .textSelection(.enabled)
-                Text(about(program))
+                Text(Self.about(program))
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.inkTertiary)
             }

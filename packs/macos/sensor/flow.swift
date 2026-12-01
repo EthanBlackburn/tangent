@@ -1,41 +1,228 @@
-// Activity with nothing chosen: where this run's sessions have got to, as a
-// flow. Gathered, judged, flagged, reviewed, and what each review found, with
-// what is still on its way and what went wrong beside them.
+// Activity with nothing chosen: where the sessions of the last hour, day or
+// week have got to, as a flow. Gathered, judged, passed or flagged, and what
+// became of the flagged ones. Each part of the flow opens to the sessions in
+// it. It is counted from what the watcher keeps on disk, so a restart loses
+// none of it.
 
 import SwiftUI
 
-/// This run's sessions by where they are, from the watcher's status and the
-/// entries since it started.
-struct ActivityFlow: Equatable {
-    let since: Date?
-    let judged: Int
-    /// Still being gathered, or with the judge.
-    let underway: Int
-    let flagged: Int
-    let cleared: Int
-    let alerts: Int
-    let reviewing: Int
-    let errored: Int
+/// A session the judge has read, as `verdicts.ndjson` has it: what a list
+/// shows of it, and where its record is in the file.
+struct JudgedSession: Identifiable, Equatable {
+    let id: String
+    /// The session and its window, as an alert's entry names them.
+    let key: String
+    let ts: String
+    let date: Date
+    let entry: String
+    /// What it is called in a list: the program that did the most in it,
+    /// which says more than what launched it.
+    let name: String
+    let events: Int
+    /// What the judge made of it: `pass`, `look` or `flag`. Of a session
+    /// judged in parts, the gravest of them.
+    let mark: String
+    let assessment: String
+    let offset: Int
+    let length: Int
 
-    var passed: Int { max(0, judged - flagged) }
-    var sessions: Int { judged + underway }
+    var passed: Bool { mark == "pass" }
+}
 
-    init(status: WatchStatus?, events: [FlaggedEntry]) {
-        let since = status?.startedAt.flatMap(ISO8601DateFormatter.flexible)
-        self.since = since
-        judged = status?.checked ?? 0
-        underway = (status?.grouping ?? 0) + (status?.judging ?? 0)
-        flagged = status?.flagged ?? 0
-        // what was flagged in this run, by what became of it
-        let ours = events.filter { entry in
-            guard let since, let at = ISO8601DateFormatter.flexible(entry.ts) else { return since == nil }
-            return at >= since
+private let verdictsFile = "verdicts.ndjson"
+
+/// The sessions judged since `since`, newest first. The file is written as
+/// sessions are judged, so it is read back from its end and no further than
+/// the first record well before `since`.
+func loadJudged(in dir: String, since: Date, most: Int = 50_000) -> [JudgedSession] {
+    let path = (dir as NSString).appendingPathComponent(verdictsFile)
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return [] }
+    var out: [JudgedSession] = []
+    // a long session is judged in parts, each a record: they are one session
+    var places: [String: Int] = [:]
+    let gravity = ["pass": 0, "look": 1, "flag": 2]
+    var end = data.count
+    while end > 0, out.count < most {
+        var stop = end
+        if data[stop - 1] == 0x0A { stop -= 1 }
+        guard stop > 0 else { break }
+        let start = data[..<stop].lastIndex(of: 0x0A).map { $0 + 1 } ?? 0
+        end = start
+        guard let obj = (try? JSONSerialization.jsonObject(with: data[start..<stop])) as? [String: Any],
+              let ts = obj["ts"] as? String,
+              let date = ISO8601DateFormatter.flexible(ts)
+        else { continue }
+        // a session's time is when it began, and it is judged some while
+        // after: an hour's margin before the search gives up
+        if date < since.addingTimeInterval(-3600) { break }
+        if date < since { continue }
+        let session = obj["session"] as? [String: Any] ?? [:]
+        let judge = obj["judge"] as? [String: Any] ?? [:]
+        let sid = session["id"] as? String ?? ""
+        let window = session["window"] as? String ?? ""
+        let entry = session["entry"] as? String ?? ""
+        let most = ((obj["programs"] as? [[String: Any]])?.first?["program"] as? String) ?? entry
+        let part = JudgedSession(
+            id: "\(start)",
+            key: "\(sid)|\(window)",
+            ts: ts,
+            date: date,
+            entry: entry,
+            name: (most as NSString).lastPathComponent,
+            events: session["events"] as? Int ?? 0,
+            mark: judge["warrants_investigation"] as? String ?? "pass",
+            assessment: judge["assessment"] as? String ?? "",
+            offset: start,
+            length: stop - start
+        )
+        if let at = places[part.key] {
+            // the part that was marked gravest stands for the session
+            if (gravity[part.mark] ?? 0) > (gravity[out[at].mark] ?? 0) { out[at] = part }
+        } else {
+            places[part.key] = out.count
+            out.append(part)
         }
-        let count = { (kinds: Set<FlaggedKind>) in ours.filter { kinds.contains($0.kind) }.count }
-        cleared = count([.benign])
-        alerts = count([.malicious, .unresolved])
-        reviewing = count([.reviewing])
-        errored = count([.failed, .unreviewed])
+    }
+    return out
+}
+
+/// A judged session's whole record: its summary, and what the judge said.
+struct JudgedRecord {
+    let summary: SessionSummary
+    let assessment: String
+    let why: String
+
+    static func read(_ session: JudgedSession, in dir: String) -> JudgedRecord? {
+        let path = (dir as NSString).appendingPathComponent(verdictsFile)
+        guard let file = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? file.close() }
+        guard (try? file.seek(toOffset: UInt64(session.offset))) != nil,
+              let data = try? file.read(upToCount: session.length),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        let judge = obj["judge"] as? [String: Any] ?? [:]
+        return JudgedRecord(
+            summary: SessionSummary.of(obj),
+            assessment: judge["assessment"] as? String ?? "",
+            why: judge["why"] as? String ?? ""
+        )
+    }
+}
+
+/// A part of the flow: a place a session can be.
+enum FlowGroup: String, CaseIterable {
+    case sessions = "Sessions"
+    case judged = "Judged"
+    case underway = "In progress"
+    case flagged = "Flagged"
+    case passed = "Passed"
+    case alerts = "Alerts"
+    case errored = "Errored"
+    case reviewing = "In review"
+    case cleared = "Cleared"
+    case repeats = "Repeats"
+
+    /// What the group is, for the head of its list.
+    var explained: String {
+        switch self {
+        case .sessions: return "Every session the watcher gathered: judged, or still in progress."
+        case .judged: return "Sessions the judge has read."
+        case .underway: return "Sessions still being collected, or with the judge now."
+        case .flagged: return "Sessions the judge marked for a closer look."
+        case .passed: return "Sessions the judge read and found nothing in."
+        case .alerts: return "Flagged sessions a review upheld, or could not settle."
+        case .errored: return "Flagged sessions whose review failed, and sessions the judge could not be asked about."
+        case .reviewing: return "Flagged sessions being reviewed now."
+        case .cleared: return "Flagged sessions a review found to be ordinary work."
+        case .repeats: return "Sessions flagged again within a turn that already had an alert. They joined that alert and raised no new one."
+        }
+    }
+}
+
+/// Reads the judged sessions of the range that is shown, and holds them.
+final class FlowModel: ObservableObject {
+    @Published var range: ReportRange = .day
+    @Published private(set) var judged: [JudgedSession] = []
+    @Published private(set) var loaded = false
+    @Published var group: FlowGroup?
+    private let dir: String
+    private var asked = 0
+    private var read: (range: ReportRange, at: Date)?
+
+    init(dir: String) {
+        self.dir = dir
+    }
+
+    var since: Date {
+        let hours: Double = range == .hour ? 1 : (range == .day ? 24 : 24 * 7)
+        return Date().addingTimeInterval(-hours * 3600)
+    }
+
+    /// Reads the file again, though not more often than every few seconds
+    /// for one range: the watcher writes to it all the while.
+    func load() {
+        if let read, read.range == range, read.at.timeIntervalSinceNow > -10 { return }
+        read = (range, Date())
+        asked += 1
+        let (mine, dir, since) = (asked, dir, since)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let judged = loadJudged(in: dir, since: since)
+            DispatchQueue.main.async {
+                guard let self, mine == self.asked else { return }
+                self.judged = judged
+                self.loaded = true
+            }
+        }
+    }
+}
+
+/// The range's sessions by where they are.
+struct ActivityFlow {
+    let judged: [JudgedSession]
+    let entries: [FlaggedEntry]
+    let underway: [UnderwaySession]
+    /// Sessions in progress, the ones not named among them.
+    let underwayCount: Int
+
+    init(judged: [JudgedSession], events: [FlaggedEntry], status: WatchStatus?, since: Date) {
+        self.judged = judged
+        entries = events.filter { ISO8601DateFormatter.flexible($0.ts).map { $0 >= since } ?? false }
+        let alive = status?.isAlive ?? false
+        underway = alive ? (status?.underway ?? []) : []
+        underwayCount = alive ? (status?.grouping ?? 0) + (status?.judging ?? 0) : 0
+    }
+
+    func entries(_ kinds: Set<FlaggedKind>) -> [FlaggedEntry] { entries.filter { kinds.contains($0.kind) } }
+
+    func sessions(in group: FlowGroup) -> [JudgedSession] {
+        switch group {
+        case .sessions, .judged: return judged
+        case .passed: return judged.filter(\.passed)
+        case .flagged: return judged.filter { !$0.passed }
+        case .repeats:
+            let alerted = Set(entries.map(\.sessionKey))
+            return judged.filter { !$0.passed && !alerted.contains($0.key) }
+        default: return []
+        }
+    }
+
+    func entries(in group: FlowGroup) -> [FlaggedEntry] {
+        switch group {
+        case .alerts: return entries([.malicious, .unresolved])
+        case .errored: return entries([.failed, .unreviewed])
+        case .reviewing: return entries([.reviewing])
+        case .cleared: return entries([.benign])
+        default: return []
+        }
+    }
+
+    func count(_ group: FlowGroup) -> Int {
+        switch group {
+        case .sessions: return judged.count + underwayCount
+        case .underway: return underwayCount
+        case .judged, .passed, .flagged, .repeats: return sessions(in: group).count
+        case .alerts, .errored, .reviewing, .cleared: return entries(in: group).count
+        }
     }
 }
 
@@ -47,28 +234,66 @@ private func grouped(_ n: Int) -> String {
 
 struct FlowStage: View {
     @ObservedObject var store: TangentStore
+    @ObservedObject var model: FlowModel
 
     var body: some View {
-        let flow = ActivityFlow(status: store.status, events: store.events)
+        let flow = ActivityFlow(judged: model.judged, events: store.events, status: store.status, since: model.since)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(flow.since.map { "Sessions since \(since($0))" } ?? "Sessions")
-                    .font(.system(size: 22, weight: .semibold))
-                    .tracking(-0.35)
-                    .foregroundColor(Theme.ink)
-                if let rates {
-                    Text(rates)
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.inkSecondary)
-                        .padding(.top, 6)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Sessions")
+                        .font(.system(size: 22, weight: .semibold))
+                        .tracking(-0.35)
+                        .foregroundColor(Theme.ink)
+                    Spacer()
+                    ranges
                 }
-                FlowDiagram(flow: flow)
-                    .padding(.top, 28)
+                Text(rates ?? "The last \(model.range.label.lowercased()), from what the watcher keeps on this Mac.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.inkSecondary)
+                    .padding(.top, 6)
+                FlowDiagram(flow: flow, chosen: model.group) { group in
+                    model.group = model.group == group ? nil : group
+                }
+                .padding(.top, 26)
+                if let group = model.group {
+                    FlowList(store: store, flow: flow, group: group)
+                        .padding(.top, 26)
+                } else {
+                    Text("Click a part of the flow to see the sessions in it.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.inkTertiary)
+                        .padding(.top, 22)
+                }
             }
             .padding(.horizontal, 36)
             .padding(.vertical, 30)
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // read when shown, when the range changes, and as sessions are judged
+        .task(id: "\(model.range.rawValue)|\(store.status?.checked ?? 0)") {
+            model.load()
+        }
+    }
+
+    private var ranges: some View {
+        HStack(spacing: 2) {
+            ForEach(ReportRange.allCases, id: \.self) { range in
+                let chosen = model.range == range
+                Button {
+                    model.range = range
+                } label: {
+                    Text(range.label)
+                        .font(.system(size: 11.5, weight: chosen ? .semibold : .regular))
+                        .foregroundColor(chosen ? Theme.ink : Theme.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(chosen ? Theme.selection : Color.clear)
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -77,15 +302,231 @@ struct FlowStage: View {
     private var rates: String? {
         guard store.isAlive, let status = store.status, let records = status.recordsPerMinute else { return nil }
         let judged = status.judgedPerMinute.map { String(format: " · %.1f sessions judged a minute", $0) } ?? ""
-        return "\(grouped(Int(records.rounded()))) records a minute\(judged)"
+        return "The last \(model.range.label.lowercased()). Now: \(grouped(Int(records.rounded()))) records a minute\(judged)"
+    }
+}
+
+/// The sessions in one part of the flow, the latest first.
+private struct FlowList: View {
+    @ObservedObject var store: TangentStore
+    let flow: ActivityFlow
+    let group: FlowGroup
+    /// As many rows as are drawn: a day's passed sessions are thousands.
+    private static let shown = 200
+
+    var body: some View {
+        let count = flow.count(group)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(group.rawValue)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.ink)
+                Text(grouped(count))
+                    .font(.system(size: 13).monospacedDigit())
+                    .foregroundColor(Theme.inkTertiary)
+            }
+            Text(group.explained)
+                .font(.system(size: 12))
+                .foregroundColor(Theme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 3)
+
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if group == .underway || group == .sessions {
+                    ForEach(flow.underway.prefix(Self.shown)) { session in
+                        row(
+                            dot: Theme.inkTertiary,
+                            name: (session.entry as NSString).lastPathComponent,
+                            note: session.stage == "judging" ? "With the judge" : "Collecting, \(session.events) event\(session.events == 1 ? "" : "s") so far",
+                            time: clock(session.since)
+                        ) { store.choose(session) }
+                    }
+                }
+                ForEach(flow.sessions(in: group).prefix(Self.shown)) { session in
+                    row(
+                        dot: session.passed ? Theme.emerald : (session.mark == "flag" ? Theme.crimson : Theme.amber),
+                        name: session.name,
+                        note: session.assessment,
+                        time: clock(session.ts)
+                    ) { store.choose(session) }
+                }
+                ForEach(flow.entries(in: group).prefix(Self.shown)) { entry in
+                    row(dot: entry.kind.dotColor, name: entry.subject, note: entry.summary, time: clock(entry.ts)) {
+                        store.open(entry)
+                    }
+                }
+            }
+            .padding(.top, 10)
+
+            if count > Self.shown {
+                Text("The latest \(Self.shown) of \(grouped(count)).")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.inkTertiary)
+                    .padding(.top, 8)
+            } else if count == 0 {
+                Text("None.")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.inkTertiary)
+                    .padding(.top, 4)
+            }
+        }
     }
 
-    private func since(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale.current
-        let today = Calendar.current.isDateInToday(date)
-        f.dateFormat = DateFormatter.dateFormat(fromTemplate: today ? "jmm" : "EEE jmm", options: 0, locale: f.locale)
-        return f.string(from: date)
+    private func row(dot: Color, name: String, note: String, time: String, open: @escaping () -> Void) -> some View {
+        FlowRow(dot: dot, name: name, note: note, time: time)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
+    }
+}
+
+private struct FlowRow: View {
+    let dot: Color
+    let name: String
+    let note: String
+    let time: String
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Circle()
+                .fill(dot)
+                .frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name.isEmpty ? "Unknown" : name)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(Theme.ink)
+                    .lineLimit(1)
+                if !note.isEmpty {
+                    Text(note)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Theme.inkSecondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 10)
+            Text(time)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundColor(Theme.inkTertiary)
+                .fixedSize()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(hovered ? Theme.selection.opacity(0.6) : Color.clear)
+        .cornerRadius(6)
+        .onHover { inside in
+            if inside != hovered {
+                hovered = inside
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        }
+        .onDisappear {
+            if hovered { NSCursor.pop() }
+        }
+    }
+}
+
+/// A session the judge has read, opened from the flow: what the judge said
+/// of it, and what it did.
+struct JudgedStage: View {
+    @ObservedObject var store: TangentStore
+    let session: JudgedSession
+    @State private var record: JudgedRecord?
+    @State private var missing = false
+
+    private var verdict: (String, Color) {
+        switch session.mark {
+        case "flag": return ("Flagged", Theme.crimson)
+        case "look": return ("Flagged for a look", Theme.amber)
+        default: return ("Passed", Theme.emerald)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    store.closeJudged()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Sessions")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(Theme.inkSecondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 16)
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(verdict.1)
+                            .frame(width: 7, height: 7)
+                        Text(verdict.0)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(verdict.1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(verdict.1.opacity(0.12))
+                    .clipShape(Capsule())
+                    Text(clock(session.ts))
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundColor(Theme.inkTertiary)
+                    Spacer()
+                }
+
+                let main = record?.summary.programs.first
+                Text(main?.name ?? (session.entry as NSString).lastPathComponent)
+                    .font(.system(size: 24, weight: .semibold))
+                    .tracking(-0.4)
+                    .foregroundColor(Theme.ink)
+                    .textSelection(.enabled)
+                    .padding(.top, 16)
+                if let main {
+                    Text(SessionContent.about(main))
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Theme.inkSecondary)
+                        .textSelection(.enabled)
+                        .padding(.top, 5)
+                }
+
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 1)
+                    .padding(.vertical, 20)
+
+                if let record {
+                    Text("What the judge said")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(Theme.inkSecondary)
+                    Text([record.assessment, record.why].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+                        .font(.system(size: 13.5))
+                        .foregroundColor(Theme.ink)
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
+                    SessionContent(summary: record.summary)
+                } else if missing {
+                    Text("Its record is no longer in the watcher's file.")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 30)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: session.id) {
+            let (session, dir) = (session, store.watchDir)
+            let read = await Task.detached { JudgedRecord.read(session, in: dir) }.value
+            record = read
+            missing = read == nil
+        }
     }
 }
 
@@ -93,9 +534,11 @@ struct FlowStage: View {
 /// sessions there, and a band from each to where its sessions went next.
 private struct FlowDiagram: View {
     let flow: ActivityFlow
+    let chosen: FlowGroup?
+    let choose: (FlowGroup) -> Void
 
     private struct Node {
-        let name: String
+        let group: FlowGroup
         let count: Int
         let color: Color
         let column: Int
@@ -106,16 +549,20 @@ private struct FlowDiagram: View {
     /// Left to right, and top to bottom within a column: what goes on to
     /// the next column is at the top, and what ends is under it.
     private var nodes: [Node] {
-        [
-            Node(name: "Sessions", count: flow.sessions, color: Theme.inkSecondary, column: 0, from: nil),
-            Node(name: "Judged", count: flow.judged, color: Theme.inkSecondary, column: 1, from: 0),
-            Node(name: "In progress", count: flow.underway, color: Theme.inkTertiary, column: 1, from: 0),
-            Node(name: "Flagged", count: flow.flagged, color: Theme.amber, column: 2, from: 1),
-            Node(name: "Passed", count: flow.passed, color: Theme.emerald, column: 2, from: 1),
-            Node(name: "Alerts", count: flow.alerts, color: Theme.crimson, column: 3, from: 3),
-            Node(name: "Errored", count: flow.errored, color: Theme.amber, column: 3, from: 3),
-            Node(name: "In review", count: flow.reviewing, color: Theme.inkSecondary, column: 3, from: 3),
-            Node(name: "Cleared", count: flow.cleared, color: Theme.emerald, column: 3, from: 3),
+        let node = { (group: FlowGroup, color: Color, column: Int, from: Int?) in
+            Node(group: group, count: flow.count(group), color: color, column: column, from: from)
+        }
+        return [
+            node(.sessions, Theme.inkSecondary, 0, nil),
+            node(.judged, Theme.inkSecondary, 1, 0),
+            node(.underway, Theme.inkTertiary, 1, 0),
+            node(.flagged, Theme.amber, 2, 1),
+            node(.passed, Theme.emerald, 2, 1),
+            node(.alerts, Theme.crimson, 3, 3),
+            node(.errored, Theme.amber, 3, 3),
+            node(.reviewing, Theme.inkSecondary, 3, 3),
+            node(.cleared, Theme.emerald, 3, 3),
+            node(.repeats, Theme.inkTertiary, 3, 3),
         ]
     }
 
@@ -165,31 +612,26 @@ private struct FlowDiagram: View {
                 // the bands, under the bars
                 ForEach(nodes.indices, id: \.self) { i in
                     if let from = nodes[i].from {
+                        let leaves = share(of: i, in: nodes, laid.bars)
                         band(
-                            from: CGRect(x: x(nodes[from].column) + Self.bar, y: share(of: i, in: nodes, laid.bars).y, width: 0, height: share(of: i, in: nodes, laid.bars).height),
+                            from: CGRect(x: x(nodes[from].column) + Self.bar, y: leaves.y, width: 0, height: leaves.height),
                             to: CGRect(x: x(nodes[i].column), y: laid.bars[i].y, width: 0, height: laid.bars[i].height)
                         )
-                        .fill(nodes[i].color.opacity(nodes[i].count == 0 ? 0.07 : 0.20))
+                        .fill(nodes[i].color.opacity(nodes[i].count == 0 ? 0.07 : (chosen == nodes[i].group ? 0.34 : 0.20)))
                     }
                 }
                 ForEach(nodes.indices, id: \.self) { i in
                     let bar = laid.bars[i]
+                    let picked = chosen == nodes[i].group
                     RoundedRectangle(cornerRadius: 2)
                         .fill(nodes[i].color.opacity(nodes[i].count == 0 ? 0.35 : 1))
                         .frame(width: Self.bar, height: bar.height)
                         .offset(x: x(nodes[i].column), y: bar.y)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(grouped(nodes[i].count))
-                            .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                            .foregroundColor(nodes[i].count == 0 ? Theme.inkTertiary : Theme.ink)
-                        Text(nodes[i].name)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(Theme.inkSecondary)
-                            .lineLimit(1)
+                    NodeLabel(count: grouped(nodes[i].count), name: nodes[i].group.rawValue, empty: nodes[i].count == 0, picked: picked) {
+                        choose(nodes[i].group)
                     }
-                    .fixedSize()
                     .frame(height: Self.slot, alignment: .center)
-                    .offset(x: x(nodes[i].column) + Self.bar + 8, y: bar.y + bar.height / 2 - Self.slot / 2)
+                    .offset(x: x(nodes[i].column) + Self.bar + 4, y: bar.y + bar.height / 2 - Self.slot / 2)
                 }
             }
         }
@@ -227,5 +669,43 @@ private struct FlowDiagram: View {
         )
         path.closeSubpath()
         return path
+    }
+}
+
+/// A node's count and name, which open its list when clicked.
+private struct NodeLabel: View {
+    let count: String
+    let name: String
+    let empty: Bool
+    let picked: Bool
+    let open: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(count)
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundColor(empty ? Theme.inkTertiary : Theme.ink)
+            Text(name)
+                .font(.system(size: 11.5, weight: picked ? .semibold : .regular))
+                .foregroundColor(picked || hovered ? Theme.ink : Theme.inkSecondary)
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(picked ? Theme.selection : (hovered ? Theme.selection.opacity(0.5) : Color.clear))
+        .cornerRadius(5)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .onHover { inside in
+            if inside != hovered {
+                hovered = inside
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        }
+        .onDisappear {
+            if hovered { NSCursor.pop() }
+        }
     }
 }
