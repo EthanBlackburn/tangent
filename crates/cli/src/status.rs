@@ -341,7 +341,9 @@ pub fn called(first: &Value) -> Option<String> {
     // launchd's job, by the name it was started under
     if base(path) == "xpcproxy" {
         let job = first.pointer("/exec/args/1").and_then(Value::as_str)?;
-        let short: Vec<&str> = job.split('.').collect();
+        // an instance's number says nothing of what the job is
+        let numbered = |part: &&str| part.len() == 36 && part.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit());
+        let short: Vec<&str> = job.split('.').filter(|part| !numbered(part)).collect();
         // `com.apple.screencaptureui.agent` is `screencaptureui.agent`
         let short = if short.len() > 2 { short[2..].join(".") } else { job.to_string() };
         return Some(short);
@@ -1156,6 +1158,10 @@ mod tests {
             "process": {"path": "/usr/libexec/xpcproxy"},
             "exec": {"args": ["xpcproxy", "com.apple.screencaptureui.agent"]}});
         assert_eq!(called(&job).as_deref(), Some("screencaptureui.agent"));
+        let instance = json!({"session": {"id": "8", "entry": "/usr/libexec/xpcproxy"},
+            "process": {"path": "/usr/libexec/xpcproxy"},
+            "exec": {"args": ["xpcproxy", "com.apple.WebKit.Networking.C719624A-C05E-47FC-B5F3-645E03173099"]}});
+        assert_eq!(called(&instance).as_deref(), Some("WebKit.Networking"));
         let tab = json!({"session": {"id": "3", "entry": "/bin/zsh"},
             "process": {"path": "/usr/bin/git"},
             "responsible": "/Applications/Ghostty.app/Contents/MacOS/ghostty"});
