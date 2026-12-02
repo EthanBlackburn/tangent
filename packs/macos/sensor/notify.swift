@@ -162,30 +162,36 @@ func atATerminal() -> Bool {
     return true
 }
 
-/// Whether this Mac's owner allows Tangent's notifications: asked the first
-/// time, and read from macOS after that, since macOS asks an app only once.
-/// Calls `go` when they are allowed. When they are not it says why and
-/// ends. An owner who said no before, and is at a terminal, has System
-/// Settings opened at Tangent's switch: nothing else can ask them again.
-/// The watch in the background only says so. It starts at every login, and
-/// every few seconds while it waits for Full Disk Access, and macOS reads an
+/// macOS's question about notifications, while it is unanswered. macOS takes
+/// it back when the process that asked ends, and counts that as a no, so
+/// that process waits for the answer before it ends.
+let answering = DispatchGroup()
+
+/// Settles, as a watch starts, whether this Mac's owner allows Tangent's
+/// notifications: they are asked the first time, and macOS is read after
+/// that, since it asks an app only once. When they are not allowed it says
+/// why, and goes on: the owner can allow them while the watch runs, and
+/// [`allowedNow`] is read for each one.
+///
+/// An owner who said no before, and is at a terminal, has System Settings
+/// opened at Tangent's switch: nothing else can ask them again. The watch in
+/// the background only says so. It starts at every login, and every few
+/// seconds while it waits for Full Disk Access, and macOS reads an
 /// unanswered question as a no: opening System Settings each time took it
 /// from whoever was in the middle of granting that access.
-func allowed(_ center: UNUserNotificationCenter, then go: @escaping () -> Void) {
-    // on a queue of its own: `go` waits for each notification to be added,
-    // and macOS says so on the queue these answers come on, which waits
-    // behind whatever is still running there
-    let show = { DispatchQueue.global().async(execute: go) }
+func ask(_ center: UNUserNotificationCenter) {
+    answering.enter()
     center.getNotificationSettings { settings in
         switch settings.authorizationStatus {
         case .authorized, .provisional:
-            show()
+            break
         case .denied:
-            guard atATerminal() else {
-                fail("this Mac does not allow Tangent's notifications: System Settings, Notifications, Tangent turns them on")
+            if atATerminal() {
+                openSettings()
+                warn("this Mac does not allow Tangent's notifications yet: System Settings is open at them, where Allow notifications turns them on")
+            } else {
+                warn("this Mac does not allow Tangent's notifications yet: System Settings, Notifications, Tangent turns them on")
             }
-            openSettings()
-            fail("this Mac does not allow Tangent's notifications: System Settings is open at them, where Allow notifications turns them on")
         default:  // not asked yet
             center.requestAuthorization(options: [.alert, .sound]) { yes, error in
                 // macOS refusing to ask is not the owner saying no: an app
@@ -193,30 +199,53 @@ func allowed(_ center: UNUserNotificationCenter, then go: @escaping () -> Void) 
                 if let error {
                     fail("macOS would not ask whether Tangent may show notifications (\(error.localizedDescription)): the app has to be signed, as ./build.sh signs it")
                 }
-                guard yes else {
-                    fail("Tangent's notifications were not allowed: System Settings, Notifications, Tangent turns them on")
+                if !yes {
+                    warn("Tangent's notifications were not allowed: System Settings, Notifications, Tangent turns them on")
                 }
-                show()
+                answering.leave()
             }
+            return
         }
+        answering.leave()
     }
 }
 
+/// Whether this Mac's owner allows Tangent's notifications now. Read for
+/// each one, and not once as the watch starts: the owner turns them on in
+/// System Settings, or on the banner macOS asks with, whenever they get to
+/// it, and a watch that had started before then showed none until it was
+/// started again.
+func allowedNow(_ center: UNUserNotificationCenter) -> Bool {
+    let read = DispatchSemaphore(value: 0)
+    var yes = false
+    center.getNotificationSettings { settings in
+        yes = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        read.signal()
+    }
+    read.wait()
+    return yes
+}
+
 /// `tangent-sensor notify`: asks, the first time, whether this Mac's owner
-/// allows the notifications ([`allowed`]), and shows one for each line of
-/// stdin, until stdin ends. macOS takes its question back when the process
-/// that asked ends, and counts that as a no, so this waits for the answer as
-/// long as it is let run. It stops at once, and says so, when the answer is
-/// no.
+/// allows the notifications ([`ask`]), and shows one for each line of stdin
+/// that comes while they do ([`allowedNow`]), until stdin ends. A line that
+/// comes while they are not allowed is not kept for later: the app has
+/// every alert, and a notification of an old one would read as a new one.
+/// It waits for an answer macOS is still asking for before it ends.
 func notify() -> Never {
     let center = notifications()
     center.delegate = clicks
     registerAnswers(center)
-    allowed(center) {
+    ask(center)
+    // on a queue of its own: it waits for each notification to be added,
+    // and macOS says so on the queue its answers come on, which waits
+    // behind whatever is still running there
+    DispatchQueue.global().async {
         while let line = readLine() {
             guard let note = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
                 continue
             }
+            guard allowedNow(center) else { continue }
             let text = { (key: String) in note[key] as? String ?? "" }
             let content = UNMutableNotificationContent()
             content.title = text("title")
@@ -240,8 +269,9 @@ func notify() -> Never {
             }
             added.wait()
         }
-        // a report that is open is answered first
+        // a report that is open is answered first, and macOS's question
         asking.wait()
+        answering.wait()
         exit(0)
     }
     dispatchMain()

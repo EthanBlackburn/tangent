@@ -24,16 +24,17 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use tangent_shared::sources::common::SourceConfig;
 use tangent_shared::Config;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
+use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 /// How long the app is given to show the last of them as the watch ends.
 const LAST: Duration = Duration::from_secs(2);
 /// How long [`Notifier::start`] waits for the app to fail at startup (for
-/// instance when notifications are denied and it opens System Settings and
-/// exits), so its message prints before `sudo` prompts for a password.
+/// instance when it is not inside a signed app, which macOS shows no
+/// notifications for), so its message prints before `sudo` prompts for a
+/// password.
 const SETTLE: Duration = Duration::from_secs(1);
 
 /// One notification: the three lines of its banner, the text shown when it
@@ -105,9 +106,11 @@ pub struct Notifier {
 
 impl Notifier {
     /// Starts `app` to show what [`Notifier::show`] is given, waiting briefly
-    /// ([`SETTLE`]) so an immediate startup failure (such as denied
-    /// notifications) prints before the pipeline prompts for `sudo`. Returns
-    /// `None` when the app failed to start or exited during startup.
+    /// ([`SETTLE`]) so an immediate startup failure prints before the
+    /// pipeline prompts for `sudo`. Returns `None` when the app failed to
+    /// start or exited during startup. An app whose notifications this Mac
+    /// does not allow yet stays, and says so ([`run`]): it shows them from
+    /// when they are allowed.
     pub async fn start(app: PathBuf) -> Option<Self> {
         Self::start_within(app, SETTLE).await
     }
@@ -155,11 +158,18 @@ impl Notifier {
 }
 
 async fn run(mut child: Child, mut to: ChildStdin, mut notes: mpsc::UnboundedReceiver<Note>) {
+    // What the app says while it runs is said here as it says it: that this
+    // Mac does not allow its notifications yet, which it goes on past.
+    let mut says = child.stderr.take().map(|err| BufReader::new(err).lines());
     loop {
         tokio::select! {
             note = notes.recv() => match note {
                 Some(note) => write(&mut to, note).await,
                 None => break,
+            },
+            line = said(&mut says) => match line {
+                Some(line) => println!("Notifications: {}", its(&line)),
+                None => says = None,
             },
             _ = child.wait() => return off(child).await,
         }
@@ -189,15 +199,29 @@ async fn write(to: &mut ChildStdin, note: Note) {
     let _ = to.write_all(format!("{line}\n").as_bytes()).await;
 }
 
+/// The app's next line on stderr, once it has one: never, with its stderr
+/// ended or not held.
+async fn said(says: &mut Option<Lines<BufReader<ChildStderr>>>) -> Option<String> {
+    match says {
+        Some(says) => says.next_line().await.ok().flatten(),
+        None => std::future::pending().await,
+    }
+}
+
+/// A line the app said, without the name it says it under.
+fn its(line: &str) -> &str {
+    line.strip_prefix("tangent-sensor: ").unwrap_or(line)
+}
+
 /// The app ended while the watch runs: it says why on stderr, and its last
-/// line is said here.
+/// line is said here. One that [`run`] has said the lines of already has
+/// no more to say.
 async fn off(mut child: Child) {
     let mut said = String::new();
     if let Some(mut err) = child.stderr.take() {
         let _ = err.read_to_string(&mut said).await;
     }
-    let why = said.lines().last().unwrap_or("the app stopped");
-    let why = why.strip_prefix("tangent-sensor: ").unwrap_or(why);
+    let why = its(said.lines().last().unwrap_or("the app stopped"));
     println!("Notifications are off: {why}");
 }
 
@@ -267,9 +291,37 @@ mod tests {
         );
     }
 
-    /// An app that ends at startup, as the sensor's does when the Mac's owner
-    /// has not allowed notifications, returns `None` before the pipeline starts;
-    /// one that ends later takes nothing with it.
+    /// An app that says this Mac does not allow its notifications yet, and
+    /// stays, is kept: it is written each one, for the Mac's owner to allow
+    /// them while the watch runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_that_is_not_allowed_yet_is_still_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let app = stub(
+            dir.path(),
+            &format!(
+                "echo 'tangent-sensor: not allowed yet' >&2; cat > {}",
+                out.display()
+            ),
+        );
+        let notifier = Notifier::start_within(app, Duration::from_millis(50))
+            .await
+            .expect("it stays, allowed or not");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        notifier.show(note("ana", None));
+        notifier.end().await;
+
+        let written = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(written.lines().count(), 1, "{written}");
+        assert_eq!(its("tangent-sensor: not allowed yet"), "not allowed yet");
+        assert_eq!(its("stopped"), "stopped");
+    }
+
+    /// An app that ends at startup, as the sensor's does outside a signed
+    /// app, returns `None` before the pipeline starts; one that ends later
+    /// takes nothing with it.
     #[cfg(unix)]
     #[tokio::test]
     async fn an_app_that_ends_stops_nothing() {
