@@ -6,7 +6,6 @@ use tangent_shared::{sources::common::SourceConfig, Config};
 use crate::metrics::Stats;
 
 pub mod metrics;
-pub mod msk;
 pub mod socket;
 pub mod sqs;
 pub mod synthesize;
@@ -153,17 +152,6 @@ pub async fn run_one_payload(
                             )
                             .await
                         }
-                        SourceConfig::MSK(mc) => {
-                            msk::run_bench(
-                                name.clone(),
-                                mc,
-                                connections,
-                                pd,
-                                max_bytes,
-                                total_seconds,
-                            )
-                            .await
-                        }
                         SourceConfig::SQS(sq) => {
                             if let Some(ref b) = bucket {
                                 sqs::run_bench(
@@ -268,7 +256,7 @@ pub async fn run_one_payload(
 /// its type and the types bench can drive.
 fn undriven(name: &str, kind: &str) -> Result<()> {
     anyhow::bail!(
-        "source {name} is type {kind}; tangent bench drives only tcp, socket, msk and sqs sources"
+        "source {name} is type {kind}; tangent bench drives only tcp, socket and sqs sources"
     )
 }
 
@@ -297,7 +285,7 @@ mod tests {
                 err,
                 format!(
                     "source s is type {kind}; \
-                     tangent bench drives only tcp, socket, msk and sqs sources"
+                     tangent bench drives only tcp, socket and sqs sources"
                 )
             );
         }

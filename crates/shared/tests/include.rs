@@ -1103,7 +1103,6 @@ fn every_source_and_sink_type_loads_with_its_tag() {
         "tangent.yaml",
         "
 sources:
-  a: { type: msk, bootstrap_servers: b, topic: t, auth: { mode: scram, username: u, password: p }, decoding: { format: { type: ndjson } } }
   b: { type: file, path: in.ndjson, decoding: { format: { type: json-array }, compression: { type: none } } }
   c: { type: socket, socket_path: /tmp/s.sock }
   d: { type: tcp, bind_address: 0.0.0.0:9400, read_buffer_size: 1024 }
@@ -1128,7 +1127,7 @@ sinks:
         Ok(l) => l.config,
         Err(e) => panic!("{e:#}"),
     };
-    assert_eq!(cfg.sources.len(), 13);
+    assert_eq!(cfg.sources.len(), 12);
     assert_eq!(cfg.sinks.len(), 5);
     let SourceConfig::GithubAudit(idle) = &cfg.sources["m"] else {
         panic!("github_audit");
