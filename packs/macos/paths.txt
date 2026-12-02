@@ -15,7 +15,9 @@
 # memory), agent_mcp (its MCP servers), agent_state (transcripts), and
 # agent_extensions (plugins, skills, editor extensions).
 #
-# Plugin macos reads this file (src/paths.rs).
+# Plugin macos reads this file (src/paths.rs), and so does the sensor
+# (sensor/edits.swift), which holds a write to some of these to say what
+# changed.
 
 # credentials
 credentials | ~/.aws/

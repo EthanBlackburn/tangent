@@ -281,7 +281,7 @@ private final class ESSession {
     /// The client being written to, once it has been told the daemon is
     /// ready. Set on the thread, under `writeLock`.
     private var clientFd: Int32 = -1
-    private var esClient: OpaquePointer?
+    private var esClient: Sensor?
     private var hangup: HangupWatch?
 
     func attach(fd: Int32) {
@@ -360,8 +360,7 @@ private final class ESSession {
 
         if let client = esClient {
             esClient = nil
-            es_unsubscribe_all(client)
-            es_delete_client(client)
+            client.close()
         }
         if let watch = hangup {
             hangup = nil
