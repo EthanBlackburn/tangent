@@ -6,6 +6,17 @@
 <p align="center"><em>Catch poisoned packages, trojanised editor extensions, and hijacked AI agents. The model runs on your Mac, or at a provider you pick with your own API key. No SIEM. No rules to write.</em></p>
 
 <p align="center">
+  <a href="https://github.com/EthanBlackburn/tangent/releases/latest/download/Tangent.dmg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/img/download-mac-dark.svg">
+      <img src="docs/img/download-mac-light.svg" alt="Download for Mac" height="44">
+    </picture>
+  </a>
+  <br>
+  <sub>Apple Silicon and Intel, macOS 14 or later</sub>
+</p>
+
+<p align="center">
   <a href="https://github.com/EthanBlackburn/tangent/actions">
   <img height="20" src="https://img.shields.io/github/actions/workflow/status/EthanBlackburn/tangent/scaffold_test.yml?label=build&logo=github" alt="Build status"></a>
   <a href="https://twitter.com/telophasehq">
