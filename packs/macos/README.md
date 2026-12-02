@@ -75,6 +75,7 @@ sees it:
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
+| `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start |
 | `fork`, `exit` | never: they build the process tree |
 | anything else (`btm_launch_item_add`, `tcc_modify`) | always, as it came, less its `stat` blocks |
 

@@ -153,6 +153,9 @@ pub struct Program {
     earlier: Option<String>,
     /// (group, path) -> its changes in order
     files: BTreeMap<(String, String), Vec<&'static str>>,
+    /// path -> the lines its writes added and removed, and how many more
+    /// there were than are kept
+    edits: BTreeMap<String, Edit>,
     env: Map<String, Value>,
     facts: BTreeSet<String>,
     /// events that are neither a run nor a file, each as [`gist`] says
@@ -161,11 +164,22 @@ pub struct Program {
     connected: Vec<(String, usize)>,
 }
 
+#[derive(Default)]
+struct Edit {
+    added: Vec<String>,
+    removed: Vec<String>,
+    cut: u64,
+}
+
+/// The lines of one file's edits a summary holds, each way.
+const EDIT_LINES: usize = 20;
+
 impl Program {
     /// Whether it did more than run: these come first, ahead of a build's
     /// thirty compilers.
     fn telling(&self) -> bool {
         !self.files.is_empty()
+            || !self.edits.is_empty()
             || !self.facts.is_empty()
             || !self.env.is_empty()
             || !self.other.is_empty()
@@ -342,6 +356,21 @@ pub fn note(p: &mut Program, r: &Value) {
     else {
         return;
     };
+    if event == "edit" {
+        let e = p.edits.entry(tilde(path)).or_default();
+        e.cut += r.pointer("/diff/cut").and_then(Value::as_u64).unwrap_or(0);
+        for (key, kept) in [("added", &mut e.added), ("removed", &mut e.removed)] {
+            let lines = r.pointer(&format!("/diff/{key}")).and_then(Value::as_array);
+            for line in lines.into_iter().flatten().filter_map(Value::as_str) {
+                if kept.len() < EDIT_LINES {
+                    kept.push(line.to_string());
+                } else {
+                    e.cut += 1;
+                }
+            }
+        }
+        return;
+    }
     let ch = match event {
         "create" => "created",
         "unlink" => "deleted",
@@ -548,6 +577,26 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
                     .map(|(c, ps)| (c.to_string(), json!(collapse(&ps))))
                     .collect();
                 m.insert("files".into(), Value::Object(files));
+            }
+            if !p.edits.is_empty() {
+                let edits: Map<String, Value> = p
+                    .edits
+                    .into_iter()
+                    .map(|(path, e)| {
+                        let mut m = Map::new();
+                        if !e.added.is_empty() {
+                            m.insert("added".into(), json!(e.added));
+                        }
+                        if !e.removed.is_empty() {
+                            m.insert("removed".into(), json!(e.removed));
+                        }
+                        if e.cut > 0 {
+                            m.insert("cut".into(), json!(e.cut));
+                        }
+                        (path, Value::Object(m))
+                    })
+                    .collect();
+                m.insert("edits".into(), Value::Object(edits));
             }
             if !p.env.is_empty() {
                 m.insert("env".into(), Value::Object(p.env));

@@ -1425,6 +1425,25 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             out.insert("modified".into(), json!(true));
             touched = Some((file, Some(g)));
         }
+        // the sensor's own line for a write it held: the lines that changed,
+        // and no more of the file
+        "edit" => {
+            let file = str_at(body, "/target/path")?.to_string();
+            let g = group(&file)?;
+            let lines = |key: &str| -> Vec<String> {
+                let said = body[key].as_array().into_iter().flatten();
+                secrets::hidden(
+                    &said
+                        .filter_map(|l| l.as_str().map(str::to_string))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            out.insert(
+                "diff".into(),
+                json!({ "added": lines("added"), "removed": lines("removed"), "cut": int_at(body, "/cut").unwrap_or(0) }),
+            );
+            touched = Some((file, Some(g)));
+        }
         "create" => {
             let file = destination(body)?;
             let g = group(&file)?;
