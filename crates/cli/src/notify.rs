@@ -79,6 +79,10 @@ async fn find(config: &Path) -> Result<PathBuf> {
     if let Some(named) = named {
         return Ok(named);
     }
+    // The app this tangent is in, which is this tangent's own build of it.
+    if let Some(own) = crate::service::own_sensor() {
+        return Ok(own);
+    }
     let installed_dir = Path::new(tangent_shared::sensor::INSTALLED_DIR);
     if tangent_shared::sensor::installed_binary().is_file()
         && tangent_shared::sensor::check(installed_dir).is_ok()

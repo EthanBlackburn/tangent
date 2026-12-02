@@ -283,7 +283,7 @@ struct ReportStage: View {
             // counted again only while there is somebody to read it
             if NSApp.windows.contains(where: { $0.isVisible && $0.title == "Tangent" }) { model.load() }
         }
-        .onChange(of: model.range) { _ in model.load() }
+        .onChange(of: model.range) { model.load() }
     }
 
     private var rule: some View {

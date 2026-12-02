@@ -350,7 +350,7 @@ private let openWindowNotification = Notification.Name("com.ethanblackburn.tange
 private let giveWayNotification = Notification.Name("com.ethanblackburn.tangent.giveWay")
 /// The job `tangent up` gives launchd for the menu bar, as launchd names it
 /// to the process it starts.
-private let menuBarJob = "com.ethanblackburn.tangent.app"
+private let menuBarJob = "com.ethanblackburn.tangent.sensor.menubar"
 /// Left in the watch's directory by a menu bar that gave way with its
 /// window open, for the one that takes its place to open its own.
 private let windowWasOpen = "menubar.window-open"
@@ -398,6 +398,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         }
         store.onCopyStatus = { [weak self] in
             self?.copyDiagnostics()
+        }
+        store.onUninstall = { [weak self] in
+            self?.confirmUninstall()
         }
         store.onReloadRequested = { [weak self] in
             self?.reload()
@@ -553,6 +556,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         answered = loadAnsweredAlerts(in: watchDir)
         store.status = currentStatus
         store.answered = answered
+        let waits = jobsWaitForApproval()
+        if store.needsApproval != waits { store.needsApproval = waits }
         if windowController?.window?.isVisible == true {
             store.reloadHistory()
         }
@@ -895,6 +900,20 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         runTangentCLI(["up"], busyLabel: "Starting…")
     }
 
+    /// Asks, and then has `tangent uninstall` take Tangent's jobs back from
+    /// macOS, this menu bar's last: dragging the app to the Trash alone
+    /// would leave them registered.
+    private func confirmUninstall() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Uninstall Tangent?"
+        alert.informativeText = "Tangent stops watching this Mac and no longer starts at login. Saved API keys are removed. Your logs are kept. Afterwards, move Tangent to the Trash."
+        alert.addButton(withTitle: "Uninstall")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runTangentCLI(["uninstall"], busyLabel: "Uninstalling…")
+    }
+
     private func runTangentCLI(_ args: [String], busyLabel: String) {
         busyAction = busyLabel
         store.busyAction = busyLabel
@@ -1068,7 +1087,9 @@ private func defaultWatchDir() -> String {
 }
 
 private func findTangentBinary() -> String {
+    // the app's own, which is this version's, before one that was installed apart
     let candidates = [
+        (Bundle.main.bundlePath as NSString).appendingPathComponent("Contents/MacOS/tangent"),
         "/opt/homebrew/bin/tangent",
         "/usr/local/bin/tangent",
         (NSHomeDirectory() as NSString).appendingPathComponent(".cargo/bin/tangent"),

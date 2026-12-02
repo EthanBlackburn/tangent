@@ -590,13 +590,18 @@ async fn main() -> Result<()> {
                     "a Mac is watched in the background: `tangent up` starts it (`tangent up --headless` without the menu bar), and `tangent status --follow` says what it finds as it finds it"
                 );
             }
-            if keychain {
-                service::load_keychain_env(&watch::data_dir("mac")?)?;
-            }
-            let models = model.as_deref().map(init::models).transpose()?;
-            // before anything connects: the clients read them once
             let dir = watch::data_dir("mac")?;
             std::fs::create_dir_all(&dir)?;
+            service::says_in(&dir);
+            if keychain {
+                service::load_keychain_env(&dir)?;
+            }
+            // Who judges is what `tangent up` last chose, unless this says.
+            let (provider, models) = match (provider, model.as_deref()) {
+                (None, None) => service::chosen(&dir),
+                (provider, model) => (provider, model.map(init::models).transpose()?),
+            };
+            // before anything connects: the clients read them once
             trust::settle(&dir);
             watch::mac(provider, models, no_notify).await?
         }

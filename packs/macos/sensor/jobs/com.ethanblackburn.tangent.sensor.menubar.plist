@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The menu bar (menubar.swift), in a session with a screen. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ethanblackburn.tangent.sensor.menubar</string>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/tangent-sensor</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>tangent-sensor</string>
+        <string>menubar</string>
+    </array>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>BUNDLE_ID</string>
+</dict>
+</plist>
