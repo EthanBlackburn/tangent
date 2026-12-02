@@ -125,6 +125,8 @@ To change more than the flags do, `tangent init cloud` with the same flags write
 
 ## This Mac: `tangent up`
 
+`tangent up` belongs to Tangent.app, which the [README](/README.md#quickstart) installs, and the `tangent` it runs with is the one inside the app.
+
 ```bash
 tangent up              # with a Tangent icon in the menu bar
 tangent up --headless   # without one
@@ -134,7 +136,7 @@ It watches the Mac it runs on, in the background: what each program runs, opens 
 
 | | judges and reviews | where your records go | it needs |
 |---|---|---|---|
-| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | Apple Silicon with 64 GB of memory or more, or with 32 and `--local`: under 64 it may not keep up with a busy Mac, so the first `tangent up` alone installs Tangent and opens its window on Models & Keys for you to choose a model, and remembers the choice (with `--headless` it lists the commands instead). The model (20 GB) is downloaded first, after asking. On another Mac the first `tangent up` opens the same window with the providers in it: it does not send your records to a hosted model unasked |
+| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | Apple Silicon with 64 GB of memory or more, or with 32 and `--local`: under 64 it may not keep up with a busy Mac, so the first `tangent up` alone starts Tangent's sensor and menu bar icon, and opens its window on Models & Keys for you to choose a model, and remembers the choice (with `--headless` it lists the commands instead). The model (20 GB) is downloaded first, after asking. On another Mac the first `tangent up` opens the same window with the providers in it: it does not send your records to a hosted model unasked |
 | `--provider anthropic` | Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews, through Anthropic's API | each session's summary is sent there, with its command lines, its paths and your prompts; a review sends the records it queries and the files it reads | `ANTHROPIC_API_KEY` |
 | `--provider bedrock` | the same two on Amazon Bedrock | the same, to Bedrock | an AWS profile with Bedrock access to both models in the US regions (`AWS_PROFILE`, or `default`) |
 | `--provider openai` | GPT-6 Luna judges, GPT-6.1 Terra reviews, through OpenAI's API. Not measured on the recorded Mac attacks | the same, to OpenAI | `OPENAI_API_KEY` |
@@ -142,12 +144,12 @@ It watches the Mac it runs on, in the background: what each program runs, opens 
 
 Inkling's settings here are the ones measured on cloud logs, with room for the longer answer a session takes. Its results on the recorded Mac attacks in [tangent-eval](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos) are not published yet. Claude Haiku 5.5 with Claude Sonnet 5.5 is the pair measured there. OpenAI's and OpenRouter's models are each provider's cloud pair, asked with the room a session's verdict takes, and have not been run on those attacks.
 
-Two things are yours to do:
+Two things are yours to do, once:
 
-- **Your password,** once, the first time: it installs Tangent.app and the sensor, which runs as root. No later start asks for it.
-- **Full Disk Access** for Tangent.app, in the System Settings pane `tangent up` opens. Watching starts within seconds of the grant.
+- **Tangent's switch under Login Items,** in the System Settings pane `tangent up` opens. It lets the sensor, which runs as root, and the watch run in the background. macOS asks for your password.
+- **Full Disk Access** for Tangent.app, in the System Settings pane `tangent up` opens next. macOS asks for your password again. Watching starts within seconds of the grant.
 
-The sensor, which reads what each program does, is the release's: tangent downloads it once per version, and before each start checks that it is the one tangent's team signed and Apple notarized, since it runs as root.
+The sensor, which reads what each program does, is inside Tangent.app, which tangent's team signed and Apple notarized. macOS starts it from there.
 
 It keeps its pipeline in `~/.local/share/tangent/mac`, as `watch cloud` keeps its own. A review that upholds an alert is a notification, and the app has every alert and its review. In a terminal, `tangent status --follow` says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it, a minute or so after its alert; `tangent status` and `tangent health` say how the watch is doing, and `tangent down` pauses it.
 
