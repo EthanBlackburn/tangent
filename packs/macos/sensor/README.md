@@ -90,12 +90,18 @@ A development profile runs on the Macs registered in it and no others.
 ```bash
 ./build.sh /path/to/the.provisionprofile    # build/Tangent.app, signed "Apple Development"
 ./build.sh                                   # signed ad hoc: it shows notifications, and is not the sensor
+TANGENT=/path/to/tangent ./build.sh ...      # with tangent itself in the bundle, as Contents/MacOS/tangent
 ```
 
 A profile has to sit in a bundle, so the binary is built inside one, with the
 profile beside it, and is signed with the entitlements the profile lists. The
 bundle's identifier and the team are read from the profile: neither is in
 this directory, and `*.provisionprofile` is ignored by git.
+
+With `TANGENT`, the bundle carries `tangent` too, signed as the sensor is.
+A notarized binary runs under macOS's hardened runtime, and `tangent` runs
+compiled plugins, so it is signed with the one entitlement that takes:
+`tangent.entitlements` says which, and why.
 
 ## Hand it out
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  What `tangent` is signed with inside Tangent.app (build.sh). A notarized
+  binary runs under the hardened runtime, where a process may make memory
+  of its own executable only with this: tangent's plugins are compiled code
+  it reads into memory and runs (crates/tangent/src/wasm/engine.rs). It may
+  load no library its signer did not sign, and that is left as it is.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+</dict>
+</plist>
