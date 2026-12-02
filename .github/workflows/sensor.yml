@@ -6,6 +6,8 @@
 #
 # Then the same again with the release's `tangent` in the bundle, as
 # Tangent.dmg: the whole app, for a person to drag to Applications.
+# And the image's Homebrew cask (packs/macos/sensor/cask.rb) into the tap,
+# where HOMEBREW_TAP_TOKEN is set, as dist's formula is.
 #
 # dist's release workflow calls this once the release exists
 # (dist-workspace.toml's publish-jobs). Run by hand (workflow_dispatch) it
@@ -137,6 +139,44 @@ jobs:
         run: gh release upload "$TAG" packs/macos/sensor/build/Tangent.dmg --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+      # What `brew install --cask` reads: where this release's image is, and
+      # what it is. Written into the tap dist publishes its formula to, with
+      # the same token, and only where that token is set.
+      - name: Is there a tap to write the cask to?
+        id: tap
+        if: steps.have.outputs.yes && inputs.plan
+        run: if [ -n "$TAP_TOKEN" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.tap.outputs.yes
+        with:
+          repository: EthanBlackburn/homebrew-tangent
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+          persist-credentials: true
+      - name: The Homebrew cask, in the tap
+        if: steps.tap.outputs.yes
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          sum=$(shasum -a 256 packs/macos/sensor/build/Tangent.dmg | cut -d' ' -f1)
+          mkdir -p tap/Casks
+          sed -e "s/VERSION/$version/" -e "s/SHA256/$sum/" -e '/^#/d' packs/macos/sensor/cask.rb > tap/Casks/tangent.rb
+          cd tap
+          git config user.name "tangent release"
+          git config user.email "noreply@github.com"
+          git add Casks/tangent.rb
+          if git diff --cached --quiet; then echo "the cask is this release's already"; exit 0; fi
+          git commit -m "tangent $version (cask)"
+          # dist's formula goes to the same branch about now
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          exit 1
+        env:
           TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
       - name: Forget the key
         if: always() && steps.have.outputs.yes
