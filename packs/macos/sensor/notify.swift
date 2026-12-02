@@ -153,11 +153,24 @@ func openSettings() {
     open.waitUntilExit()
 }
 
+/// Whether somebody is at a terminal this was started from. A watch that
+/// launchd starts has none.
+func atATerminal() -> Bool {
+    let tty = Darwin.open("/dev/tty", O_RDWR | O_NOCTTY)
+    guard tty >= 0 else { return false }
+    close(tty)
+    return true
+}
+
 /// Whether this Mac's owner allows Tangent's notifications: asked the first
 /// time, and read from macOS after that, since macOS asks an app only once.
 /// Calls `go` when they are allowed. When they are not it says why and
-/// ends, and an owner who said no before has System Settings opened at
-/// Tangent's switch: nothing else can ask them again.
+/// ends. An owner who said no before, and is at a terminal, has System
+/// Settings opened at Tangent's switch: nothing else can ask them again.
+/// The watch in the background only says so. It starts at every login, and
+/// every few seconds while it waits for Full Disk Access, and macOS reads an
+/// unanswered question as a no: opening System Settings each time took it
+/// from whoever was in the middle of granting that access.
 func allowed(_ center: UNUserNotificationCenter, then go: @escaping () -> Void) {
     // on a queue of its own: `go` waits for each notification to be added,
     // and macOS says so on the queue these answers come on, which waits
@@ -168,6 +181,9 @@ func allowed(_ center: UNUserNotificationCenter, then go: @escaping () -> Void) 
         case .authorized, .provisional:
             show()
         case .denied:
+            guard atATerminal() else {
+                fail("this Mac does not allow Tangent's notifications: System Settings, Notifications, Tangent turns them on")
+            }
             openSettings()
             fail("this Mac does not allow Tangent's notifications: System Settings is open at them, where Allow notifications turns them on")
         default:  // not asked yet
