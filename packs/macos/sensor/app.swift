@@ -2810,6 +2810,11 @@ final class TangentWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.contentViewController = host
+        // Given its view, the window takes the view's size, which is none
+        // before it is laid out. Centred like that, its corner is at the
+        // middle of the screen and its far side is off a small one, so it is
+        // given its size again first.
+        window.setContentSize(NSSize(width: 920, height: 600))
         window.minSize = NSSize(width: 820, height: 540)
         window.isReleasedWhenClosed = false
         window.center()
