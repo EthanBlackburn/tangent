@@ -236,8 +236,13 @@ func writeAll(_ line: Data, to fd: Int32) -> Bool {
     }
 }
 
+let stdoutLock = NSLock()
+
 /// One line to stdout, whole. When the reader has gone the capture is over.
 func write(line: Data) {
+    // two clients write lines, each from its own thread
+    stdoutLock.lock()
+    defer { stdoutLock.unlock() }
     if !writeAll(line, to: STDOUT_FILENO) {
         exit(errno == EPIPE ? 0 : 1)
     }
@@ -304,10 +309,13 @@ struct ESStartError: Error {
 
 /// Opens an Endpoint Security client and subscribes to every event Tangent
 /// reads, calling `onLine` for each serialized NDJSON line.
-func openESClient(forApp: Bool, onLine: @escaping (Data) -> Void) -> Result<OpaquePointer, ESStartError> {
+func openESClient(forApp: Bool, onLine: @escaping (Data) -> Void) -> Result<Sensor, ESStartError> {
     let tracker = DropTracker()
     var client: OpaquePointer?
+    // what was written to a listed file, as lines of the same capture (edits.swift)
+    var edits: EditWatch?
     let made = es_new_client(&client) { _, m in
+        edits?.saw(m)
         if let line = encodeEvent(m, tracker: tracker) {
             onLine(line)
         }
@@ -346,7 +354,24 @@ func openESClient(forApp: Bool, onLine: @escaping (Data) -> Void) -> Result<Opaq
         }
         warn("\(name) came with macOS \(since), and this is \(ProcessInfo.processInfo.operatingSystemVersionString): going on without it")
     }
-    return .success(client)
+    // the walk of every home that edits.swift starts is the sensor's own
+    // reading, a line for every folder, and no part of the capture
+    var me = ownToken()
+    es_mute_process(client, &me)
+    edits = EditWatch(onLine: onLine)
+    return .success(Sensor(client: client, edits: edits))
+}
+
+/// The clients of a capture, closed from the thread that opened them.
+struct Sensor {
+    let client: OpaquePointer
+    let edits: EditWatch?
+
+    func close() {
+        es_unsubscribe_all(client)
+        es_delete_client(client)
+        edits?.close()
+    }
 }
 
 // MARK: main
@@ -375,7 +400,18 @@ if openedByMacOS() { opened() }
 signal(SIGPIPE, SIG_IGN)  // a closed pipe is an error from write, handled there
 
 switch openESClient(forApp: false, onLine: { write(line: $0) }) {
-case .success:
+case .success(let sensor):
+    // stopped, it leaves no clone of a user's file behind (edits.swift)
+    var stops: [DispatchSourceSignal] = []
+    if sensor.edits != nil {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let stop = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            stop.setEventHandler { EditWatch.emptyCopies(); exit(0) }
+            stop.resume()
+            stops.append(stop)
+        }
+    }
     dispatchMain()
 case .failure(let err):
     fail(err.message)
