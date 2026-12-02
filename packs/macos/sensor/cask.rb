@@ -19,16 +19,16 @@ cask "tangent" do
   app "Tangent.app"
   binary "#{appdir}/Tangent.app/Contents/MacOS/tangent"
 
-  # The app takes its background jobs back from macOS while it is still
-  # there to ask: an app that is deleted first leaves them registered.
-  uninstall_preflight_steps do
-    run "Tangent.app/Contents/MacOS/tangent-sensor",
-        args:         %w[service unregister watch sensor app],
-        base:         :appdir,
-        must_succeed: false
-  end
-
-  uninstall quit: "com.ethanblackburn.tangent.sensor"
+  # Tangent's three background jobs are stopped before the app is removed,
+  # the sensor's with sudo, since it runs as root. Homebrew does it and not
+  # the app: a command the cask runs is sandboxed, and from in there the app
+  # cannot reach macOS's login items, so it finds no jobs to take back.
+  uninstall launchctl: [
+              "com.ethanblackburn.tangent.sensor.daemon",
+              "com.ethanblackburn.tangent.sensor.menubar",
+              "com.ethanblackburn.tangent.sensor.watch",
+            ],
+            quit:      "com.ethanblackburn.tangent.sensor"
 
   zap trash: [
     "~/.cache/tangent",
