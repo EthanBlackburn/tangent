@@ -35,6 +35,7 @@ sinks:
         from: string
         access: string
         modified: bool
+        diff: { added: [string], removed: [string], cut: int }
         connect: { host: string, dst: string, port: int }
         prompt: { text: string }
         _facts:

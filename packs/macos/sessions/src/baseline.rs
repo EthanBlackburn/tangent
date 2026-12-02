@@ -114,10 +114,13 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
         }
         if let Some(file) = r.get("file") {
             did.insert(format!(
-                "file\x1f{event}\x1f{}\x1f{}\x1f{file}\x1f{}",
+                "file\x1f{event}\x1f{}\x1f{}\x1f{file}\x1f{}\x1f{}",
                 s(r, "/access").unwrap_or(""),
                 r.pointer("/modified") == Some(&json!(true)),
-                s(r, "/from").unwrap_or("")
+                s(r, "/from").unwrap_or(""),
+                // an edit is known by its lines: the same file written with
+                // other lines is another thing done
+                r.get("diff").map_or(String::new(), Value::to_string)
             ));
         }
     }
