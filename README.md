@@ -33,11 +33,11 @@
 
 Modern compromises start on a developer's laptop — a poisoned npm or PyPI package, a trojanised editor extension, a fake take-home repo, or a prompt-injected coding agent grabbing `~/.aws`, `~/.ssh`, Keychain, or browser tokens. At most startups, nothing watches the laptop.
 
-Tangent is a single binary that watches it. A fast model reads your activity and flags anything suspicious. A second model investigates each flag against the full local log before notifying you, and tells you in plain English what happened and what to check first.
+Tangent is a Mac app that watches it. A fast model reads your activity and flags anything suspicious. A second model investigates each flag against the full local log before notifying you, and tells you in plain English what happened and what to check first.
 
 **You choose where the models run:**
 
-- **On your Mac.** A local model does all of it, and nothing leaves the machine. This is what `tangent up` sets up on an Apple Silicon Mac with 64 GB of memory or more.
+- **On your Mac.** A local model does all of it, and nothing leaves the machine. It needs an Apple Silicon Mac with 32 GB of memory, and 64 GB to keep up on a busy one.
 - **At a hosted provider.** Anthropic, Amazon Bedrock, OpenAI or OpenRouter, with your own API key. This works on any Mac.
 
 Tangent never switches from a local model to a hosted one on its own.
@@ -46,49 +46,33 @@ Tangent never switches from a local model to a hosted one on its own.
 
 ### 1. Install
 
-With Homebrew:
+Download [Tangent.dmg](https://github.com/EthanBlackburn/tangent/releases/latest/download/Tangent.dmg), open it, and drag Tangent to Applications.
 
-```bash
-brew tap ethanblackburn/tangent && brew install tangent-cli
-```
+Tangent needs macOS 14 or later. It runs on Apple Silicon and Intel.
 
-Or with the install script:
+### 2. Open Tangent
 
-```bash
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/EthanBlackburn/tangent/releases/latest/download/tangent-cli-installer.sh | sh
-```
+Open Tangent from Applications. Its window walks you through three things, once:
 
-If you would rather not pipe a script into a shell:
+1. **Choose a model.** Pick one under Models & Keys. A hosted provider needs your API key, which Tangent stores in your Login Keychain.
+2. **Switch Tangent on under Login Items.** System Settings opens at Login Items & Extensions. Turn Tangent on there, and enter your password when macOS asks. This lets Tangent run in the background.
+3. **Grant Full Disk Access.** Click Open Settings in Tangent's window, turn Tangent on in the list, and enter your password again.
 
-- Download the archive for your Mac from the [latest release](https://github.com/EthanBlackburn/tangent/releases/latest) and check it against its `.sha256` file. There are builds for Apple Silicon and Intel.
-- Or build from source with Cargo: `cargo install --git https://github.com/EthanBlackburn/tangent tangent-cli`.
+Watching starts a few seconds later. From then on Tangent runs in the background with an icon in your menu bar: with its window closed, while the Mac sleeps, and after a restart.
 
-### 2. Watch your Mac
+macOS also asks whether Tangent may send notifications. Allow them: a confirmed alert reaches you as a notification.
 
-```bash
-tangent up
-```
+**Which models you can choose depends on your Mac:**
 
-Tangent runs in the background with an icon in your menu bar. It keeps running when you close the terminal, while the Mac sleeps, and after a restart.
-
-**The first run asks you for two things:**
-
-1. Your password, to install Tangent.app and its sensor.
-2. Full Disk Access for Tangent.app, in the System Settings pane that Tangent opens.
-
-Watching starts a few seconds after you grant access. Later starts ask for neither.
-
-**Which model it uses depends on your Mac:**
-
-| Your Mac | What `tangent up` does |
+| Your Mac | Your choices |
 |---|---|
-| Apple Silicon, 64 GB or more | Offers to download a local model (Inkling 2 Mini, ~20 GB) and runs it on your Mac. Nothing leaves the machine. |
-| Apple Silicon, 32 to 63 GB | Opens the app so you can choose. The local model fits but may fall behind on a busy Mac, so you pick it or a hosted provider. |
-| Intel, or under 32 GB | Opens the app so you can choose a hosted provider. |
+| Apple Silicon, 64 GB or more | A local model (Inkling 2 Mini, ~20 GB) that runs on your Mac, so nothing leaves the machine. Or a hosted provider. |
+| Apple Silicon, 32 to 63 GB | The same two. The local model fits but may fall behind on a busy Mac. |
+| Intel, or under 32 GB | A hosted provider. |
 
-Your choice is remembered. To choose on the command line instead, pass `--provider anthropic|bedrock|openai|openrouter`. Tangent reads that provider's API key from your environment once and stores it in your Login Keychain.
+The hosted providers are Anthropic, Amazon Bedrock, OpenAI and OpenRouter. Your choice is remembered, and you can change it in the app at any time.
 
-Claude Haiku 5.5 with Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair behind the [results](#what-it-has-caught) below. The OpenAI and OpenRouter pairs, and the local model, have no published results on those attacks yet.
+Claude Haiku 5.5 with Claude Sonnet 5.5 (Anthropic or Bedrock) is the pair behind the [results](#what-it-has-caught) below. The OpenAI and OpenRouter pairs, and the local model, have no published results on those attacks yet.
 
 **What it watches:**
 
@@ -101,15 +85,32 @@ Claude Haiku 5.5 with Claude Sonnet 5.5 (`anthropic`, `bedrock`) is the pair beh
 
 - An alert that the reviewer confirms, or cannot rule out, becomes a macOS notification.
 - The app lists every alert with its review.
-- `tangent status --follow` prints alerts in a terminal as they happen.
-- `tangent health` tells you whether Tangent is keeping up.
-- `tangent down` pauses it.
+- The Health page tells you whether Tangent is keeping up.
+
+**From a terminal:**
+
+The `tangent` command is inside the app. To put it on your path:
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/Tangent.app/Contents/MacOS/tangent /usr/local/bin/tangent
+```
+
+| Command | What it does |
+|---|---|
+| `tangent up` | Starts watching, as the app does. |
+| `tangent up --provider anthropic` | Chooses a provider (`anthropic`, `bedrock`, `openai` or `openrouter`). Tangent reads that provider's API key from your environment once and stores it in your Login Keychain. |
+| `tangent down` | Pauses watching. |
+| `tangent status --follow` | Prints alerts as they happen. |
+| `tangent health` | Says whether Tangent is keeping up. |
+
+**To uninstall:** open the Health page, click Uninstall Tangent, then move Tangent to the Trash. `tangent uninstall` does the same from a terminal. Both keep your logs, in `~/.local/share/tangent`.
 
 **Details:**
 
-- The sensor is Apple-signed and notarized. Tangent downloads it once per version and verifies both the signature and the notarization before installing it to run as root.
+- Tangent.app is signed with a Developer ID and notarized by Apple. Its sensor runs as root from inside the app. macOS starts it, and only after you switch Tangent on under Login Items.
 - The local model runs on Tangent's own SHA-256-verified copy of Ollama, stored with the model in `~/.cache/tangent/models`. Tangent starts and stops it along with the watch.
-- `tangent up --headless` runs without the menu bar app. It has no window, so when a model has to be chosen it stops and prints the command for each provider, and whether that provider's key is already in your environment.
+- `tangent up --headless` runs without the menu bar icon. It has no window, so when a model has to be chosen it stops and prints the command for each provider, and whether that provider's key is already in your environment. The Login Items switch still has to be turned on once, on the Mac's own screen.
 
 Want to edit the prompts, route alerts to Slack, or change the pipeline? `tangent init mac` writes a standalone `tangent.yaml` and its prompt files into your current directory. See [docs/try-it.md](/docs/try-it.md#this-mac-tangent-up) for details.
 
