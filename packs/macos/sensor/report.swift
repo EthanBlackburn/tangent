@@ -434,6 +434,9 @@ struct ReportStage: View {
             if model.report == nil {
                 return ("Reading the log", "Counting who touched what.")
             }
+            if let step = store.setupStep {
+                return ("Nothing recorded yet", "Tangent starts watching once \(step.awaited).")
+            }
             if !store.isAlive {
                 return ("Nothing in this range", "Tangent is paused, and recorded nothing in it. Resume watching, or look further back.")
             }

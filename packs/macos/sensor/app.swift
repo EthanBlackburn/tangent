@@ -751,6 +751,16 @@ final class TangentStore: ObservableObject {
     /// Tangent's jobs are registered and macOS has not been told they may
     /// run: its switch under Login Items is off. Nothing starts until it is on.
     @Published var needsApproval = false
+    /// What is still to do before Tangent watches for the first time: the
+    /// first of them, in the order they are done. `nil` once it watches, and
+    /// when it was paused, which has nothing left to do but resume.
+    var setupStep: SetupStep? {
+        guard !isAlive else { return nil }
+        if needsModel { return .model }
+        if needsApproval { return .approval }
+        if needsFda { return .access }
+        return nil
+    }
     /// What is wrong with a running watch's models apart from their
     /// credentials: the judge's is down, or is not keeping up.
     var modelsTrouble: (short: String, why: String)? { isAlive ? status?.modelsTrouble : nil }
@@ -1129,8 +1139,10 @@ private struct SidebarColumn: View {
                     Button {
                         if store.isAlive {
                             store.onRunCLI?(["down"], "Pausing…")
-                        } else if store.needsModel {
+                        } else if store.setupStep == .model {
                             store.selectedTab = .models
+                        } else if store.setupStep == .access {
+                            store.onOpenFDA?()
                         } else {
                             store.onRunCLI?(["up"], "Starting…")
                         }
@@ -1138,7 +1150,7 @@ private struct SidebarColumn: View {
                         HStack(spacing: 5) {
                             Image(systemName: store.isAlive ? "pause.fill" : "play.fill")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(store.isAlive ? "Pause" : (store.needsModel ? "Set Up" : "Resume"))
+                            Text(store.isAlive ? "Pause" : (store.setupStep != nil ? "Set Up" : "Resume"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundColor(Theme.ink)
@@ -1579,10 +1591,10 @@ private struct ModelsSidebarSummary: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 } else {
-                    Text(store.needsModel ? "Needs configuration" : "Watcher paused")
+                    Text(store.setupStep?.title ?? "Watcher paused")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Theme.inkSecondary)
-                    Text(store.needsModel ? "Choose a model in Models & Keys" : "Zero CPU while paused")
+                    Text(store.setupStep?.detail ?? "Zero CPU while paused")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkTertiary)
                 }
@@ -2787,6 +2799,46 @@ private struct KeyEditorSheet: View {
             return enteredAnySecret || changedNonSecret
         }
         return true
+    }
+}
+
+// MARK: what is still to do
+
+/// A step between installing Tangent and its first watch, and what the
+/// window says of a Mac that is at it.
+enum SetupStep {
+    /// Nobody is chosen to judge.
+    case model
+    /// Tangent's switch under Login Items is off.
+    case approval
+    /// Tangent has no Full Disk Access.
+    case access
+
+    /// The step, as the sidebar heads it.
+    var title: String {
+        switch self {
+        case .model: return "Needs configuration"
+        case .approval: return "Needs approval"
+        case .access: return "Needs Full Disk Access"
+        }
+    }
+
+    /// Where it is done.
+    var detail: String {
+        switch self {
+        case .model: return "Choose a model in Models & Keys"
+        case .approval: return "Turn Tangent on in Login Items"
+        case .access: return "Grant it in System Settings"
+        }
+    }
+
+    /// What Tangent waits for, to end "Tangent starts watching once".
+    var awaited: String {
+        switch self {
+        case .model: return "a model is chosen in Models & Keys"
+        case .approval: return "it is turned on in System Settings, under Login Items"
+        case .access: return "it has Full Disk Access"
+        }
     }
 }
 

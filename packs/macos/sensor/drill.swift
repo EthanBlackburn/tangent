@@ -440,7 +440,10 @@ struct DrillSheet: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Group {
-                if !store.isAlive && !agreed {
+                if let step = store.setupStep, !agreed {
+                    Label("Nothing would see it: Tangent starts watching once \(step.awaited).", systemImage: "pause.circle")
+                        .foregroundColor(Theme.amber)
+                } else if !store.isAlive && !agreed {
                     Label("Tangent is paused, so nothing would see it. Resume watching first.", systemImage: "pause.circle")
                         .foregroundColor(Theme.amber)
                 } else if drill.reviewedAt != nil {
