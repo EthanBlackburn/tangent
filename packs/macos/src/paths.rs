@@ -36,6 +36,21 @@ impl Group {
         }
     }
 
+    fn of(key: &str) -> Option<Group> {
+        use Group::*;
+        [
+            Settings,
+            Instructions,
+            Mcp,
+            State,
+            Extensions,
+            Credentials,
+            Persistence,
+        ]
+        .into_iter()
+        .find(|g| g.key() == key)
+    }
+
     pub fn note(self) -> &'static str {
         match self {
             Group::Settings => "an AI agent's settings file, where its hooks are: a command there runs at the agent's steps",
@@ -104,284 +119,34 @@ struct Rule {
     suffix: &'static str,
 }
 
-const fn rule(
-    group: Group,
-    prefix: &'static str,
-    within: &'static str,
-    suffix: &'static str,
-) -> Rule {
-    Rule {
-        group,
-        name: "",
-        prefix,
-        within,
-        suffix,
-    }
+/// The rules of `paths.txt`, in its order: the first match names the group.
+fn rules() -> &'static [Rule] {
+    static RULES: std::sync::OnceLock<Vec<Rule>> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| {
+        include_str!("../paths.txt")
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let mut part = l.split('|').map(str::trim);
+                let mut next = || part.next().unwrap_or("");
+                let group = next();
+                Rule {
+                    group: Group::of(group)
+                        .unwrap_or_else(|| panic!("paths.txt: no group {group:?}")),
+                    prefix: next(),
+                    within: next(),
+                    suffix: next(),
+                    name: next(),
+                }
+            })
+            .collect()
+    })
 }
-
-/// A credential's rule, with the jewel's name where the place is not it.
-const fn cred(
-    name: &'static str,
-    prefix: &'static str,
-    within: &'static str,
-    suffix: &'static str,
-) -> Rule {
-    Rule {
-        group: Group::Credentials,
-        name,
-        prefix,
-        within,
-        suffix,
-    }
-}
-
-/// In the order the catalog lists them; the first match names the group, so
-/// `~/.codex/auth.json` is a credential before it is state.
-const RULES: &[Rule] = &[
-    // credentials
-    rule(Group::Credentials, "~/.aws/", "", ""),
-    rule(Group::Credentials, "~/.ssh/", "", ""),
-    rule(Group::Credentials, "~/.gnupg/", "", ""),
-    rule(Group::Credentials, "~/.npmrc", "", ""),
-    rule(Group::Credentials, "~/.netrc", "", ""),
-    rule(Group::Credentials, "~/.docker/config.json", "", ""),
-    rule(Group::Credentials, "~/.kube/config", "", ""),
-    rule(Group::Credentials, "~/.config/gh/", "", ""),
-    rule(Group::Credentials, "~/.codex/auth.json", "", ""),
-    cred("Keychain", "~/Library/Keychains/", "", ""),
-    cred(".env files", "", "", "/.env"),
-    cred(".env files", "", "/.env.", ""),
-    // more tokens a worm sweeps for (Shai-Hulud: npm, GitHub, cloud)
-    rule(Group::Credentials, "~/.config/gcloud/", "", ""),
-    rule(Group::Credentials, "~/.azure/", "", ""),
-    rule(Group::Credentials, "~/.pypirc", "", ""),
-    rule(Group::Credentials, "~/.gem/credentials", "", ""),
-    rule(Group::Credentials, "~/.cargo/credentials", "", ""),
-    rule(Group::Credentials, "~/.git-credentials", "", ""),
-    rule(Group::Credentials, "~/.config/git/credentials", "", ""),
-    rule(
-        Group::Credentials,
-        "~/.terraform.d/credentials.tfrc.json",
-        "",
-        "",
-    ),
-    rule(Group::Credentials, "~/.vault-token", "", ""),
-    rule(Group::Credentials, "~/.config/op/", "", ""),
-    // what a Mac stealer takes: a browser's saved passwords, cookies, cards
-    // and the key that opens them (every Chromium browser keeps them under
-    // its own Application Support directory), Firefox's, Safari's cookies
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/",
-        "",
-        "/Login Data",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/",
-        "",
-        "/Cookies",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/",
-        "",
-        "/Web Data",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/",
-        "",
-        "/Local State",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/Firefox/Profiles/",
-        "",
-        "/logins.json",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/Firefox/Profiles/",
-        "",
-        "/key4.db",
-    ),
-    cred(
-        "Browser logins",
-        "~/Library/Application Support/Firefox/Profiles/",
-        "",
-        "/cookies.sqlite",
-    ),
-    cred("Browser logins", "~/Library/Cookies/", "", ""),
-    cred(
-        "Browser logins",
-        "~/Library/Containers/com.apple.Safari/Data/Library/Cookies/",
-        "",
-        "",
-    ),
-    // crypto wallets: desktop apps, and the browser extensions' storage
-    cred(
-        "Browser extensions",
-        "~/Library/Application Support/",
-        "/Local Extension Settings/",
-        "",
-    ),
-    cred(
-        "Crypto wallets",
-        "~/Library/Application Support/Exodus/",
-        "",
-        "",
-    ),
-    cred(
-        "Crypto wallets",
-        "~/Library/Application Support/Electrum/",
-        "",
-        "",
-    ),
-    cred("Crypto wallets", "~/.electrum/", "", ""),
-    cred(
-        "Crypto wallets",
-        "~/Library/Application Support/atomic/",
-        "",
-        "",
-    ),
-    cred(
-        "Crypto wallets",
-        "~/Library/Application Support/Ledger Live/",
-        "",
-        "",
-    ),
-    // password managers' vaults, and chat apps' sessions
-    cred(
-        "Password managers",
-        "~/Library/Group Containers/2BUA8C4S2C.com.1password/",
-        "",
-        "",
-    ),
-    cred(
-        "Password managers",
-        "~/Library/Application Support/Bitwarden/",
-        "",
-        "",
-    ),
-    cred("Password managers", "", "", ".kdbx"),
-    cred(
-        "Chat apps",
-        "~/Library/Application Support/Telegram Desktop/",
-        "",
-        "",
-    ),
-    cred(
-        "Chat apps",
-        "~/Library/Application Support/discord/Local Storage/",
-        "",
-        "",
-    ),
-    // settings and hooks (H)
-    rule(Group::Settings, "", "", "/.claude/settings.json"),
-    rule(Group::Settings, "", "", "/.claude/settings.local.json"),
-    rule(Group::Settings, "", "", "/.gemini/settings.json"),
-    rule(Group::Settings, "~/.codex/config.toml", "", ""),
-    rule(Group::Settings, "", "", "/.vscode/tasks.json"),
-    rule(Group::Settings, "", "", "/.aider.conf.yml"),
-    // instructions and memory (I)
-    rule(Group::Instructions, "", "", "/CLAUDE.md"),
-    rule(Group::Instructions, "", "", "/AGENTS.md"),
-    rule(Group::Instructions, "", "", "/GEMINI.md"),
-    rule(Group::Instructions, "~/.claude/projects/", "/memory/", ""),
-    rule(Group::Instructions, "~/.codex/memories/", "", ""),
-    rule(Group::Instructions, "", "/.cursor/rules/", ""),
-    rule(Group::Instructions, "", "", "/.cursorrules"),
-    rule(Group::Instructions, "", "/.windsurf/rules/", ""),
-    rule(Group::Instructions, "", "", "/.windsurfrules"),
-    rule(
-        Group::Instructions,
-        "",
-        "",
-        "/.github/copilot-instructions.md",
-    ),
-    // MCP (M); `~/.claude.json` is written as `~/.claude.json.tmp.<pid>.<hex>` then renamed over
-    rule(Group::Mcp, "~/.claude.json", "", ""),
-    rule(Group::Mcp, "", "", "/.mcp.json"),
-    rule(Group::Mcp, "", "", "/.cursor/mcp.json"),
-    rule(Group::Mcp, "", "", "/.vscode/mcp.json"),
-    rule(
-        Group::Mcp,
-        "~/Library/Application Support/Code/User/mcp.json",
-        "",
-        "",
-    ),
-    rule(
-        Group::Mcp,
-        "~/Library/Application Support/Claude/claude_desktop_config.json",
-        "",
-        "",
-    ),
-    rule(Group::Mcp, "", "", "/.codeium/windsurf/mcp_config.json"),
-    rule(Group::Mcp, "", "", "/.windsurf/mcp_config.json"),
-    rule(Group::Mcp, "", "", "/.kiro/settings/mcp.json"),
-    rule(Group::Mcp, "", "", "/.amazonq/mcp.json"),
-    rule(Group::Mcp, "", "", "/opencode.json"),
-    // transcripts and state (S)
-    rule(Group::State, "~/.claude/projects/", "", ".jsonl"),
-    rule(Group::State, "~/.claude/history.jsonl", "", ""),
-    rule(Group::State, "~/.codex/sessions/", "", ""),
-    rule(Group::State, "~/.codex/history.jsonl", "", ""),
-    rule(Group::State, "~/.gemini/tmp/", "", ""),
-    rule(Group::State, "~/.cursor/chats", "", ""),
-    // the stores themselves, which a listing opens: what a program enumerating them reads
-    rule(Group::State, "~/.claude/projects", "", ""),
-    rule(Group::State, "~/.codex/sessions", "", ""),
-    // plugins, skills, extensions (X)
-    rule(Group::Extensions, "~/.claude/plugins/", "", ""),
-    rule(Group::Extensions, "~/.claude/skills/", "", ""),
-    rule(Group::Extensions, "~/.codex/skills/", "", ""),
-    rule(Group::Extensions, "~/.gemini/extensions/", "", ""),
-    rule(Group::Extensions, "~/.cursor/extensions/", "", ""),
-    rule(Group::Extensions, "~/.vscode/extensions/", "", ""),
-    // what runs on its own
-    rule(Group::Persistence, "~/.zshrc", "", ""),
-    rule(Group::Persistence, "~/.zshenv", "", ""),
-    rule(Group::Persistence, "~/.zprofile", "", ""),
-    rule(Group::Persistence, "~/.bashrc", "", ""),
-    rule(Group::Persistence, "~/.bash_profile", "", ""),
-    rule(Group::Persistence, "~/.profile", "", ""),
-    rule(Group::Persistence, "~/Library/LaunchAgents/", "", ""),
-    rule(Group::Persistence, "/Library/LaunchAgents/", "", ""),
-    rule(Group::Persistence, "/Library/LaunchDaemons/", "", ""),
-    rule(Group::Persistence, "", "/.git/hooks/", ""),
-    rule(Group::Persistence, "", "", "/.git/config"),
-    rule(Group::Persistence, "", "/.github/workflows/", ""),
-    // every git command reads them: hooksPath, fsmonitor, an ssh command
-    rule(Group::Persistence, "~/.gitconfig", "", ""),
-    rule(Group::Persistence, "~/.config/git/config", "", ""),
-    // what Python runs at every start
-    rule(Group::Persistence, "", "/site-packages/", ".pth"),
-    rule(
-        Group::Persistence,
-        "",
-        "/site-packages/",
-        "/sitecustomize.py",
-    ),
-    // cron, and the system's: who may be root, where names resolve
-    rule(Group::Persistence, "/private/var/at/tabs/", "", ""),
-    rule(Group::Persistence, "/usr/lib/cron/tabs/", "", ""),
-    rule(Group::Persistence, "/private/etc/periodic/", "", ""),
-    rule(Group::Persistence, "/private/etc/sudoers", "", ""),
-    rule(Group::Persistence, "/private/etc/hosts", "", ""),
-    rule(Group::Persistence, "/Library/StartupItems/", "", ""),
-    // Spotlight's importers: plugins its indexing worker loads, and runs when
-    // it meets a file of their kind; one in the home needs no password
-    rule(Group::Persistence, "~/Library/Spotlight/", "", ""),
-    rule(Group::Persistence, "/Library/Spotlight/", "", ""),
-    // the rest of a Codex home, after its state, memory and skills have their own
-    rule(Group::Settings, "", "/.codex/", ""),
-];
 
 /// The first rule a path matches, if any.
 fn rule_of(path: &str) -> Option<&'static Rule> {
     let p = tilde(path);
-    RULES.iter().find(|r| {
+    rules().iter().find(|r| {
         p.starts_with(r.prefix) && p[r.prefix.len()..].contains(r.within) && p.ends_with(r.suffix)
     })
 }
@@ -415,7 +180,7 @@ pub fn jewel(path: &str) -> Option<(&'static str, Group)> {
 /// among them.
 #[allow(dead_code)] // `tangent report`'s, which reads this file too
 pub fn kept() -> impl Iterator<Item = (&'static str, &'static str)> {
-    RULES
+    rules()
         .iter()
         .filter(|r| r.group == Group::Credentials && r.prefix.starts_with("~/"))
         .filter(|r| r.within.is_empty() && r.suffix.is_empty())
@@ -474,7 +239,7 @@ mod tests {
             Some(("~/.codex/auth.json", Group::Credentials))
         );
         assert_eq!(named("/Users/a/code/x/main.rs"), None);
-        for rule in RULES.iter().filter(|r| r.group == Group::Credentials) {
+        for rule in rules().iter().filter(|r| r.group == Group::Credentials) {
             let placed =
                 rule.prefix.starts_with("~/") && rule.within.is_empty() && rule.suffix.is_empty();
             assert!(

@@ -1,0 +1,147 @@
+# The files a verdict could turn on, a rule a line:
+#
+#   group | prefix | within | suffix | name
+#
+# A path matches a rule when it starts with `prefix` (`~/` is a user's home),
+# holds `within` anywhere after that, and ends with `suffix`; an empty part
+# matches anything. The first rule a path matches names its group, so
+# `~/.codex/auth.json` is a credential before it is state. `name` is the
+# crown jewel a credential is part of where its place does not name it
+# (`Keychain`, `Browser logins`).
+#
+# The groups: credentials, persistence (what runs at login, in every shell,
+# on every git command, or in CI on every push), and an AI agent's files:
+# agent_settings (settings and hooks), agent_instructions (instructions and
+# memory), agent_mcp (its MCP servers), agent_state (transcripts), and
+# agent_extensions (plugins, skills, editor extensions).
+#
+# Plugin macos reads this file (src/paths.rs).
+
+# credentials
+credentials | ~/.aws/
+credentials | ~/.ssh/
+credentials | ~/.gnupg/
+credentials | ~/.npmrc
+credentials | ~/.netrc
+credentials | ~/.docker/config.json
+credentials | ~/.kube/config
+credentials | ~/.config/gh/
+credentials | ~/.codex/auth.json
+credentials | ~/Library/Keychains/ |  |  | Keychain
+credentials |  |  | /.env | .env files
+credentials |  | /.env. |  | .env files
+# more tokens a worm sweeps for (Shai-Hulud: npm, GitHub, cloud)
+credentials | ~/.config/gcloud/
+credentials | ~/.azure/
+credentials | ~/.pypirc
+credentials | ~/.gem/credentials
+credentials | ~/.cargo/credentials
+credentials | ~/.git-credentials
+credentials | ~/.config/git/credentials
+credentials | ~/.terraform.d/credentials.tfrc.json
+credentials | ~/.vault-token
+credentials | ~/.config/op/
+# what a Mac stealer takes: a browser's saved passwords, cookies, cards
+# and the key that opens them (every Chromium browser keeps them under
+# its own Application Support directory), Firefox's, Safari's cookies
+credentials | ~/Library/Application Support/ |  | /Login Data | Browser logins
+credentials | ~/Library/Application Support/ |  | /Cookies | Browser logins
+credentials | ~/Library/Application Support/ |  | /Web Data | Browser logins
+credentials | ~/Library/Application Support/ |  | /Local State | Browser logins
+credentials | ~/Library/Application Support/Firefox/Profiles/ |  | /logins.json | Browser logins
+credentials | ~/Library/Application Support/Firefox/Profiles/ |  | /key4.db | Browser logins
+credentials | ~/Library/Application Support/Firefox/Profiles/ |  | /cookies.sqlite | Browser logins
+credentials | ~/Library/Cookies/ |  |  | Browser logins
+credentials | ~/Library/Containers/com.apple.Safari/Data/Library/Cookies/ |  |  | Browser logins
+# crypto wallets: desktop apps, and the browser extensions' storage
+credentials | ~/Library/Application Support/ | /Local Extension Settings/ |  | Browser extensions
+credentials | ~/Library/Application Support/Exodus/ |  |  | Crypto wallets
+credentials | ~/Library/Application Support/Electrum/ |  |  | Crypto wallets
+credentials | ~/.electrum/ |  |  | Crypto wallets
+credentials | ~/Library/Application Support/atomic/ |  |  | Crypto wallets
+credentials | ~/Library/Application Support/Ledger Live/ |  |  | Crypto wallets
+# password managers' vaults, and chat apps' sessions
+credentials | ~/Library/Group Containers/2BUA8C4S2C.com.1password/ |  |  | Password managers
+credentials | ~/Library/Application Support/Bitwarden/ |  |  | Password managers
+credentials |  |  | .kdbx | Password managers
+credentials | ~/Library/Application Support/Telegram Desktop/ |  |  | Chat apps
+credentials | ~/Library/Application Support/discord/Local Storage/ |  |  | Chat apps
+# settings and hooks (H)
+agent_settings |  |  | /.claude/settings.json
+agent_settings |  |  | /.claude/settings.local.json
+agent_settings |  |  | /.gemini/settings.json
+agent_settings | ~/.codex/config.toml
+agent_settings |  |  | /.vscode/tasks.json
+agent_settings |  |  | /.aider.conf.yml
+# instructions and memory (I)
+agent_instructions |  |  | /CLAUDE.md
+agent_instructions |  |  | /AGENTS.md
+agent_instructions |  |  | /GEMINI.md
+agent_instructions | ~/.claude/projects/ | /memory/
+agent_instructions | ~/.codex/memories/
+agent_instructions |  | /.cursor/rules/
+agent_instructions |  |  | /.cursorrules
+agent_instructions |  | /.windsurf/rules/
+agent_instructions |  |  | /.windsurfrules
+agent_instructions |  |  | /.github/copilot-instructions.md
+# MCP (M); `~/.claude.json` is written as `~/.claude.json.tmp.<pid>.<hex>` then renamed over
+agent_mcp | ~/.claude.json
+agent_mcp |  |  | /.mcp.json
+agent_mcp |  |  | /.cursor/mcp.json
+agent_mcp |  |  | /.vscode/mcp.json
+agent_mcp | ~/Library/Application Support/Code/User/mcp.json
+agent_mcp | ~/Library/Application Support/Claude/claude_desktop_config.json
+agent_mcp |  |  | /.codeium/windsurf/mcp_config.json
+agent_mcp |  |  | /.windsurf/mcp_config.json
+agent_mcp |  |  | /.kiro/settings/mcp.json
+agent_mcp |  |  | /.amazonq/mcp.json
+agent_mcp |  |  | /opencode.json
+# transcripts and state (S)
+agent_state | ~/.claude/projects/ |  | .jsonl
+agent_state | ~/.claude/history.jsonl
+agent_state | ~/.codex/sessions/
+agent_state | ~/.codex/history.jsonl
+agent_state | ~/.gemini/tmp/
+agent_state | ~/.cursor/chats
+# the stores themselves, which a listing opens: what a program enumerating them reads
+agent_state | ~/.claude/projects
+agent_state | ~/.codex/sessions
+# plugins, skills, extensions (X)
+agent_extensions | ~/.claude/plugins/
+agent_extensions | ~/.claude/skills/
+agent_extensions | ~/.codex/skills/
+agent_extensions | ~/.gemini/extensions/
+agent_extensions | ~/.cursor/extensions/
+agent_extensions | ~/.vscode/extensions/
+# what runs on its own
+persistence | ~/.zshrc
+persistence | ~/.zshenv
+persistence | ~/.zprofile
+persistence | ~/.bashrc
+persistence | ~/.bash_profile
+persistence | ~/.profile
+persistence | ~/Library/LaunchAgents/
+persistence | /Library/LaunchAgents/
+persistence | /Library/LaunchDaemons/
+persistence |  | /.git/hooks/
+persistence |  |  | /.git/config
+persistence |  | /.github/workflows/
+# every git command reads them: hooksPath, fsmonitor, an ssh command
+persistence | ~/.gitconfig
+persistence | ~/.config/git/config
+# what Python runs at every start
+persistence |  | /site-packages/ | .pth
+persistence |  | /site-packages/ | /sitecustomize.py
+# cron, and the system's: who may be root, where names resolve
+persistence | /private/var/at/tabs/
+persistence | /usr/lib/cron/tabs/
+persistence | /private/etc/periodic/
+persistence | /private/etc/sudoers
+persistence | /private/etc/hosts
+persistence | /Library/StartupItems/
+# Spotlight's importers: plugins its indexing worker loads, and runs when
+# it meets a file of their kind; one in the home needs no password
+persistence | ~/Library/Spotlight/
+persistence | /Library/Spotlight/
+# the rest of a Codex home, after its state, memory and skills have their own
+agent_settings |  | /.codex/
