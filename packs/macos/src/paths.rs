@@ -294,9 +294,14 @@ mod tests {
             g("/Users/a/.codex/skills/x/SKILL.md"),
             Some("agent_extensions")
         );
+        assert_eq!(g("/Users/a/.codex/hooks.json"), Some("agent_settings"));
+        assert_eq!(
+            g("/Users/a/code/x/.codex/config.toml"),
+            Some("agent_settings")
+        );
         assert_eq!(
             g("/Users/a/.codex/log/codex-tui.log"),
-            Some("agent_settings")
+            Some("agent_state")
         );
         // other agents' MCP configs, rules and settings
         assert_eq!(

@@ -367,8 +367,7 @@ final class EditWatch {
             : text(r.destination.new_path.dir.pointee.path) + "/" + text(r.destination.new_path.filename)
     }
 
-    /// A watched folder holds files with other rules, or none (a credential
-    /// in ~/.codex): only a file a rule holds is cloned.
+    /// A watched folder holds files with other rules, or none: only a file a rule holds is cloned.
     private func isHeld(_ path: String) -> Bool {
         if heldRule(path) != nil { return true }
         lock.lock()

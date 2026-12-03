@@ -72,7 +72,8 @@ credentials | ~/Library/Application Support/discord/Local Storage/ |  |  | Chat 
 agent_settings |  |  | /.claude/settings.json
 agent_settings |  |  | /.claude/settings.local.json
 agent_settings |  |  | /.gemini/settings.json
-agent_settings | ~/.codex/config.toml
+agent_settings |  |  | /.codex/config.toml
+agent_settings |  |  | /.codex/hooks.json
 agent_settings |  |  | /.vscode/tasks.json
 agent_settings |  |  | /.aider.conf.yml
 # instructions and memory (I)
@@ -145,5 +146,6 @@ persistence | /Library/StartupItems/
 # it meets a file of their kind; one in the home needs no password
 persistence | ~/Library/Spotlight/
 persistence | /Library/Spotlight/
-# the rest of a Codex home, after its state, memory and skills have their own
-agent_settings |  | /.codex/
+# the rest of a Codex folder, after its settings, memory and skills: logs,
+# caches and session state
+agent_state |  | /.codex/
