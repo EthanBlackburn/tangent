@@ -964,6 +964,7 @@ mod tests {
         assert!(typed["programs"][0].get("edits").is_none(), "{typed}");
         for above in [
             "bash install.sh",
+            "bash",
             "/bin/zsh -c git clone u",
             "node postinstall.js",
         ] {

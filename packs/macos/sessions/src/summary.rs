@@ -175,7 +175,8 @@ struct Edit {
 const EDIT_LINES: usize = 20;
 
 /// Whether the write is git's own, in a command the person typed: a shell
-/// with no script and no `-c` is the first program above it that is not git.
+/// with no script and no `-c`, itself not under another, is the first program
+/// above it that is not git.
 /// What a clone, a pull or a checkout writes is the repository's files, as
 /// asked: the summary names them under `files`, and their lines stay in the
 /// lake. git run by a script, an installer or an agent is not this.
@@ -189,16 +190,18 @@ fn typed_git(r: &Value) -> bool {
     let Some(Value::Array(parents)) = r.get("parents") else {
         return false;
     };
-    let above = parents
+    let shell = |p: &str| {
+        let mut words = p.split(' ');
+        ["zsh", "bash", "sh", "fish"].contains(&name(words.next().unwrap_or("")).as_str())
+            && words.all(|w| w.starts_with('-') && !w.contains('c'))
+    };
+    // the shell of the terminal itself: `curl | bash` is a shell with no
+    // script too, under the shell it was typed in
+    let mut above = parents
         .iter()
         .filter_map(Value::as_str)
-        .find(|p| name(p.split(' ').next().unwrap_or("")) != "git");
-    above.is_some_and(|p| {
-        let mut words = p.split(' ');
-        let shell = name(words.next().unwrap_or(""));
-        ["zsh", "bash", "sh", "fish"].contains(&shell.as_str())
-            && words.all(|w| w.starts_with('-') && !w.contains('c'))
-    })
+        .skip_while(|p| name(p.split(' ').next().unwrap_or("")) == "git");
+    above.next().is_some_and(shell) && !above.next().is_some_and(shell)
 }
 
 impl Program {
