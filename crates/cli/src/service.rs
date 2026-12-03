@@ -1495,7 +1495,7 @@ mod tests {
         assert_eq!(by("bedrock")["current"], true);
         assert_eq!(by("bedrock")["ready"], true);
         assert_eq!(by("bedrock")["name"], "Bedrock");
-        assert_eq!(by("bedrock")["models"], "Claude Haiku 5.5 + Sonnet 5.5");
+        assert_eq!(by("bedrock")["models"], "Claude Haiku 5.5 + Sonnet 5");
         assert_eq!(by("bedrock")["note"], Value::Null);
         assert_eq!(by("bedrock")["env_vars"][0]["name"], "AWS_PROFILE");
         assert_eq!(by("bedrock")["env_vars"][0]["secret"], false);

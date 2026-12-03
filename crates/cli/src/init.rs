@@ -227,7 +227,7 @@ impl fmt::Display for Source {
 /// Who serves hosted models: what `--provider` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Provider {
-    /// Claude Haiku 5.5 judges and Claude Sonnet 5.5 reviews, through Anthropic's API, with ANTHROPIC_API_KEY
+    /// Claude Haiku 5.5 judges and Claude Sonnet 5 reviews, through Anthropic's API, with ANTHROPIC_API_KEY
     Anthropic,
     /// The same pair on Amazon Bedrock, with an AWS profile
     Bedrock,
@@ -335,7 +335,7 @@ impl Server {
     pub(crate) fn pair(self) -> Pair {
         match self {
             Server::Hosted(Provider::Anthropic) => Pair {
-                label: "Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews (Anthropic's API)",
+                label: "Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Anthropic's API)",
                 host: "Anthropic's API",
                 entry: None,
                 judge_model: r#"    type: anthropic
@@ -347,8 +347,7 @@ impl Server {
 "#,
                 reviewer_model: r#"    type: anthropic
     api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5-5
-    fallback: claude-sonnet-5    # asked what Sonnet 5.5 declines, as it does some reviews of an attack
+    model: claude-sonnet-5
 "#,
                 reviewer: r#"    extra:
       thinking: { type: adaptive }   # it thinks before each query and its report, briefly
@@ -358,7 +357,7 @@ impl Server {
                 needs: &[("ANTHROPIC_API_KEY", "a key from console.anthropic.com")],
             },
             Server::Hosted(Provider::Bedrock) => Pair {
-                label: "Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews (Amazon Bedrock)",
+                label: "Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Amazon Bedrock)",
                 host: "Amazon Bedrock",
                 entry: None,
                 judge_model: r#"    type: bedrock
@@ -369,8 +368,7 @@ impl Server {
     extra: { thinking: { type: disabled } }   # no thinking: the reply is the answer
 "#,
                 reviewer_model: r#"    type: bedrock
-    model: us.anthropic.claude-sonnet-5-5
-    fallback: us.anthropic.claude-sonnet-5   # asked what Sonnet 5.5 declines, as it does some reviews of an attack
+    model: us.anthropic.claude-sonnet-5
     aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }
 "#,
                 reviewer: r#"    extra:
@@ -1360,13 +1358,13 @@ pub(crate) mod tests {
                     ModelKind::Anthropic,
                     None,
                     "claude-haiku-5-5",
-                    "claude-sonnet-5-5",
+                    "claude-sonnet-5",
                 ),
                 Server::Hosted(Provider::Bedrock) => (
                     ModelKind::Bedrock,
                     None,
                     "us.anthropic.claude-haiku-5-5",
-                    "us.anthropic.claude-sonnet-5-5",
+                    "us.anthropic.claude-sonnet-5",
                 ),
                 Server::Hosted(Provider::Openrouter) => (
                     ModelKind::Openai,
@@ -1716,7 +1714,7 @@ pub(crate) mod tests {
         let named = [
             (
                 Server::Hosted(Provider::Anthropic),
-                "claude-sonnet-5-5",
+                "claude-sonnet-5",
                 "judges and reviews",
             ),
             (

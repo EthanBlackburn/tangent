@@ -1,5 +1,5 @@
 # judge, reviewed, on Anthropic's API: Claude Haiku 5.5 judges every record
-# and Claude Sonnet 5.5 settles what it flagged, with the lake to query.
+# and Claude Sonnet 5 settles what it flagged, with the lake to query.
 # ANTHROPIC_API_KEY is a key from console.anthropic.com. README.md has what
 # the pair caught and what it cost.
 include:
@@ -14,8 +14,7 @@ models:
   reviewer:
     type: anthropic
     api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5-5
-    fallback: claude-sonnet-5    # asked what Sonnet 5.5 declines, as it does some reviews of an attack
+    model: claude-sonnet-5
 
 inference:
   judge:

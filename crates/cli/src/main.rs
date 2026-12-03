@@ -72,16 +72,15 @@ struct Mac {
     /// Who serves the models, in place of one on this Mac: that
     /// provider's pair, a model that judges and one that reviews.
     /// Each session's summary is sent there, with its command lines,
-    /// its paths and your prompts. Claude Haiku 5.5 and Sonnet 5.5
-    /// (anthropic, bedrock) are the pair measured on the recorded Mac
-    /// attacks
+    /// its paths and your prompts. Claude Haiku 5.5 judges and
+    /// Claude Sonnet 5 reviews (anthropic, bedrock)
     #[arg(long, value_enum)]
     provider: Option<init::Provider>,
     /// Other models than the provider's pair, by the exact name each
     /// takes: one judges and reviews, and two with a comma are the
     /// judge's, then the reviewer's. For a model of the pair your
     /// account is not served
-    /// (--model us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5)
+    /// (--model us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5)
     #[arg(long, requires = "provider")]
     model: Option<String>,
 }

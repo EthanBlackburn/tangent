@@ -216,7 +216,7 @@ flagged ──┬──▶ alerts.ndjson
 ```
 
 It holds one conversation with inference node `reviewer` (tangent's
-`model.chat`) for an actor's alerts together: Claude Sonnet 5.5 on Bedrock
+`model.chat`) for an actor's alerts together: Claude Sonnet 5 on Bedrock
 unless `REVIEW_MODEL` names another, [review.md](review.md) as its brief,
 the alerts as the judge left them (each record with `_norm`, `_facts`, the
 actor's `_baseline` once, and the judge's reason), and two tools. `query`
@@ -299,7 +299,7 @@ sinks:
 
 | pack | judge | reviewer | key |
 |---|---|---|---|
-| `pack:judge/anthropic` ([anthropic.yaml](anthropic.yaml)) | Claude Haiku 5.5, no thinking | Claude Sonnet 5.5, low effort | `ANTHROPIC_API_KEY` |
+| `pack:judge/anthropic` ([anthropic.yaml](anthropic.yaml)) | Claude Haiku 5.5, no thinking | Claude Sonnet 5, low effort | `ANTHROPIC_API_KEY` |
 | `pack:judge/openrouter` ([openrouter.yaml](openrouter.yaml)) | DeepSeek V4 Flash, no thinking, temperature 0.7 | DeepSeek V4 Flash, low effort | `OPENROUTER_API_KEY` |
 
 What each caught, over the corpus

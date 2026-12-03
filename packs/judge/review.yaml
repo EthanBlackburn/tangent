@@ -9,7 +9,7 @@
 models:
   reviewer:
     type: bedrock
-    model: ${REVIEW_MODEL:-us.anthropic.claude-sonnet-5-5}
+    model: ${REVIEW_MODEL:-us.anthropic.claude-sonnet-5}
     aws:
       region: ${AWS_REGION:-us-west-2}
     # Four reviews go at once, and a turn that hangs holds up the reviews
