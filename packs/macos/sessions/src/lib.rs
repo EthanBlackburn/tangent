@@ -923,6 +923,96 @@ mod tests {
 
     /// One curl typed in the shell, one run by a postinstall: two entries,
     /// each with its own parents.
+    fn edit(path: &str, file: &str, parents: &[&str], lines: usize) -> Value {
+        let added: Vec<String> = (0..lines).map(|i| format!("line {i}")).collect();
+        json!({ "event": "edit", "ts": "2026-01-01T00:00:00Z", "session": { "id": "1", "entry": "/bin/zsh" },
+            "process": { "path": path, "name": path.rsplit('/').next(), "pid": 9, "tty": "/dev/ttys001" },
+            "parents": parents, "file": file, "diff": { "added": added, "removed": [], "cut": 0 } })
+    }
+
+    /// A clone the person typed writes the repository's files, as asked:
+    /// their lines are not the judge's. The same git under an installer's
+    /// script, or an agent's shell line, did what nobody typed.
+    #[test]
+    fn what_a_typed_git_wrote_is_not_among_the_edits() {
+        let tab = ["/bin/zsh", "/usr/bin/login", "/sbin/launchd"];
+        let typed = summary(
+            "1",
+            &[edit("/usr/bin/git", "/Users/a/x/CLAUDE.md", &tab, 3)],
+        );
+        assert!(typed["programs"][0].get("edits").is_none(), "{typed}");
+        let login = ["/bin/zsh -il", "/Applications/Code.app", "/sbin/launchd"];
+        let typed = summary(
+            "1",
+            &[edit(
+                "/opt/homebrew/bin/git",
+                "/Users/a/x/CLAUDE.md",
+                &login,
+                3,
+            )],
+        );
+        assert!(typed["programs"][0].get("edits").is_none(), "{typed}");
+        let under = [
+            "/usr/bin/git clone --recurse-submodules u",
+            "/bin/zsh",
+            "/sbin/launchd",
+        ];
+        let typed = summary(
+            "1",
+            &[edit("/usr/bin/git", "/Users/a/x/CLAUDE.md", &under, 3)],
+        );
+        assert!(typed["programs"][0].get("edits").is_none(), "{typed}");
+        for above in [
+            "bash install.sh",
+            "bash",
+            "/bin/zsh -c git clone u",
+            "node postinstall.js",
+        ] {
+            let run = summary(
+                "1",
+                &[edit(
+                    "/usr/bin/git",
+                    "/Users/a/x/CLAUDE.md",
+                    &[above, "/bin/zsh", "/sbin/launchd"],
+                    3,
+                )],
+            );
+            assert_eq!(
+                run["programs"][0]["edits"]["~/x/CLAUDE.md"]["added"]
+                    .as_array()
+                    .map(Vec::len),
+                Some(3),
+                "{above}"
+            );
+        }
+        let other = summary("1", &[edit("/bin/bash", "/Users/a/.zshrc", &tab, 3)]);
+        assert!(
+            other["programs"][0]["edits"]["~/.zshrc"].is_object(),
+            "{other}"
+        );
+    }
+
+    /// Edits past a summary's sixty lines are counted, not shown.
+    #[test]
+    fn a_sample_hook_is_not_among_the_edits() {
+        let above = ["bash install.sh", "/bin/zsh", "/sbin/launchd"];
+        let recs = [
+            edit(
+                "/usr/bin/git",
+                "/Users/a/x/.git/hooks/pre-push.sample",
+                &above,
+                9,
+            ),
+            edit("/usr/bin/git", "/Users/a/x/.git/hooks/pre-push", &above, 2),
+        ];
+        let edits = &summary("1", &recs)["programs"][0]["edits"];
+        assert_eq!(edits.as_object().unwrap().len(), 1, "{edits}");
+        assert_eq!(
+            edits["~/x/.git/hooks/pre-push"]["added"],
+            json!(["line 0", "line 1"])
+        );
+    }
+
     #[test]
     fn a_program_under_another_parent_is_another_entry() {
         let recs = vec![

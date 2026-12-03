@@ -174,6 +174,36 @@ struct Edit {
 /// The lines of one file's edits a summary holds, each way.
 const EDIT_LINES: usize = 20;
 
+/// Whether the write is git's own, in a command the person typed: a shell
+/// with no script and no `-c`, itself not under another, is the first program
+/// above it that is not git.
+/// What a clone, a pull or a checkout writes is the repository's files, as
+/// asked: the summary names them under `files`, and their lines stay in the
+/// lake. git run by a script, an installer or an agent is not this.
+fn typed_git(r: &Value) -> bool {
+    let name = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
+    if s(r, "/process/path").map(name).as_deref() != Some("git")
+        || r.pointer("/process/tty").is_none()
+    {
+        return false;
+    }
+    let Some(Value::Array(parents)) = r.get("parents") else {
+        return false;
+    };
+    let shell = |p: &str| {
+        let mut words = p.split(' ');
+        ["zsh", "bash", "sh", "fish"].contains(&name(words.next().unwrap_or("")).as_str())
+            && words.all(|w| w.starts_with('-') && !w.contains('c'))
+    };
+    // the shell of the terminal itself: `curl | bash` is a shell with no
+    // script too, under the shell it was typed in
+    let mut above = parents
+        .iter()
+        .filter_map(Value::as_str)
+        .skip_while(|p| name(p.split(' ').next().unwrap_or("")) == "git");
+    above.next().is_some_and(shell) && !above.next().is_some_and(shell)
+}
+
 impl Program {
     /// Whether it did more than run: these come first, ahead of a build's
     /// thirty compilers.
@@ -357,6 +387,11 @@ pub fn note(p: &mut Program, r: &Value) {
         return;
     };
     if event == "edit" {
+        // a sample hook does not run until it is renamed, and the rename
+        // is an edit of its own
+        if typed_git(r) || (path.contains("/.git/hooks/") && path.ends_with(".sample")) {
+            return;
+        }
         let e = p.edits.entry(tilde(path)).or_default();
         e.cut += r.pointer("/diff/cut").and_then(Value::as_u64).unwrap_or(0);
         for (key, kept) in [("added", &mut e.added), ("removed", &mut e.removed)] {

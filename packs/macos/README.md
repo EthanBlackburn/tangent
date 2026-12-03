@@ -75,7 +75,7 @@ sees it:
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
-| `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start |
+| `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start. The session summary shows the judge these lines as `edits`, but not those of a `git` typed at a terminal (a clone or checkout writes the repository's files, a few hundred lines a clone) nor of a `.sample` hook; the record keeps them |
 | `fork`, `exit` | never: they build the process tree |
 | anything else (`btm_launch_item_add`, `tcc_modify`) | always, as it came, less its `stat` blocks |
 
