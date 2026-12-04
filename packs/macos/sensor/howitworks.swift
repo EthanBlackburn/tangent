@@ -1,5 +1,5 @@
 // howitworks.swift: what Tangent does, shown and not only said, on the page
-// of the first run that comes once macOS has let it watch (onboarding.swift).
+// of the first run that comes before it asks for anything (onboarding.swift).
 //
 // Two things, on one made-up program: what Tangent sees of a program, laid
 // out as a program's own page lays it out (report.swift), and then a model
