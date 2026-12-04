@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="520" height="320" viewBox="0 0 520 320">
   <!-- Tangent.dmg's window, 520 by 320 points. layout.sh puts Tangent's icon
        (128 points) with its middle at 132,148 and Applications at 388,148:
-       the middle of each pane. The colors are the app's own (Theme, in
-       app.swift): its grays, and its ink for the arrow. -->
+       the middle of each pane. The colors are the app's own grays (Theme, in
+       app.swift). -->
   <defs>
     <filter id="wash" x="-60%" y="-60%" width="220%" height="220%">
       <feGaussianBlur stdDeviation="50"/>
@@ -13,9 +13,13 @@
     <filter id="rest" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#111318" flood-opacity="0.16"/>
     </filter>
+    <filter id="lift" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4"/>
+      <feOffset dy="1.5"/>
+    </filter>
     <linearGradient id="pane" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.72"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.22"/>
     </linearGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/>
@@ -37,9 +41,16 @@
   </g>
   <!-- the icon is a white tile, 103 points square: a shadow for it to sit on -->
   <rect x="86" y="107" width="92" height="92" rx="21" fill="#111318" opacity="0.26" filter="url(#soft)"/>
-  <!-- the drag, from the one pane into the other -->
-  <g fill="none" stroke="#111318" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M240 148H278"/>
-    <path d="M264 132L280 148L264 164"/>
+  <!-- the drag, from the one pane into the other: a flat piece of the same
+       glass, with a shadow under it for an edge -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g filter="url(#lift)" stroke="#111318" stroke-opacity="0.30" stroke-width="7.5">
+      <path d="M238 148H281"/>
+      <path d="M269 135L282 148L269 161"/>
+    </g>
+    <g opacity="0.94" stroke="#FFFFFF" stroke-width="7.5">
+      <path d="M238 148H281"/>
+      <path d="M269 135L282 148L269 161"/>
+    </g>
   </g>
 </svg>
