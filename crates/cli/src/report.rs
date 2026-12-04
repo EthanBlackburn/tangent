@@ -278,13 +278,63 @@ fn doer(chain: &[String]) -> (String, Option<String>) {
     (name, by.cloned())
 }
 
+/// How `doer` came to be run by `program`, which is above it in `chain`: the
+/// programs between the two, from `program` down, shells left out. Empty
+/// when `program` ran it itself. None when `doer` is `program`, or when
+/// `program` is not above it: a shell's own report is of what the program
+/// that ran the shell did.
+fn way(chain: &[String], doer: &str, program: &str) -> Option<Vec<String>> {
+    if doer == program {
+        return None;
+    }
+    let at = chain.iter().position(|name| name == doer)?;
+    let top = at + chain[at..].iter().position(|name| name == program)?;
+    let mut between: Vec<String> = chain[at + 1..top]
+        .iter()
+        .filter(|name| !SHELLS.contains(&name.as_str()) && name.as_str() != doer)
+        .cloned()
+        .collect();
+    between.dedup();
+    between.reverse();
+    Some(between)
+}
+
+/// One way a program came to be run by `program`, in words: `program` ran
+/// it, or ran what did, through what.
+fn by_way(way: &[String], program: &str) -> String {
+    match way {
+        [] => format!("by {program}"),
+        [last] => format!("by {last}, which {program} ran"),
+        [through @ .., last] => format!("by {last}, which {program} ran through {}", listed(through)),
+    }
+}
+
+/// Every way a program came to be run by `program`, the most often first:
+/// the first two said, and how many more there are.
+fn ways(ways: &BTreeMap<Vec<String>, u64>, program: &str) -> String {
+    let mut most: Vec<(&Vec<String>, &u64)> = ways.iter().collect();
+    most.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.len().cmp(&b.0.len())).then_with(|| a.0.cmp(b.0)));
+    let mut said = format!("run {}", by_way(most[0].0, program));
+    if let Some((second, _)) = most.get(1) {
+        said.push_str(&format!(", and {}", by_way(second, program)));
+    }
+    match most.len() - most.len().min(2) {
+        0 => {}
+        1 => said.push_str(", and 1 more way"),
+        more => said.push_str(&format!(", and {more} more ways")),
+    }
+    said
+}
+
 /// A program counted in a ranking: how often, who ran it, and whether it
-/// is one of Apple's own.
+/// is one of Apple's own. In one program's own report, also each way it
+/// came to be run by that program, and how often.
 #[derive(Default)]
 struct Seen {
     count: u64,
     by: BTreeSet<String>,
     apple: bool,
+    ways: BTreeMap<Vec<String>, u64>,
 }
 
 /// A jewel something touched: who read it, who wrote it, and which of its
@@ -330,17 +380,24 @@ fn ranked(rows: impl Iterator<Item = Row>) -> Vec<Row> {
 }
 
 /// A jewel's readers or writers, ranked: each with who ran it, or that it
-/// is Apple's own when nothing did.
-fn programs(seen: &BTreeMap<String, Seen>) -> Vec<Row> {
+/// is Apple's own when nothing did. In the report of one program, `of`,
+/// each is that program or something under it, and is said as which: itself,
+/// or run by it, or by what it ran. "run by gh" alone left it to the reader
+/// whether gh was the program's, its parent's or nobody's.
+fn programs(seen: &BTreeMap<String, Seen>, of: Option<&str>) -> Vec<Row> {
     ranked(seen.iter().map(|(name, seen)| Row {
         name: name.clone(),
-        detail: match seen.by.is_empty() {
-            false => format!(
-                "run by {}",
-                listed(&seen.by.iter().cloned().collect::<Vec<_>>())
-            ),
-            true if seen.apple => "Apple".to_string(),
-            true => String::new(),
+        detail: match of {
+            Some(program) if name == program => "itself".to_string(),
+            Some(program) if !seen.ways.is_empty() => ways(&seen.ways, program),
+            _ => match seen.by.is_empty() {
+                false => format!(
+                    "run by {}",
+                    listed(&seen.by.iter().cloned().collect::<Vec<_>>())
+                ),
+                true if seen.apple => "Apple".to_string(),
+                true => String::new(),
+            },
         },
         count: seen.count,
     }))
@@ -401,6 +458,9 @@ impl Tally {
         .or_default();
         seen.count += 1;
         seen.by.extend(by);
+        if let Some(way) = self.program.as_ref().and_then(|program| way(&chain, &name, program)) {
+            *seen.ways.entry(way).or_default() += 1;
+        }
         // known of the process itself, not of what ran a shell
         seen.apple = chain.first() == Some(&name)
             && record["process"]["platform"].as_bool().unwrap_or(false);
@@ -458,8 +518,8 @@ impl Tally {
                 Some(Jewel {
                     kind: kind(t.group)?,
                     name,
-                    read: programs(&t.read),
-                    written: programs(&t.written),
+                    read: programs(&t.read, self.program.as_deref()),
+                    written: programs(&t.written, self.program.as_deref()),
                     files: ranked(t.files.iter().map(|(file, count)| Row {
                         name: file.clone(),
                         detail: String::new(),
@@ -1038,9 +1098,10 @@ mod tests {
             jewel(&report.jewels, "Keychain").read,
             [row("security", "run by claude", 1)]
         );
+        // itself is said as itself: who ran it is not its doing
         assert_eq!(
             jewel(&report.jewels, "MCP servers").written,
-            [row("claude", "run by Ghostty", 1)]
+            [row("claude", "itself", 1)]
         );
         assert!(report.untouched.is_empty());
         let titles: Vec<_> = sections.iter().map(|s| s.title).collect();
@@ -1065,6 +1126,34 @@ mod tests {
         assert_eq!(json["program"], "claude");
         assert_eq!(json["path"], "~/.local/share/claude/versions/2.1.330");
         assert_eq!(json["signer"], Value::Null);
+
+        // what it ran is said as that, and what that ran as through it:
+        // the most often first, then how many ways more
+        let git = "/usr/bin/git";
+        let gh = "/opt/homebrew/bin/gh";
+        let key = "/Users/ana/.ssh/id_ed25519";
+        let mut tally = Tally::of(Some("claude"));
+        for _ in 0..3 {
+            tally.add(&open("/usr/bin/ssh", true, key, &[git, "/bin/zsh", CLAUDE, GHOSTTY]));
+        }
+        tally.add(&open("/usr/bin/ssh", true, key, &["/bin/zsh", CLAUDE, GHOSTTY]));
+        tally.add(&open("/usr/bin/ssh", true, key, &[git, gh, "/bin/zsh", CLAUDE, GHOSTTY]));
+        tally.add(&open("/usr/bin/ssh", true, key, &[gh, CLAUDE, GHOSTTY]));
+        // a shell is nobody's doing: what it opens is whoever ran it's
+        tally.add(&open("/bin/zsh", true, key, &[CLAUDE, GHOSTTY]));
+        let report = tally.report(NOW, NOW, Path::new(NOWHERE));
+        assert_eq!(
+            jewel(&report.jewels, "~/.ssh").read,
+            [
+                row("ssh", "run by git, which claude ran, and by claude, and 2 more ways", 6),
+                row("claude", "itself", 1),
+            ]
+        );
+        assert_eq!(way(&["ssh".into(), "git".into(), "gh".into(), "claude".into()], "ssh", "claude"), Some(vec!["gh".to_string(), "git".to_string()]));
+        assert_eq!(by_way(&["gh".into(), "git".into()], "claude"), "by git, which claude ran through gh");
+        assert_eq!(way(&["claude".into(), "Ghostty".into()], "claude", "claude"), None);
+        // above the program, not under it: nothing to say of how it ran it
+        assert_eq!(way(&["zsh".into(), "claude".into()], "claude", "zsh"), None);
 
         // a program is said with where it is and who signed it, from a
         // record that is its own
