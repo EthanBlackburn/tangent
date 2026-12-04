@@ -25,7 +25,7 @@ app=${1:-../build/Tangent.app}
 [ ! -e /Volumes/Tangent ] || { echo "a Tangent is mounted already: eject it first" >&2; exit 1; }
 
 # the window's inside, and the middle of each icon in it: the middle of each
-# pane of background.svg
+# half of background.svg's pane
 width=520 height=320
 icon=128
 app_at="132, 148"
