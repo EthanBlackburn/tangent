@@ -60,16 +60,46 @@ extension TangentStore {
     var watches: Bool { isAlive && !needsFda }
 }
 
-/// What macOS says of Tangent's notifications, read again every two seconds
-/// while the page that asks is shown: they are allowed on macOS's own banner
-/// or in System Settings, and neither tells the app.
+/// Whether this app may read what Full Disk Access guards, asked the one way
+/// there is: by trying to open something it guards. The try is also what
+/// puts Tangent in System Settings' list, with its switch off, on a Mac
+/// where it has not been asked for before.
+private func mayReadTheDisk() -> Bool {
+    let guarded = (NSHomeDirectory() as NSString)
+        .appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db")
+    let fd = open(guarded, O_RDONLY)
+    guard fd >= 0 else { return false }
+    close(fd)
+    return true
+}
+
+/// What macOS says of Tangent's notifications and of its Full Disk Access,
+/// read again every two seconds while the page that asks is shown: each is
+/// granted in System Settings or on macOS's own banner, and neither tells
+/// the app.
 private final class NotificationsAsked: ObservableObject {
     @Published var status: UNAuthorizationStatus = .notDetermined
+    /// The app itself may read the disk. The sensor is what needs to, and
+    /// says so once it runs (the store's `needsFda`); this is what is known
+    /// before it does.
+    @Published var disk = false
+    /// Grant… was pressed for the disk: System Settings is open at its list.
+    @Published var diskAsked = false
     private var timer: Timer?
 
     var allowed: Bool { status == .authorized || status == .provisional }
 
+    /// Opens System Settings at the list, having tried the disk first so
+    /// that Tangent is in it.
+    func askForDisk(open settings: () -> Void) {
+        disk = mayReadTheDisk()
+        diskAsked = true
+        settings()
+    }
+
     func watch() {
+        // once as the page opens, which is also what puts Tangent in the list
+        disk = mayReadTheDisk()
         read()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.read() }
@@ -81,6 +111,12 @@ private final class NotificationsAsked: ObservableObject {
     }
 
     private func read() {
+        // tried again only once it has been asked for: each try that is
+        // refused is one more line in macOS's log
+        if diskAsked {
+            let may = mayReadTheDisk()
+            if disk != may { disk = may }
+        }
         // macOS asks nothing of a binary that is not in a bundle
         guard Bundle.main.bundleIdentifier != nil else { return }
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
@@ -296,6 +332,19 @@ struct OnboardingView: View {
         return ["up"]
     }
 
+    /// Full Disk Access is granted: the sensor reads, or, before it runs,
+    /// the app does. A sensor that runs and says it may not is believed
+    /// over the app.
+    private var diskGranted: Bool {
+        store.watches || (asked.disk && !store.needsFda)
+    }
+
+    /// Everything asked for is granted, and the watch has not said it
+    /// watches yet: it takes a few seconds to.
+    private var starting: Bool {
+        (store.sensorOn || store.isAlive) && diskGranted && !store.watches && store.busyAction == nil
+    }
+
     private var permissions: some View {
         VStack(spacing: 0) {
             SymbolTile(name: "hand.raised.fill")
@@ -330,15 +379,13 @@ struct OnboardingView: View {
                     title: "Full Disk Access",
                     detail: "Lets the sensor see which files programs open."
                 ) {
-                    if store.watches {
+                    if diskGranted {
                         Chip(text: "Granted", granted: true)
-                    } else if store.sensorOn || store.needsFda {
-                        Grant(title: "Grant…") { store.onOpenFDA?() }
                     } else {
-                        Chip(text: "Not yet", granted: false)
+                        Grant(title: "Grant…") { asked.askForDisk { store.onOpenFDA?() } }
                     }
                 }
-                if store.needsFda && !store.watches {
+                if (asked.diskAsked || store.needsFda) && !diskGranted {
                     DragIn()
                         .padding(.leading, 62)
                         .padding(.trailing, 16)
@@ -362,6 +409,14 @@ struct OnboardingView: View {
             if let said = store.lastErrorMessage {
                 Failure(what: said)
                     .padding(.top, 12)
+            } else if starting {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small)
+                    Text("Starting to watch…")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+                .padding(.top, 14)
             }
         }
         .onAppear { asked.watch() }
