@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="320" viewBox="0 0 520 320">
+  <!-- Tangent.dmg's window, 520 by 320 points. layout.sh puts Tangent's icon
+       (128 points) with its middle at 132,148 and Applications at 388,148:
+       the middle of each pane. The colors are the app's own in the dark
+       (Theme, in app.swift), for its white icon to stand out on. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D1F25"/>
+      <stop offset="1" stop-color="#070709"/>
+    </linearGradient>
+    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="90" cy="30" r="300">
+      <stop offset="0" stop-color="#4A4F5C" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#4A4F5C" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="11"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.9 0 0 0 -0.3"/>
+    </filter>
+    <filter id="lift" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4"/>
+      <feOffset dy="1.5"/>
+    </filter>
+    <linearGradient id="pane" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.115"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.10"/>
+    </linearGradient>
+  </defs>
+  <!-- black, a little lighter where the light falls, with a grain to it: a
+       gradient this dark shows its steps without one -->
+  <rect width="520" height="320" fill="url(#night)"/>
+  <rect width="520" height="320" fill="url(#light)"/>
+  <rect width="520" height="320" filter="url(#grain)" opacity="0.07"/>
+  <!-- two panes of dark glass: where it is, and where it goes -->
+  <g fill="url(#pane)" stroke="url(#rim)" stroke-width="1">
+    <rect x="10.5" y="10.5" width="244" height="299" rx="16"/>
+    <rect x="265.5" y="10.5" width="244" height="299" rx="16"/>
+  </g>
+  <!-- Finder writes each name in black, 19 points under its icon: a plate of
+       light glass behind each for it to be read on -->
+  <g fill="#FFFFFF" fill-opacity="0.86">
+    <rect x="95" y="221" width="74" height="21" rx="10.5"/>
+    <rect x="338" y="221" width="100" height="21" rx="10.5"/>
+  </g>
+  <!-- the drag, from the one pane into the other: a flat piece of light glass -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g filter="url(#lift)" stroke="#000000" stroke-opacity="0.55" stroke-width="7.5">
+      <path d="M238 148H281"/>
+      <path d="M269 135L282 148L269 161"/>
+    </g>
+    <g opacity="0.92" stroke="#FFFFFF" stroke-width="7.5">
+      <path d="M238 148H281"/>
+      <path d="M269 135L282 148L269 161"/>
+    </g>
+  </g>
+</svg>
