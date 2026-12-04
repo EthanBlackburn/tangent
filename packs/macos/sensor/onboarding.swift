@@ -186,7 +186,7 @@ struct OnboardingView: View {
             .padding(.top, 18)
             Forward(title: "Continue") { go(.model) }
                 .padding(.top, 28)
-            Button("Skip for now") { store.endOnboarding() }
+            Button("Skip") { store.endOnboarding() }
                 .buttonStyle(.plain)
                 .clickable()
                 .font(.system(size: 13, weight: .medium))
