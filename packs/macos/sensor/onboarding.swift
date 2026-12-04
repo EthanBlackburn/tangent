@@ -339,6 +339,12 @@ struct OnboardingView: View {
         store.watches || (asked.disk && !store.needsFda)
     }
 
+    /// System Settings is open at Login Items, or was, and Tangent's switch
+    /// there is still off: its jobs are registered and wait for it.
+    private var waitsForItsSwitch: Bool {
+        (store.needsApproval || store.busyAction != nil) && !(store.sensorOn || store.isAlive)
+    }
+
     /// Everything asked for is granted, and the watch has not said it
     /// watches yet: it takes a few seconds to.
     private var starting: Bool {
@@ -358,7 +364,7 @@ struct OnboardingView: View {
                 PermissionRow(
                     symbol: "arrow.triangle.2.circlepath",
                     title: "Run in the background",
-                    detail: "Starts with this Mac. Switch Tangent on under Login Items."
+                    detail: "Starts with this Mac. macOS has you switch it on."
                 ) {
                     if store.sensorOn || store.isAlive {
                         Chip(text: "On", granted: true)
@@ -372,6 +378,12 @@ struct OnboardingView: View {
                     } else {
                         Grant(title: "Turn On…") { store.onRunCLI?(startArgs, "Starting…") }
                     }
+                }
+                if waitsForItsSwitch {
+                    FindTheSwitch()
+                        .padding(.leading, 62)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 14)
                 }
                 Divider().padding(.leading, 62)
                 PermissionRow(
@@ -693,6 +705,52 @@ private struct Grant: View {
         }
         .buttonStyle(.plain)
         .clickable()
+    }
+}
+
+/// What to look for in System Settings at Login Items, drawn as it is
+/// there: Tangent's row, and its switch, off. macOS opens that page at its
+/// top and Tangent is far down it, and nothing can be dragged there or
+/// switched from here: the switch is the person's to flip.
+private struct FindTheSwitch: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("In System Settings, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.inkSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 30, height: 30)
+                Text("Tangent")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.ink)
+                Spacer(minLength: 0)
+                // the switch as it is found: off
+                Capsule()
+                    .fill(Theme.hairlineStrong)
+                    .frame(width: 34, height: 20)
+                    .overlay(alignment: .leading) {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 16, height: 16)
+                            .shadow(color: Color.black.opacity(0.2), radius: 1, x: 0, y: 0.5)
+                            .padding(.leading, 2)
+                    }
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Theme.canvas)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(Theme.hairline, lineWidth: 1)
+            )
+        }
     }
 }
 
