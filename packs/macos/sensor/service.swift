@@ -52,6 +52,11 @@ func jobsWaitForApproval() -> Bool {
     jobs.contains { $0.service.status == .requiresApproval }
 }
 
+/// Whether the sensor's job may run: it is registered, and that switch is on.
+func sensorIsOn() -> Bool {
+    jobs.first { $0.name == "sensor" }?.service.status == .enabled
+}
+
 /// Opens System Settings where that switch is.
 func openLoginItems() {
     SMAppService.openSystemSettingsLoginItems()

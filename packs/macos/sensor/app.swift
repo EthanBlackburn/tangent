@@ -418,6 +418,15 @@ enum ServiceConfigStore {
         (dir as NSString).appendingPathComponent("service.json")
     }
 
+    /// Whether somebody has been chosen to judge, as `tangent up` leaves
+    /// it: a provider's name, or null for the model on this Mac.
+    static func hasChoice(in dir: String) -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: servicePath(in: dir))),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return false }
+        return root["provider"] != nil
+    }
+
     static func updateNonSecret(key: String, value: String, in dir: String) throws {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let path = servicePath(in: dir)
@@ -751,6 +760,11 @@ final class TangentStore: ObservableObject {
     /// Tangent's jobs are registered and macOS has not been told they may
     /// run: its switch under Login Items is off. Nothing starts until it is on.
     @Published var needsApproval = false
+    /// The sensor's job may run: it is registered, and that switch is on.
+    @Published var sensorOn = false
+    /// The page of the first run that is shown in place of the window's
+    /// own (onboarding.swift), on a Mac that has one still to do.
+    @Published var onboarding: OnboardingPage?
     /// What is still to do before Tangent watches for the first time: the
     /// first of them, in the order they are done. `nil` once it watches, and
     /// when it was paused, which has nothing left to do but resume.
@@ -998,6 +1012,25 @@ struct TangentAppView: View {
     }
 
     var body: some View {
+        Group {
+            if let page = store.onboarding {
+                OnboardingView(store: store, page: page)
+            } else {
+                window
+            }
+        }
+        .frame(minWidth: 820, minHeight: 540)
+        .ignoresSafeArea(.container, edges: .top)
+        .sheet(item: $store.keySheetChoice) { choice in
+            KeyEditorSheet(store: store, choice: choice)
+        }
+        .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
+            DrillSheet(store: store, drill: drill)
+        }
+    }
+
+    /// The window as it is once Tangent is set up.
+    private var window: some View {
         HStack(spacing: 0) {
             SidebarColumn(store: store)
                 .frame(width: 286)
@@ -1026,14 +1059,6 @@ struct TangentAppView: View {
                 }
             }
             .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 820, minHeight: 540)
-        .ignoresSafeArea(.container, edges: .top)
-        .sheet(item: $store.keySheetChoice) { choice in
-            KeyEditorSheet(store: store, choice: choice)
-        }
-        .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
-            DrillSheet(store: store, drill: drill)
         }
     }
 }
@@ -2866,7 +2891,9 @@ final class TangentWindowController: NSWindowController {
         // before it is laid out. Centred like that, its corner is at the
         // middle of the screen and its far side is off a small one, so it is
         // given its size again first.
-        window.setContentSize(NSSize(width: 920, height: 600))
+        // The first run's tallest page, a model with its key asked for,
+        // fits in a taller window than the rest of Tangent opens in.
+        window.setContentSize(NSSize(width: 920, height: store.onboarding == nil ? 600 : 680))
         window.minSize = NSSize(width: 820, height: 540)
         window.isReleasedWhenClosed = false
         window.center()
