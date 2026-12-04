@@ -177,8 +177,8 @@ struct OnboardingView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 116, height: 116)
-                // the icon is a white tile, and so is the page
-                .shadow(color: Color.black.opacity(0.16), radius: 14, x: 0, y: 6)
+                // lifted off the page a little, as it is off the Dock
+                .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 6)
             Heading(
                 title: "Get started with Tangent",
                 detail: "Tangent watches what the programs on this Mac run, open and connect to, and has a model judge it. It takes a model and two permissions to start."
