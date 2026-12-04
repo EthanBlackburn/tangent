@@ -763,8 +763,11 @@ final class TangentStore: ObservableObject {
     /// The sensor's job may run: it is registered, and that switch is on.
     @Published var sensorOn = false
     /// The page of the first run that is shown in place of the window's
-    /// own (onboarding.swift), on a Mac that has one still to do.
-    @Published var onboarding: OnboardingPage?
+    /// own (onboarding.swift), on a Mac that has one still to do. It is
+    /// kept as it changes, for the Tangent that takes over from this one.
+    @Published var onboarding: OnboardingPage? {
+        didSet { rememberOnboarding(at: onboarding) }
+    }
     /// What is still to do before Tangent watches for the first time: the
     /// first of them, in the order they are done. `nil` once it watches, and
     /// when it was paused, which has nothing left to do but resume.
