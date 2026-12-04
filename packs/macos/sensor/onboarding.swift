@@ -387,12 +387,12 @@ struct OnboardingView: View {
             SymbolTile(name: "checkmark", tint: Theme.emerald)
             Heading(
                 title: "Tangent is watching this Mac",
-                detail: "It stays in the menu bar, and tells you when a session is flagged. A drill shows what that looks like: a made-up attack, caught."
+                detail: "It stays in the menu bar, and tells you when a session is flagged."
             )
             .padding(.top, 16)
             Forward(title: "Open Tangent", arrow: false) { store.endOnboarding() }
                 .padding(.top, 28)
-            Button("Run a drill") {
+            Button("Run a drill to see it in action") {
                 store.endOnboarding()
                 store.drill.begin("agent")
             }
