@@ -73,8 +73,10 @@ extension TangentStore {
         onboarding = nil
     }
 
-    /// Whether Tangent watches: its jobs run, and its sensor may read.
-    var watches: Bool { isAlive && !needsFda }
+    /// Whether Tangent watches: its jobs run, and its sensor reads. A
+    /// watch that is starting has not tried to read yet: for its first few
+    /// seconds it says nothing of Full Disk Access, with it or without.
+    var watches: Bool { isAlive && status?.state == "watching" && !needsFda }
 }
 
 /// Whether this app may read what Full Disk Access guards, asked the one way
@@ -109,14 +111,27 @@ private final class NotificationsAsked: ObservableObject {
     /// Opens System Settings at the list, having tried the disk first so
     /// that Tangent is in it.
     func askForDisk(open settings: () -> Void) {
-        disk = mayReadTheDisk()
+        tryTheDisk()
         diskAsked = true
         settings()
     }
 
+    /// Where the disk is tried from: never the thread the window is drawn on.
+    private let trying = DispatchQueue(label: "tangent.onboarding.disk", qos: .utility)
+
+    private func tryTheDisk() {
+        trying.async { [weak self] in
+            let may = mayReadTheDisk()
+            DispatchQueue.main.async {
+                guard let self, self.disk != may else { return }
+                self.disk = may
+            }
+        }
+    }
+
     func watch() {
         // once as the page opens, which is also what puts Tangent in the list
-        disk = mayReadTheDisk()
+        tryTheDisk()
         read()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.read() }
@@ -130,10 +145,7 @@ private final class NotificationsAsked: ObservableObject {
     private func read() {
         // tried again only once it has been asked for: each try that is
         // refused is one more line in macOS's log
-        if diskAsked {
-            let may = mayReadTheDisk()
-            if disk != may { disk = may }
-        }
+        if diskAsked { tryTheDisk() }
         // macOS asks nothing of a binary that is not in a bundle
         guard Bundle.main.bundleIdentifier != nil else { return }
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
@@ -742,15 +754,14 @@ private struct Grant: View {
 private struct DragIn: View {
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                .resizable()
-                .interpolation(.high)
+            AppToDrag()
                 .frame(width: 34, height: 34)
-                .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
                 .help("Drag into the list in System Settings")
-            Text("Turn Tangent on in the list, or drag this icon into it.")
+            Text("Turn Tangent on in the list, or drag this icon into it. If macOS offers to quit and reopen Tangent, Later is fine: its sensor is what reads, and it tries again by itself.")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.inkSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -761,6 +772,41 @@ private struct DragIn: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(Theme.hairline, lineWidth: 1)
         )
+    }
+}
+
+/// Tangent's icon as something that is dragged: the app itself, as Finder
+/// would hand it over. It is AppKit's own drag and not SwiftUI's `onDrag`
+/// because the window is moved by its background, and a press on a SwiftUI
+/// view is a press on the background: the icon took the whole window with it.
+private struct AppToDrag: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Source() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Source: NSView, NSDraggingSource {
+        private let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+
+        // a press here starts a drag of the icon, never a move of the window
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func draw(_ dirtyRect: NSRect) {
+            icon.draw(in: bounds)
+        }
+
+        override func mouseDown(with event: NSEvent) {}
+
+        override func mouseDragged(with event: NSEvent) {
+            let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+            item.setDraggingFrame(bounds, contents: icon)
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+
+        func draggingSession(
+            _ session: NSDraggingSession,
+            sourceOperationMaskFor context: NSDraggingContext
+        ) -> NSDragOperation {
+            [.copy, .link, .generic]
+        }
     }
 }
 
