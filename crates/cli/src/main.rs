@@ -48,8 +48,8 @@ struct Cloud {
     sources: Vec<init::Source>,
     /// A model on this machine, so no record leaves it: Inkling 2 Mini
     /// judges and reviews, on a server
-    /// tangent starts with the pipeline (Apple Silicon, 32 GB of
-    /// memory or more). With --model, a model server of your own at
+    /// tangent starts with the pipeline (a Mac with an M5 or later and
+    /// 64 GB of memory). With --model, a model server of your own at
     /// http://localhost:8080/v1 instead, which tangent does not start
     #[arg(long)]
     local: bool,
@@ -100,8 +100,8 @@ enum Written {
     ///
     /// A model on this Mac judges it, so nothing the sensor reads leaves
     /// the machine: Inkling 2 Mini, on a server tangent starts with the
-    /// pipeline (Apple Silicon, 32 GB of memory or more). --provider has
-    /// a hosted pair judge it instead.
+    /// pipeline (a Mac with an M5 or later and 64 GB of memory).
+    /// --provider has a hosted pair judge it instead.
     Mac(Mac),
 }
 
@@ -245,8 +245,9 @@ enum Commands {
     /// your user so watching survives terminal closes, sleep, and reboots
     /// with no daily sudo prompts.
     ///
-    /// The first one, on a Mac with under 64 GB of memory and with no
-    /// model chosen, installs Tangent and opens its window on Models &
+    /// The first one, on a Mac the model on it is not started on (one
+    /// before the M5, or with under 64 GB of memory) and with no model
+    /// chosen, installs Tangent and opens its window on Models &
     /// Keys: choose a model there, with a provider's key, and watching
     /// starts then. With --headless it lists the commands instead.
     Up {
@@ -256,10 +257,9 @@ enum Commands {
         /// alone starts what the last one named.
         #[arg(long, value_enum, conflicts_with = "local")]
         provider: Option<init::Provider>,
-        /// Inkling 2 Mini on this Mac, so no record leaves it (Apple
-        /// Silicon, 32 GB of memory or more). `tangent up` alone starts it
-        /// on a Mac with 64 GB or more; with less, choose it with this or
-        /// in the app (it may not keep up). The choice is remembered
+        /// Inkling 2 Mini on this Mac, so no record leaves it (an M5 or
+        /// later, with 64 GB of memory). `tangent up` alone starts it on
+        /// such a Mac. The choice is remembered
         #[arg(long)]
         local: bool,
         /// Other models than the provider's pair, by the exact name each

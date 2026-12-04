@@ -66,7 +66,7 @@ tangent init cloud --sources okta --local --model glm-4.7-flash   # a model serv
 
 | `--local` | the model | measured | it needs |
 |---|---|---|---|
-| alone | Inkling 2 Mini, open weights, judges and reviews, on Ollama. `tangent watch` starts the server, waits until it answers and stops it after | not on the corpus above | an Apple Silicon Mac with 32 GB of memory or more (on another machine `--local` stops and says so, before anything is downloaded). An Ollama of tangent's own and the model (20 GB) are downloaded into tangent's cache, each checked, apart from any Ollama of yours: init offers to, and `tangent model fetch` does it later |
+| alone | Inkling 2 Mini, open weights, judges and reviews, on Ollama. `tangent watch` starts the server, waits until it answers and stops it after | not on the corpus above | a Mac with an M5 or later and 64 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). An Ollama of tangent's own and the model (20 GB) are downloaded into tangent's cache, each checked, apart from any Ollama of yours: init offers to, and `tangent model fetch` does it later |
 | with `--model` | the model a server you run gives at `http://localhost:8080/v1` (llama-server, mlx_lm.server, Ollama, vLLM), by the name it gives it | not measured | the server running before tangent |
 
 The corpus is one made-up company, and 36 of its attacks are cases the judge's brief was written against: it says nothing of how much a model flags on your logs.
@@ -136,7 +136,7 @@ It watches the Mac it runs on, in the background: what each program runs, opens 
 
 | | judges and reviews | where your records go | it needs |
 |---|---|---|---|
-| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | Apple Silicon with 64 GB of memory or more, or with 32 and `--local`: under 64 it may not keep up with a busy Mac, so the first `tangent up` alone starts Tangent's sensor and menu bar icon, and opens its window on Models & Keys for you to choose a model, and remembers the choice (with `--headless` it lists the commands instead). The model (20 GB) is downloaded first, after asking. On another Mac the first `tangent up` opens the same window with the providers in it: it does not send your records to a hosted model unasked |
+| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | a Mac with an M5 or later and 64 GB of memory. The model (20 GB) is downloaded first, after asking. On another Mac the first `tangent up` starts Tangent's sensor and menu bar icon and opens its window on Models & Keys, with the providers in it, for you to choose one, and remembers the choice (with `--headless` it lists the commands instead): it does not send your records to a hosted model unasked |
 | `--provider anthropic` | Claude Haiku 5.5 judges, Claude Sonnet 5 reviews, through Anthropic's API | each session's summary is sent there, with its command lines, its paths and your prompts; a review sends the records it queries and the files it reads | `ANTHROPIC_API_KEY` |
 | `--provider bedrock` | the same two on Amazon Bedrock | the same, to Bedrock | an AWS profile with Bedrock access to both models in the US regions (`AWS_PROFILE`, or `default`) |
 | `--provider openai` | GPT-6 Luna judges, GPT-6.1 Terra reviews, through OpenAI's API. Not measured on the recorded Mac attacks | the same, to OpenAI | `OPENAI_API_KEY` |

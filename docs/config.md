@@ -16,7 +16,7 @@ tangent init cloud --sources okta --local --model glm-4.7-flash   # a model serv
 | `--sources` | what to watch, one or more of `cloudtrail`, `github`, `okta`, `google_workspace`, `supabase` | the pipeline has no source yet |
 | `--provider` | who serves the models (`anthropic`, `bedrock`, `openrouter`, `openai`), and is sent every record: the pair measured with that provider, a model that judges and one that reviews | with no `--local` either, init writes nothing: it lists the command for each and says which has its key in the environment already |
 | `--model`, with `--provider` | other models than the provider's pair, each by the exact name the provider takes: one name judges and reviews, and two with a comma are the judge's, then the reviewer's | the provider's pair |
-| `--local` | a model on this machine, so no record leaves it: Inkling 2 Mini judges and reviews, on a server tangent starts with `tangent watch` (Apple Silicon, with 32 GB of memory or more) | the models are a provider's |
+| `--local` | a model on this machine, so no record leaves it: Inkling 2 Mini judges and reviews, on a server tangent starts with `tangent watch` (a Mac with an M5 or later and 64 GB of memory) | the models are a provider's |
 | `--model`, with `--local` | the model a server of your own gives at `http://localhost:8080/v1`, which tangent does not start | `--local` is Inkling 2 Mini |
 
 Init writes over nothing, so the flags are for a new file. This page is how to change one already written: to add or take out a source, and to change who serves the models.
