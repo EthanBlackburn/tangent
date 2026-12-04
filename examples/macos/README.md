@@ -44,7 +44,7 @@ was asked").
 
 `tangent watch --config review.yaml` also gives each alert a second look
 (packs/macos/README.md, "The second reviewer"): a stage of the pipeline in
-which Claude Sonnet 5.5 on Bedrock (REVIEW_MODEL for another) reads the
+which Claude Sonnet 5 on Bedrock (REVIEW_MODEL for another) reads the
 alert, queries the lake, reads the scripts and the agent settings the log
 points to (never credentials or transcripts), and writes what happened and
 whether it was malicious to `reviews.ndjson`, as soon as the alert is

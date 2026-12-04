@@ -1329,7 +1329,7 @@ mod tests {
     #[test]
     fn judge_auth_errors_surface_in_status_and_clear_on_success() {
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         tracker.set_watching();
         let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
 
@@ -1359,7 +1359,7 @@ mod tests {
     #[test]
     fn a_judge_that_is_let_in_does_not_clear_what_the_reviewer_was_refused_for() {
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         tracker.set_watching();
         let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
         let judged = json!({

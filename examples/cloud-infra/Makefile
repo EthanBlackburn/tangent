@@ -31,7 +31,7 @@ TANGENT ?= tangent
 PLUGINS ?= fetch
 
 # REVIEW=1 adds the second reviewer (review.yaml): each actor's alerts settled
-# by Claude Sonnet 5.5 on Bedrock with the lake to query, in reviews.ndjson.
+# by Claude Sonnet 5 on Bedrock with the lake to query, in reviews.ndjson.
 # It signs in as AWS_PROFILE in AWS_REGION (us-west-2 when unset);
 # REVIEW_MODEL names another model.
 CONFIG := $(if $(REVIEW),review.yaml,tangent.yaml)

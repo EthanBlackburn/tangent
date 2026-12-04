@@ -1,6 +1,6 @@
 # cloud-infra with the second reviewer: tangent.yaml, and each actor's
 # alerts settled by a stronger model with the lake to query
-# (packs/judge/review.yaml: Claude Sonnet 5.5 on Bedrock, REVIEW_MODEL for
+# (packs/judge/review.yaml: Claude Sonnet 5 on Bedrock, REVIEW_MODEL for
 # another). An actor's alerts wait until the lake has their records, a little
 # over an hour, and go to reviews.ndjson with their review: malicious, benign
 # or unresolved. It costs money and sends records to a second model, so it is

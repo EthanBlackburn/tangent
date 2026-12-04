@@ -233,7 +233,7 @@ The last pair below is one model on one server, and has one entry under `models:
 
 [Try it](try-it.md) has what each pair caught and flagged in tangent's evals.
 
-### Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews (Anthropic's API)
+### Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Anthropic's API)
 
 It reads from the environment:
 
@@ -252,8 +252,7 @@ The reviewer's model, under `models:`:
 ```yaml
     type: anthropic
     api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5-5
-    fallback: claude-sonnet-5    # asked what Sonnet 5.5 declines, as it does some reviews of an attack
+    model: claude-sonnet-5
 ```
 
 The judge's lines, under `inference:`:
@@ -271,7 +270,7 @@ The reviewer's lines, under `inference:`:
       output_config: { effort: low }
 ```
 
-### Claude Haiku 5.5 judges, Claude Sonnet 5.5 reviews (Amazon Bedrock)
+### Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Amazon Bedrock)
 
 It reads from the environment:
 
@@ -289,8 +288,7 @@ The reviewer's model, under `models:`:
 
 ```yaml
     type: bedrock
-    model: us.anthropic.claude-sonnet-5-5
-    fallback: us.anthropic.claude-sonnet-5   # asked what Sonnet 5.5 declines, as it does some reviews of an attack
+    model: us.anthropic.claude-sonnet-5
     aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }
 ```
 

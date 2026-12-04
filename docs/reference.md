@@ -280,7 +280,7 @@ A plugin can hold a conversation with a node instead, with `model.chat`: it send
 models:
   sonnet:
     type: bedrock
-    model: us.anthropic.claude-sonnet-5-5
+    model: us.anthropic.claude-sonnet-5
 inference:
   investigator:
     model: sonnet

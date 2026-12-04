@@ -9,9 +9,9 @@
 //! sensor reads leaves the machine. `--provider` names who serves a hosted
 //! pair instead, the one `tangent init cloud` writes for that provider:
 //! each session's summary is sent there, and a review sends the records it
-//! queries and the files it reads. Claude Haiku 5.5 as the judge and Claude
-//! Sonnet 5.5 as the reviewer are the pair measured on the recorded Mac
-//! attacks; the others' settings here are not measured on them.
+//! queries and the files it reads. Claude Haiku 5.5 as the judge was measured on
+//! the recorded Mac attacks with Claude Sonnet 5.5 reviewing, where Sonnet 5
+//! does now; the others' settings here are not measured on them.
 
 use std::path::Path;
 
@@ -308,8 +308,8 @@ impl Mac {
 pub fn brief(provider: Option<Provider>) -> (&'static str, &'static str) {
     match provider {
         None => ("This Mac", "Inkling 2 Mini"),
-        Some(Provider::Anthropic) => ("Anthropic", "Claude Haiku 5.5 + Sonnet 5.5"),
-        Some(Provider::Bedrock) => ("Bedrock", "Claude Haiku 5.5 + Sonnet 5.5"),
+        Some(Provider::Anthropic) => ("Anthropic", "Claude Haiku 5.5 + Sonnet 5"),
+        Some(Provider::Bedrock) => ("Bedrock", "Claude Haiku 5.5 + Sonnet 5"),
         Some(Provider::Openrouter) => ("OpenRouter", "DeepSeek V4 Flash"),
         Some(Provider::Openai) => ("OpenAI", "GPT-6 Luna + GPT-6.1 Terra"),
     }
@@ -370,7 +370,7 @@ fn pick(why: &str, command: &str, set: impl Fn(&str) -> bool) -> String {
 
 /// What a hosted provider is sent, and which pairs were measured.
 const SENT: &str = "Each session's summary is sent to the one you pick, with its command lines, its paths and what you asked Claude Code.\n\
-     Measured on the recorded Mac attacks: Claude Haiku 5.5 and Sonnet 5.5 (anthropic, bedrock). Not yet: openai's and openrouter's models.";
+     Measured on the recorded Mac attacks: Claude Haiku 5.5, with Sonnet 5.5 reviewing where Sonnet 5 does now (anthropic, bedrock). Not yet: openai's and openrouter's models.";
 
 /// What `tangent up` says to whoever has named nobody to judge, on a Mac
 /// where Inkling is not started unasked: each provider's command and,
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(hosted.models.len(), 2);
         assert!(hosted.models.values().all(|m| m.serve.is_none()));
         assert_eq!(hosted.models["judge"].model, "claude-haiku-5-5");
-        assert_eq!(hosted.models["reviewer"].model, "claude-sonnet-5-5");
+        assert_eq!(hosted.models["reviewer"].model, "claude-sonnet-5");
         assert!(claude.records().contains("sent to Anthropic's API"));
         assert_eq!(
             claude.needs(),
@@ -542,14 +542,14 @@ mod tests {
             (
                 Provider::Anthropic,
                 "claude-haiku-5-5",
-                "claude-sonnet-5-5",
+                "claude-sonnet-5",
                 "Anthropic's API",
                 true,
             ),
             (
                 Provider::Bedrock,
                 "us.anthropic.claude-haiku-5-5",
-                "us.anthropic.claude-sonnet-5-5",
+                "us.anthropic.claude-sonnet-5",
                 "Amazon Bedrock",
                 true,
             ),

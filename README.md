@@ -83,7 +83,7 @@ macOS also asks whether Tangent may send notifications. Allow them: a confirmed 
 
 The hosted providers are Anthropic, Amazon Bedrock, OpenAI and OpenRouter. Your choice is remembered, and you can change it in the app at any time.
 
-Claude Haiku 5.5 with Claude Sonnet 5.5 (Anthropic or Bedrock) is the pair behind the [results](#what-it-has-caught) below. The OpenAI and OpenRouter pairs, and the local model, have no published results on those attacks yet.
+Claude Haiku 5.5 with Claude Sonnet 5 (Anthropic or Bedrock) is the hosted pair. The [results](#what-it-has-caught) below were recorded with Claude Sonnet 5.5 reviewing. The OpenAI and OpenRouter pairs, and the local model, have no published results on those attacks yet.
 
 **What it watches:**
 

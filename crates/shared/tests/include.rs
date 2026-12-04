@@ -1407,7 +1407,7 @@ sinks:
         (judge.temperature, keys(judge)),
         (None, vec!["thinking".to_string()])
     );
-    assert_eq!(model(&claude, "reviewer").model, "claude-sonnet-5-5");
+    assert_eq!(model(&claude, "reviewer").model, "claude-sonnet-5");
     assert_eq!(
         model(&claude, "reviewer").aws.region,
         None,

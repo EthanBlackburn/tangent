@@ -1424,7 +1424,7 @@ mod tests {
         });
         fs::write(dir.path().join("reviews.ndjson"), format!("{existing}\n")).unwrap();
 
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         let snap = read(dir.path()).unwrap();
         assert_eq!(snap.state, "starting");
         assert_eq!(snap.pid, Some(std::process::id()));
@@ -1470,7 +1470,7 @@ mod tests {
             Some("source mac: not permitted: grant Tangent Full Disk Access")
         );
         // the next start, which launchd makes, still says what is lacking
-        let next = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let next = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         let snap = read(dir.path()).unwrap();
         assert_eq!(snap.state, "starting");
         assert!(snap.needs_fda);
@@ -1502,7 +1502,7 @@ mod tests {
     #[test]
     fn a_request_still_being_tried_says_what_it_was_refused_for() {
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         tracker.set_watching();
         let said = || read(dir.path()).unwrap().auth_error;
         tracker.set_refused(Some("AWS sign-in has expired".to_string()));
@@ -1531,7 +1531,7 @@ mod tests {
         assert!(!looks_like_auth_error("request timed out after 90s"));
 
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5.5");
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
         tracker.set_watching();
         tracker.set_auth_error(Some("401 Unauthorized: invalid x-api-key".to_string()));
         assert_eq!(
