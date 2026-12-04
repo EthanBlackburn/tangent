@@ -2490,7 +2490,7 @@ private struct ModelsAndKeysStage: View {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10.5))
                         .foregroundColor(Theme.inkTertiary)
-                    Text("Stored under com.ethanblackburn.tangent in macOS Login Keychain. Only Tangent.app reads or writes keys.")
+                    Text("Stored in your macOS Login Keychain. Only Tangent reads or writes them.")
                         .font(.system(size: 11.5))
                         .foregroundColor(Theme.inkTertiary)
                         .lineSpacing(2)
