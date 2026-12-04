@@ -340,7 +340,11 @@ struct OnboardingView: View {
     }
 
     /// System Settings is open at Login Items, or was, and Tangent's switch
-    /// there is still off: its jobs are registered and wait for it.
+    /// there is still off: its jobs are registered and wait for it. Where
+    /// the row is in that page is said under this one, in words: macOS
+    /// opens the page at its top with Tangent far down it, nothing can be
+    /// dragged there or switched from here, and a picture of the switch
+    /// read as the switch itself.
     private var waitsForItsSwitch: Bool {
         (store.needsApproval || store.busyAction != nil) && !(store.sensorOn || store.isAlive)
     }
@@ -368,10 +372,12 @@ struct OnboardingView: View {
                 ) {
                     if store.sensorOn || store.isAlive {
                         Chip(text: "On", granted: true)
-                    } else if store.busyAction != nil {
+                    } else if store.busyAction != nil || store.needsApproval {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Waiting for its switch")
+                            // System Settings is slow to open at Login Items:
+                            // until Tangent's jobs wait there, that is the wait
+                            Text(store.needsApproval ? "Waiting for its switch" : "Opening System Settings…")
                                 .font(.system(size: 12))
                                 .foregroundColor(Theme.inkSecondary)
                         }
@@ -380,7 +386,12 @@ struct OnboardingView: View {
                     }
                 }
                 if waitsForItsSwitch {
-                    FindTheSwitch()
+                    Text("In System Settings, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.inkSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, 62)
                         .padding(.trailing, 16)
                         .padding(.bottom, 14)
@@ -705,52 +716,6 @@ private struct Grant: View {
         }
         .buttonStyle(.plain)
         .clickable()
-    }
-}
-
-/// What to look for in System Settings at Login Items, drawn as it is
-/// there: Tangent's row, and its switch, off. macOS opens that page at its
-/// top and Tangent is far down it, and nothing can be dragged there or
-/// switched from here: the switch is the person's to flip.
-private struct FindTheSwitch: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("In System Settings, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.inkSecondary)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 30, height: 30)
-                Text("Tangent")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Theme.ink)
-                Spacer(minLength: 0)
-                // the switch as it is found: off
-                Capsule()
-                    .fill(Theme.hairlineStrong)
-                    .frame(width: 34, height: 20)
-                    .overlay(alignment: .leading) {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 16, height: 16)
-                            .shadow(color: Color.black.opacity(0.2), radius: 1, x: 0, y: 0.5)
-                            .padding(.leading, 2)
-                    }
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Theme.canvas)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(Theme.hairline, lineWidth: 1)
-            )
-        }
     }
 }
 
