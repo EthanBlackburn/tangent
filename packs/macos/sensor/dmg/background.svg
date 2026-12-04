@@ -2,7 +2,7 @@
   <!-- Tangent.dmg's window, 520 by 320 points. layout.sh puts Tangent's icon
        (128 points) with its middle at 132,148 and Applications at 388,148:
        the middle of each half of the pane. The colors are the app's own in
-       the dark (Theme, in app.swift), for its white icon to stand out on. -->
+       the dark (Theme, in app.swift), as its icon's are. -->
   <defs>
     <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#1D1F25"/>
