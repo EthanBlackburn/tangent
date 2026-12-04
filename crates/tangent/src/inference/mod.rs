@@ -19,7 +19,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use rig_core::completion::message::CallId;
 use rig_core::completion::message::StopReason;
 use rig_core::completion::request::{CompletionRequest, ToolDefinition};
-use rig_core::completion::{AssistantContent, CacheRetention, Message, OnUnsupported};
+use rig_core::completion::{AssistantContent, CachePoint, CacheRetention, Message, OnUnsupported};
 use rig_core::schemars;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -60,6 +60,17 @@ fn resolve(config_dir: &Path, file: &Path) -> PathBuf {
     } else {
         config_dir.join(file)
     }
+}
+
+/// The request, its prompt kept by the provider for the next one. The brief
+/// has a checkpoint of its own: the one a provider puts at the end of a
+/// request is behind what differs between two requests, and a brief read
+/// only from there is written again with each.
+fn kept(mut request: CompletionRequest) -> CompletionRequest {
+    request.cache_points.push(CachePoint::System);
+    request
+        .cache(CacheRetention::Short)
+        .on_unsupported(OnUnsupported::Ignore)
 }
 
 /// Whether a provider's error is its refusal of a cache checkpoint, which
@@ -246,9 +257,7 @@ impl InferenceNode {
         let mut cached = request.get("cache").and_then(Value::as_bool) == Some(true)
             && !uncached.load(std::sync::atomic::Ordering::Relaxed);
         if cached {
-            turn = turn
-                .cache(CacheRetention::Short)
-                .on_unsupported(OnUnsupported::Ignore);
+            turn = kept(turn);
         }
         // A turn with neither text nor a call (a model that thought and
         // stopped, a server that dropped what it wrote) is asked for again as
@@ -688,10 +697,7 @@ impl InferenceNode {
         let uncached = &self.uncached;
         let cached = self.cfg.cache && !uncached.load(std::sync::atomic::Ordering::Relaxed);
         let reply = if cached {
-            let kept = request
-                .clone()
-                .cache(CacheRetention::Short)
-                .on_unsupported(OnUnsupported::Ignore);
+            let kept = kept(request.clone());
             match self.model.send(&self.name, kept).await {
                 Err(e) if refuses_the_cache(&format!("{e:#}")) => {
                     tracing::warn!(
@@ -1786,6 +1792,24 @@ mod tests {
         let e = node.chat(&request("say nothing")).await.unwrap_err();
         assert!(format!("{e:#}").contains("no text and no call"), "{e:#}");
         assert_eq!(seen.lock().await.len(), 6, "three tries, each silent");
+    }
+
+    #[tokio::test]
+    async fn a_kept_brief_has_a_checkpoint_of_its_own() {
+        let (url, seen) = stub::model().await;
+        let dir = stub::dir("brief-kept");
+        let mut cfg = stub::config(&url);
+        cfg.model.kind = ModelKind::Anthropic;
+        cfg.model.api_key = Some("k".into());
+        cfg.node.extra.clear();
+        cfg.node.cache = true;
+        let node = cfg.node("judge", &dir).unwrap();
+        node.annotate_all(vec![json!({"id": 1, "msg": "refused"})])
+            .await;
+        let sent: Value = serde_json::from_str(&seen.lock().await[0]).unwrap();
+        let brief = sent["system"].as_array().unwrap().last().unwrap();
+        assert_eq!(brief["cache_control"]["type"], "ephemeral", "{sent}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
