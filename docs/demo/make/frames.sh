@@ -19,7 +19,7 @@ mkdir "$work/home"
 sed '/^\/\/ Modes other than the foreground stdout sensor\./,$d' "$sensor/main.swift" > "$work/main.swift"
 cat "$here/harness.swift" >> "$work/main.swift"
 (cd "$sensor" && swiftc -O -suppress-warnings -target "$(uname -m)-apple-macos14.0" -o "$work/render" "$work/main.swift" notify.swift daemon.swift menubar.swift \
-  keychain.swift service.swift app.swift report.swift session.swift flow.swift drill.swift -lEndpointSecurity -lbsm)
+  keychain.swift service.swift app.swift onboarding.swift report.swift session.swift flow.swift drill.swift -lEndpointSecurity -lbsm)
 
 # The pages are drawn as of the recordings' last line, whenever this is run: clock.c is the clock they read.
 clang -dynamiclib -O2 -o "$work/clock.dylib" "$here/clock.c"

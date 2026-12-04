@@ -447,6 +447,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         statusItem.menu = menu
 
         startWatchingDirectory()
+        // before the window is first shown: a Mac nobody has set Tangent up
+        // on opens at the first run, not at a window with nothing in it
+        store.onboarding = store.firstRunPageAtStart()
         reload()
         refreshModelChoices()
 
@@ -558,6 +561,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.answered = answered
         let waits = jobsWaitForApproval()
         if store.needsApproval != waits { store.needsApproval = waits }
+        let on = sensorIsOn()
+        if store.sensorOn != on { store.sensorOn = on }
         if windowController?.window?.isVisible == true {
             store.reloadHistory()
         }
@@ -993,8 +998,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
                 self.modelChoices = choices
                 self.store.choices = choices
                 // Installed with nobody picked: the window is where one is,
-                // and it opens there once, by itself.
-                if self.store.needsModel && !self.askedForModel {
+                // and it opens there once, by itself. At the first run, where
+                // this Mac has not had it; at the models, where it has.
+                if let page = self.store.firstRunPageToResume() {
+                    self.askedForModel = true
+                    self.store.onboarding = page
+                    self.openMainWindow()
+                } else if self.store.needsModel && !self.askedForModel && self.store.onboarding == nil {
                     self.askedForModel = true
                     self.openModelsTab()
                 }

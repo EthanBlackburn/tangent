@@ -63,15 +63,15 @@ Tangent needs macOS 14 or later. It runs on Apple Silicon and Intel.
 
 ### 2. Open Tangent
 
-Open Tangent from Applications. Its window walks you through three things, once:
+Open Tangent from Applications. The first time, its window walks you through three things, a page at a time:
 
-1. **Choose a model.** Pick one under Models & Keys. A hosted provider needs your API key, which Tangent stores in your Login Keychain.
-2. **Switch Tangent on under Login Items.** System Settings opens at Login Items & Extensions. Turn Tangent on there, and enter your password when macOS asks. This lets Tangent run in the background.
-3. **Grant Full Disk Access.** Click Open Settings in Tangent's window, turn Tangent on in the list, and enter your password again.
+1. **Choose a model.** Pick one from the list. A hosted provider needs your API key, which you paste there and Tangent stores in your Login Keychain.
+2. **Let Tangent run in the background.** Click Turn On. System Settings opens at Login Items & Extensions: turn Tangent on there, and enter your password when macOS asks.
+3. **Grant Full Disk Access.** Click Grant, turn Tangent on in the list System Settings shows, and enter your password again. If Tangent is not in the list, drag its icon from Tangent's window into it.
 
 Watching starts a few seconds later. From then on Tangent runs in the background with an icon in your menu bar: with its window closed, while the Mac sleeps, and after a restart.
 
-macOS also asks whether Tangent may send notifications. Allow them: a confirmed alert reaches you as a notification.
+The same page asks whether Tangent may send notifications. Allow them: a confirmed alert reaches you as a notification.
 
 **Which models you can choose depends on your Mac:**
 
