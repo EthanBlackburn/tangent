@@ -59,12 +59,17 @@ struct HowItWorks: View {
     @State private var reading: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                said(1, "Tangent watches what every program runs, opens and connects to.", now: beat < .read)
-                said(2, "A model reads each one, and tells you when it looks like a break-in.", now: beat >= .read)
+        VStack(spacing: 20) {
+            // The page's name is the thing being shown, and changes with it.
+            // Both are there throughout, one over the other, in a place two
+            // lines high: nothing under them moves as one gives way.
+            ZStack {
+                said("Tangent watches your processes access files and network")
+                    .opacity(beat < .read ? 1 : 0)
+                said("An LLM checks each one for malicious behavior, and alerts you")
+                    .opacity(beat >= .read ? 1 : 0)
             }
-            .frame(width: 520, alignment: .leading)
+            .frame(width: 560, height: 68)
 
             page
                 .overlay(alignment: .topTrailing) {
@@ -78,26 +83,19 @@ struct HowItWorks: View {
         .task(id: still) { await play() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "Tangent watches what every program runs, opens and connects to. A model reads each one, and tells you when it looks like a break-in. In this example a script run by npm opens an SSH key and AWS credentials and connects to an unknown server, and is flagged."
+            "Tangent watches your processes access files and network. An LLM checks each one for malicious behavior, and alerts you. In this example a script run by npm opens an SSH key and AWS credentials and connects to an unknown server, and is flagged."
         )
     }
 
-    /// One of the two things said, bright while it is the one being shown.
-    private func said(_ number: Int, _ text: String, now: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(number)")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundColor(now ? Theme.primaryBtnFg : Theme.inkTertiary)
-                .frame(width: 20, height: 20)
-                .background(now ? Theme.primaryBtnBg : Theme.surfaceHover)
-                .clipShape(Circle())
-            // one weight for both: a line that grew bolder as it took its turn
-            // wrapped, and moved everything under it
-            Text(text)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundColor(now ? Theme.ink : Theme.inkTertiary)
-                .lineLimit(1)
-        }
+    /// One of the two things said, as the page's name.
+    private func said(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 26, weight: .bold))
+            .tracking(-0.5)
+            .foregroundColor(Theme.ink)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: the made-up program's page
@@ -253,14 +251,16 @@ struct HowItWorks: View {
                 withAnimation(.easeOut(duration: 0.3)) { shown = n }
                 await wait(0.55)
             }
-            await wait(1.1)
-            withAnimation(.easeInOut(duration: 0.25)) { beat = .read }
+            await wait(1.8)
+            withAnimation(.easeInOut(duration: 0.35)) { beat = .read }
+            // the new name is read before the model is
+            await wait(0.9)
             withAnimation(.easeInOut(duration: 1.3)) { reading = 1 }
             await wait(1.5)
             withAnimation(.easeOut(duration: 0.35)) { beat = .flagged }
             await wait(1.0)
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { beat = .told }
-            await wait(4.2)
+            await wait(4.8)
         }
     }
 

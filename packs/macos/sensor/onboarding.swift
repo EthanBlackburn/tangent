@@ -499,13 +499,7 @@ struct OnboardingView: View {
     /// Once Tangent watches: what that is, shown on a made-up program
     /// (howitworks.swift), before the page that says it has begun.
     private var how: some View {
-        VStack(spacing: 22) {
-            Text("What Tangent does")
-                .font(.system(size: 28, weight: .bold))
-                .tracking(-0.55)
-                .foregroundColor(Theme.ink)
-            HowItWorks()
-        }
+        HowItWorks()
     }
 
     private var howWays: some View {
