@@ -2869,7 +2869,7 @@ enum SetupStep {
 
 // MARK: AppKit Window Controller + Standard Edit Menu (so Cmd+V works!)
 
-final class TangentWindowController: NSWindowController {
+final class TangentWindowController: NSWindowController, NSWindowDelegate {
     let store: TangentStore
 
     init(store: TangentStore) {
@@ -2898,16 +2898,27 @@ final class TangentWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)
+        window.delegate = self
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Tangent lives in the menu bar, and an app that does has no icon in
+    /// the Dock and no place among the apps Command-Tab goes through. While
+    /// its window is open it has both, as any app with a window does: that
+    /// is where a window that has gone behind another is looked for.
     func show() {
         store.reloadHistory()
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window is closed: Tangent is the menu bar's alone again.
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 }
 
