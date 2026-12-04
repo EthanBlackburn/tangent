@@ -12,7 +12,7 @@
 // jobs (service.swift) and waits at Login Items for its switch; the pages read
 // back what the window's store already knew, and say it where it is looked for.
 //
-//   TANGENT_ONBOARDING=welcome|model|permissions|done   opens at that page, whatever this Mac has: to look at one
+//   TANGENT_ONBOARDING=welcome|model|permissions|how|done   opens at that page, whatever this Mac has: to look at one
 
 import AppKit
 import SwiftUI
@@ -20,7 +20,7 @@ import UserNotifications
 
 /// The pages of the first run, in the order they are shown.
 enum OnboardingPage: String {
-    case welcome, model, permissions, done
+    case welcome, model, permissions, how, done
 }
 
 /// Where it is kept that the first run is over, done or put off: it is shown once.
@@ -192,6 +192,7 @@ struct OnboardingView: View {
                             case .welcome: welcome
                             case .model: model
                             case .permissions: permissions
+                            case .how: how
                             case .done: done
                             }
                         }
@@ -217,6 +218,7 @@ struct OnboardingView: View {
                     switch page {
                     case .model: modelWays
                     case .permissions: permissionsWays
+                    case .how: howWays
                     case .welcome, .done: EmptyView()
                     }
                 }
@@ -479,7 +481,7 @@ struct OnboardingView: View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Backward { go(.model) }
-                Forward(title: "Continue") { go(.done) }
+                Forward(title: "Continue") { go(.how) }
                     .disabled(!store.watches)
             }
             if !store.watches {
@@ -489,6 +491,27 @@ struct OnboardingView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Theme.inkSecondary)
             }
+        }
+    }
+
+    // MARK: what it does
+
+    /// Once Tangent watches: what that is, shown on a made-up program
+    /// (howitworks.swift), before the page that says it has begun.
+    private var how: some View {
+        VStack(spacing: 22) {
+            Text("What Tangent does")
+                .font(.system(size: 28, weight: .bold))
+                .tracking(-0.55)
+                .foregroundColor(Theme.ink)
+            HowItWorks()
+        }
+    }
+
+    private var howWays: some View {
+        HStack(spacing: 10) {
+            Backward { go(.permissions) }
+            Forward(title: "Continue") { go(.done) }
         }
     }
 
