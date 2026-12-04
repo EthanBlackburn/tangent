@@ -720,7 +720,7 @@ private struct ModelRow: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.emerald)
-                Text(choice.envVars.contains { $0.secret } ? "Key in Keychain" : "Ready")
+                Text(choice.envVars.contains { $0.secret } ? "Key found in Keychain" : "Ready")
                     .font(.system(size: 12))
                     .foregroundColor(Theme.inkSecondary)
             }
