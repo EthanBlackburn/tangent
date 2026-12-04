@@ -358,6 +358,11 @@ struct OnboardingView: View {
                 }
             }
             .padding(.top, 20)
+
+            if let said = store.lastErrorMessage {
+                Failure(what: said)
+                    .padding(.top, 12)
+            }
         }
         .onAppear { asked.watch() }
         .onDisappear { asked.stop() }
@@ -551,6 +556,44 @@ private struct PermissionRow<Standing: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+    }
+}
+
+/// What went wrong when a button was pressed, under the buttons: that
+/// Tangent did not start, what `tangent` said of it, and that the button is
+/// still there. What it said can be selected, to be sent to whoever asks.
+private struct Failure: View {
+    let what: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.crimson)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Tangent could not start. Turn On… tries again.")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(Theme.ink)
+                Text(what)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.inkSecondary)
+                    .lineSpacing(2)
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.crimson.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Theme.crimson.opacity(0.28), lineWidth: 1)
+        )
     }
 }
 

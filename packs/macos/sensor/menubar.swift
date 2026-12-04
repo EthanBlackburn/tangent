@@ -922,6 +922,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private func runTangentCLI(_ args: [String], busyLabel: String) {
         busyAction = busyLabel
         store.busyAction = busyLabel
+        store.lastErrorMessage = nil
         updateIcon()
         let bin = tangentBin
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -954,7 +955,16 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
                 self?.store.busyAction = nil
                 self?.reload()
                 self?.refreshModelChoices()
-                if let failure { self?.sayFailed(failure, args: args) }
+                // The first run says it on its page, under the button that
+                // was pressed, which is still there to press again. Anywhere
+                // else it is said in a dialog of its own.
+                if let failure {
+                    if self?.store.onboarding != nil {
+                        self?.store.lastErrorMessage = failure
+                    } else {
+                        self?.sayFailed(failure, args: args)
+                    }
+                }
             }
         }
     }
