@@ -333,7 +333,7 @@ pub async fn up(
         (None, _, _) => None,
     };
 
-    // Validate host eligibility (Apple Silicon + 32 GB for local).
+    // Validate host eligibility (an M5 or later with 64 GB, for local).
     let mac = Mac::new(provider).naming(named.clone())?.watched();
     mac::runs_here_as(&mac, "tangent up")?;
 
@@ -803,8 +803,7 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         let nonsecret = read_nonsecret_env(&dir);
         let in_keychain = keychain_list();
         let named = read_named(&dir);
-        let slow = init::inkling_is_asked_for().is_some();
-        let choices = choices(read_choice(&dir), named.as_ref(), init::no_inkling(), slow, |var| {
+        let choices = choices(read_choice(&dir), named.as_ref(), init::no_inkling(), |var| {
             if is_secret_var(var) {
                 (init::set(var) || in_keychain.contains(var)).then(|| "set".to_string())
             } else {
@@ -917,7 +916,6 @@ fn choices(
     chosen: Option<Option<Provider>>,
     named: Option<&(String, String)>,
     no_inkling: Option<String>,
-    slow: bool,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Vec<Value> {
     use clap::ValueEnum as _;
@@ -929,11 +927,7 @@ fn choices(
         "args": ["up", "--local"],
         "current": chosen == Some(None),
         "ready": no_inkling.is_none(),
-        "note": match (no_inkling, slow) {
-            (Some(_), _) => Some("Needs an Apple Silicon Mac with 32 GB of memory"),
-            (None, true) => Some("Not recommended with under 64 GB of memory"),
-            (None, false) => None,
-        },
+        "note": no_inkling.map(|_| init::inkling_needs()),
         "env_vars": [],
     })];
     for provider in Provider::value_variants() {
@@ -1474,7 +1468,7 @@ mod tests {
     #[test]
     fn the_menu_bar_is_told_who_can_judge() {
         let small = Some("this Mac has 16 GB of memory".to_string());
-        let said = choices(Some(Some(Provider::Bedrock)), None, small, false, |var| match var {
+        let said = choices(Some(Some(Provider::Bedrock)), None, small, |var| match var {
             "OPENAI_API_KEY" => Some("sk-secret-do-not-leak".to_string()),
             "AWS_PROFILE" => Some("prod".to_string()),
             _ => None,
@@ -1484,7 +1478,7 @@ mod tests {
         assert_eq!(said[0]["args"], json!(["up", "--local"]));
         assert_eq!(said[0]["ready"], false);
         assert_eq!(said[0]["name"], "This Mac");
-        assert_eq!(said[0]["note"], "Needs an Apple Silicon Mac with 32 GB of memory");
+        assert_eq!(said[0]["note"], "Needs a Mac with an M5 or later and 64 GB of memory");
         let by = |name: &str| {
             said.iter()
                 .find(|c| c["args"] == json!(["up", "--provider", name]))
@@ -1518,14 +1512,13 @@ mod tests {
 
     /// Before anybody is chosen no way is the one in use, the model on
     /// this Mac included, and the app is told so; once it is chosen it is.
-    /// Where it fits and may not keep up, its row says that.
     #[test]
     fn nobody_is_in_use_until_somebody_is_chosen() {
-        let said = choices(None, None, None, true, |_| None);
+        let said = choices(None, None, None, |_| None);
         assert!(said.iter().all(|c| c["current"] == false), "{said:?}");
         assert_eq!(said[0]["ready"], true);
-        assert_eq!(said[0]["note"], "Not recommended with under 64 GB of memory");
-        let said = choices(Some(None), None, None, false, |_| None);
+        assert_eq!(said[0]["note"], Value::Null);
+        let said = choices(Some(None), None, None, |_| None);
         assert_eq!(said[0]["current"], true);
         assert_eq!(said[0]["note"], Value::Null);
         assert!(said[1..].iter().all(|c| c["current"] == false));

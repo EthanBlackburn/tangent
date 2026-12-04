@@ -335,7 +335,7 @@ pub fn brief_of(provider: Option<Provider>, named: Option<&(String, String)>) ->
 }
 
 /// Whether this machine is one the pipeline can watch, with these models:
-/// a Mac, and for Inkling one with Apple Silicon and the memory for it. It
+/// a Mac, and for Inkling one with the chip and the memory for it. It
 /// is asked before anything is written or downloaded. Where Inkling is not
 /// started it gives the command for each provider, and says which has its
 /// key in the environment already: where the records go is the person's to
@@ -373,26 +373,10 @@ const SENT: &str = "Each session's summary is sent to the one you pick, with its
      Measured on the recorded Mac attacks: Claude Haiku 5.5, with Sonnet 5.5 reviewing where Sonnet 5 does now (anthropic, bedrock). Not yet: openai's and openrouter's models.";
 
 /// What `tangent up` says to whoever has named nobody to judge, on a Mac
-/// where Inkling is not started unasked: each provider's command and,
-/// where Inkling fits, the one that asks for it. Nothing on a Mac where it
-/// is started unasked.
+/// where Inkling is not started: each provider's command. Nothing on a Mac
+/// where it is.
 pub fn say_who(command: &str) -> Option<String> {
-    match init::no_inkling() {
-        Some(why) => Some(pick(&why, command, init::set)),
-        None => init::inkling_is_asked_for().map(|why| ask(&why, command, init::set)),
-    }
-}
-
-fn ask(why: &str, command: &str, set: impl Fn(&str) -> bool) -> String {
-    let mut ways = init::providers(command, set);
-    ways.push((
-        format!("{command} --local"),
-        "Inkling 2 Mini on this Mac: nothing leaves it, but it may not keep up".to_string(),
-    ));
-    format!(
-        "{why}.\nChoose a model for this Mac:\n\n{}\n\n{SENT}",
-        init::table(&ways)
-    )
+    init::no_inkling().map(|why| pick(&why, command, init::set))
 }
 
 /// What only the person at the Mac can do, as lines to print.
@@ -624,11 +608,11 @@ mod tests {
 
     #[test]
     fn a_mac_too_small_for_inkling_is_given_each_provider_s_command() {
-        let why = "this Mac has 16 GB of memory, and Inkling 2 Mini needs 32";
+        let why = "this Mac has 36 GB of memory, and Inkling 2 Mini needs 64";
         let said = pick(why, "tangent up", |var| var == "AWS_PROFILE");
         assert!(
             said.starts_with(
-                "this Mac has 16 GB of memory, and Inkling 2 Mini needs 32.\n\
+                "this Mac has 36 GB of memory, and Inkling 2 Mini needs 64.\n\
                  Pick a hosted provider to watch this Mac:\n\n\
                  \x20 tangent up --provider bedrock      (AWS_PROFILE is set)\n\
                  \x20 tangent up --provider anthropic    (needs ANTHROPIC_API_KEY)\n"
@@ -639,28 +623,6 @@ mod tests {
         assert!(said.contains("Measured on the recorded Mac attacks"));
         assert!(pick(why, "tangent init mac", |_| false).contains("  tangent init mac --provider anthropic "));
         assert!(pick(why, "tangent up", |_| false).contains("  tangent up --provider bedrock "));
-    }
-
-    /// Where Inkling fits and is not started unasked, the commands are each
-    /// provider's and, last, the one that asks for Inkling.
-    #[test]
-    fn a_mac_where_inkling_is_asked_for_is_given_its_command_too() {
-        let why = "this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more";
-        let said = ask(why, "tangent up", |var| var == "OPENAI_API_KEY");
-        assert!(
-            said.starts_with(
-                "this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more.\n\
-                 Choose a model for this Mac:\n\n\
-                 \x20 tangent up --provider openai "
-            ),
-            "{said}"
-        );
-        assert!(
-            said.contains("\n  tangent up --local "),
-            "{said}"
-        );
-        assert!(said.contains("Inkling 2 Mini on this Mac: nothing leaves it, but it may not keep up"));
-        assert!(said.contains("Each session's summary is sent to the one you pick"));
     }
 
     /// The file is what the packs say: the config it writes loads to the

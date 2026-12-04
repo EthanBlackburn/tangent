@@ -823,15 +823,13 @@ pub fn names<T: clap::ValueEnum>(sep: &str) -> String {
 /// `tangent init` in `dir`: the files for what the flags name, and the
 /// plugins the config names, fetched and checked. A fetch that fails takes
 /// the files with it, so what is left loads or is nothing.
-/// The memory under which tangent does not start Inkling, in GiB.
-const INKLING_MEMORY: u64 = 32;
+/// The memory under which tangent does not start Inkling, in GiB. It fits
+/// in half of it, and does not keep up there: on a Mac with 36 GB it held
+/// two thirds of the memory and fell behind what the Mac did.
+const INKLING_MEMORY: u64 = 64;
 
-/// The memory from which `tangent up` starts Inkling for whoever names
-/// nobody to judge, in GiB. Under it Inkling still fits, down to
-/// [`INKLING_MEMORY`], and is started when it is asked for with `--local`:
-/// on a Mac with 36 GB it held two thirds of the memory and fell behind
-/// what the Mac did.
-const INKLING_UNASKED: u64 = 64;
+/// The first of Apple's chips tangent starts Inkling on, by its number: the M5.
+const INKLING_CHIP: u32 = 5;
 
 /// The pair `tangent init cloud`'s flags name, and the models named with
 /// it. `--provider` is that provider's pair as it was measured, or with
@@ -995,6 +993,34 @@ fn memory_gib() -> Option<u64> {
     Some(bytes >> 30)
 }
 
+/// This Mac's chip by its number, where it says: the 5 of the `Apple M5
+/// Pro` that is its `machdep.cpu.brand_string`.
+fn chip() -> Option<u32> {
+    let out = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "machdep.cpu.brand_string"])
+        .output()
+        .ok()?;
+    numbered(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+/// The number in a chip's name as macOS gives it: `Apple M5`, `Apple M5
+/// Max`. None for a name that is not one of those, an Intel chip's or one
+/// Apple has yet to think of.
+fn numbered(brand: &str) -> Option<u32> {
+    let digits: String = brand
+        .strip_prefix("Apple M")?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// What Inkling needs of a Mac, in a few words: what the app says beside it
+/// on a Mac that is not one.
+pub fn inkling_needs() -> String {
+    format!("Needs a Mac with an M{INKLING_CHIP} or later and {INKLING_MEMORY} GB of memory")
+}
+
 /// What a model on this machine needs that the file cannot hold, as lines
 /// to print after it is written.
 pub fn local_needs(server: Server) -> Vec<String> {
@@ -1021,39 +1047,27 @@ pub fn local_needs(server: Server) -> Vec<String> {
 }
 
 /// Why tangent does not start Inkling on this machine, where it does not:
-/// the build Ollama runs is for Apple Silicon, and the model does not fit in
-/// less than [`INKLING_MEMORY`].
+/// the build Ollama runs is for Apple Silicon, and the model keeps up with
+/// a Mac only on a chip from [`INKLING_CHIP`] on with [`INKLING_MEMORY`].
 pub fn no_inkling() -> Option<String> {
-    unfit(memory_gib())
+    unfit(chip(), memory_gib())
 }
 
-/// [`no_inkling`] for a machine with `memory` GiB, or one that does not say.
-fn unfit(memory: Option<u64>) -> Option<String> {
+/// [`no_inkling`] for a machine with chip number `chip` and `memory` GiB,
+/// or one that does not say either: it is taken at its word for what it
+/// does say.
+fn unfit(chip: Option<u32>, memory: Option<u64>) -> Option<String> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return Some("tangent starts Inkling 2 Mini on Apple Silicon Macs only".to_string());
+    }
+    if let Some(chip) = chip.filter(|number| *number < INKLING_CHIP) {
+        return Some(format!(
+            "this Mac has an M{chip}, and Inkling 2 Mini needs an M{INKLING_CHIP} or later"
+        ));
     }
     let memory = memory.filter(|gib| *gib < INKLING_MEMORY)?;
     Some(format!(
         "this Mac has {memory} GB of memory, and Inkling 2 Mini needs {INKLING_MEMORY}"
-    ))
-}
-
-/// Why Inkling is not what a `tangent up` that names nobody starts on this
-/// Mac, where it would have to be asked for: a Mac it fits in, with less
-/// memory than [`INKLING_UNASKED`].
-pub fn inkling_is_asked_for() -> Option<String> {
-    asked_for(memory_gib())
-}
-
-/// [`inkling_is_asked_for`] for a machine with `memory` GiB, or one that
-/// does not say.
-fn asked_for(memory: Option<u64>) -> Option<String> {
-    if unfit(memory).is_some() {
-        return None;
-    }
-    let memory = memory.filter(|gib| *gib < INKLING_UNASKED)?;
-    Some(format!(
-        "this Mac has {memory} GB of memory, and the local model (Inkling 2 Mini) runs by default only with {INKLING_UNASKED} GB or more"
     ))
 }
 
@@ -1486,39 +1500,52 @@ pub(crate) mod tests {
         assert_eq!(hosted.inference["judge"].batch_bytes, 96_000);
     }
 
-    /// Inkling is not started on a Mac with less memory than it was
-    /// measured to need, and the reason says how much the Mac has. A Mac
-    /// that does not say its memory is not refused for it.
+    /// Inkling is not started on a Mac with less memory than it keeps up
+    /// in, and the reason says how much the Mac has. A Mac that does not
+    /// say its memory is not refused for it.
     #[test]
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn inkling_is_not_started_under_its_memory() {
-        let why = unfit(Some(16)).expect("16 GB is under what Inkling needs");
+        let why = unfit(Some(5), Some(36)).expect("36 GB is under what Inkling needs");
         assert_eq!(
             why,
-            "this Mac has 16 GB of memory, and Inkling 2 Mini needs 32"
+            "this Mac has 36 GB of memory, and Inkling 2 Mini needs 64"
         );
-        assert!(unfit(Some(INKLING_MEMORY - 1)).is_some());
-        assert_eq!(unfit(Some(INKLING_MEMORY)), None);
-        assert_eq!(unfit(Some(64)), None);
-        assert_eq!(unfit(None), None);
+        assert!(unfit(Some(5), Some(INKLING_MEMORY - 1)).is_some());
+        assert_eq!(unfit(Some(5), Some(INKLING_MEMORY)), None);
+        assert_eq!(unfit(Some(5), Some(128)), None);
+        assert_eq!(unfit(Some(5), None), None);
     }
 
-    /// A Mac that Inkling fits in, with less memory than it is started
-    /// unasked on, is one where it has to be asked for. A Mac it does not
-    /// fit in has its own reason, and one that does not say its memory is
-    /// taken at its word.
+    /// Nor on a chip before the M5, whatever its memory, and the reason
+    /// says which the Mac has. A later chip is one it is started on, and a
+    /// Mac that does not say its chip is not refused for it.
     #[test]
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    fn inkling_is_asked_for_under_what_it_is_started_on() {
+    fn inkling_is_not_started_on_a_chip_before_the_m5() {
         assert_eq!(
-            asked_for(Some(36)).as_deref(),
-            Some("this Mac has 36 GB of memory, and the local model (Inkling 2 Mini) runs by default only with 64 GB or more")
+            unfit(Some(4), Some(128)).as_deref(),
+            Some("this Mac has an M4, and Inkling 2 Mini needs an M5 or later")
         );
-        assert!(asked_for(Some(INKLING_MEMORY)).is_some());
-        assert!(asked_for(Some(INKLING_UNASKED - 1)).is_some());
-        assert_eq!(asked_for(Some(INKLING_UNASKED)), None);
-        assert_eq!(asked_for(Some(16)), None);
-        assert_eq!(asked_for(None), None);
+        assert!(unfit(Some(1), Some(64)).is_some());
+        assert_eq!(unfit(Some(INKLING_CHIP), Some(64)), None);
+        assert_eq!(unfit(Some(6), Some(64)), None);
+        assert_eq!(unfit(None, Some(64)), None);
+        // the chip is said first: more memory does not mend it
+        assert!(unfit(Some(3), Some(16)).unwrap().contains("M3"));
+    }
+
+    /// A chip's number is read from its name as macOS gives it.
+    #[test]
+    fn a_chip_s_number_is_read_from_its_name() {
+        assert_eq!(numbered("Apple M5"), Some(5));
+        assert_eq!(numbered("Apple M5 Pro"), Some(5));
+        assert_eq!(numbered("Apple M4 Max"), Some(4));
+        assert_eq!(numbered("Apple M10 Ultra"), Some(10));
+        assert_eq!(numbered("Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz"), None);
+        assert_eq!(numbered("Apple processor"), None);
+        assert_eq!(numbered(""), None);
+        assert_eq!(inkling_needs(), "Needs a Mac with an M5 or later and 64 GB of memory");
     }
 
     /// `--provider` is that provider's pair, or with `--model` its models
