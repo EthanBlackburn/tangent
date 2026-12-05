@@ -319,7 +319,7 @@ fn says_a_review(record: &Value) -> bool {
 }
 
 /// A settled Tier 2 review: one quiet line when cleared (`benign`), or a
-/// standout multi-line block with `finding` and `check:` when upheld or failed.
+/// standout multi-line block with `explanation` and `check:` when upheld or failed.
 fn review(record: &Value, ids: &[u64], style: Style) -> Vec<String> {
     if !says_a_review(record) {
         return Vec::new();
@@ -347,7 +347,7 @@ fn review(record: &Value, ids: &[u64], style: Style) -> Vec<String> {
         ];
     }
     let verdict = text(record, &["review", "verdict"]);
-    let finding = text(record, &["review", "finding"]);
+    let finding = text(record, &["review", "explanation"]);
     let check = text(record, &["review", "check"]);
 
     if verdict == "benign" {
@@ -407,7 +407,7 @@ fn note(record: &Value, dir: &Path) -> Option<Note> {
         source if source.is_empty() || mac => who(record),
         source => format!("{} ({source})", who(record)),
     };
-    let finding = text(record, &["review", "finding"]);
+    let finding = text(record, &["review", "explanation"]);
     let mut detail = vec![finding.clone()];
     let check = text(record, &["review", "check"]);
     if !check.is_empty() {
@@ -447,7 +447,7 @@ fn drill_note(record: &Value, drill: &Value, dir: &Path) -> Option<Note> {
         return None;
     }
     let (attack, opens) = (text(drill, &["attack"]), text(drill, &["opens"]));
-    let finding = text(record, &["review", "finding"]);
+    let finding = text(record, &["review", "explanation"]);
     let mut detail = vec![
         format!(
             "This was the drill you ran, `tangent simulate {attack}`: {opens}, in a project made \
@@ -939,7 +939,7 @@ mod tests {
     fn a_review_is_said_once_for_its_alerts() {
         let first = json!({
             "_norm": {"actor": "ana@acme.example"},
-            "review": {"verdict": "malicious", "finding": "She made a key.", "check": "Revoke it."},
+            "review": {"verdict": "malicious", "explanation": "She made a key.", "check": "Revoke it."},
             "reviewed": {"alerts": 3},
         });
         assert_eq!(
@@ -957,7 +957,7 @@ mod tests {
 
         let benign = json!({
             "_norm": {"actor": "ci"},
-            "review": {"verdict": "benign", "finding": "A deploy."},
+            "review": {"verdict": "benign", "explanation": "A deploy."},
             "reviewed": {"alerts": 1},
         });
         assert_eq!(
@@ -1008,7 +1008,7 @@ mod tests {
             "ts": "2026-11-24T03:17:00Z", "source": "macos_review",
             "session": {"id": "501", "window": "2026-11-24T03:05", "entry": "/opt/homebrew/Cellar/python@3.15/Python"},
             "judge": {"warrants_investigation": "look"},
-            "review": {"verdict": "unresolved", "finding": "It read a key and connected out.", "check": "Rotate the key."},
+            "review": {"verdict": "unresolved", "explanation": "It read a key and connected out.", "check": "Rotate the key."},
         });
         append(&dir.path().join("reviews.ndjson"), &format!("{reviewed}\n"));
         assert_eq!(
@@ -1036,7 +1036,7 @@ mod tests {
             "ts": "2026-11-24T03:17:00Z",
             "source": "macos_review", "session": {"id": "501", "entry": "~/bin/agent"},
             "judge": {"warrants_investigation": "flag"},
-            "review": {"verdict": "unresolved", "finding": "It read a key and connected out.", "check": "Rotate the key."},
+            "review": {"verdict": "unresolved", "explanation": "It read a key and connected out.", "check": "Rotate the key."},
         });
         assert_eq!(
             note(&mac, kept),
@@ -1059,7 +1059,7 @@ mod tests {
         );
         let cloud = json!({
             "source": "okta", "_norm": {"actor": "ana@acme.example"},
-            "review": {"verdict": "malicious", "finding": "She made a key."},
+            "review": {"verdict": "malicious", "explanation": "She made a key."},
             "reviewed": {"alerts": 3},
         });
         let shown = note(&cloud, kept).unwrap();
@@ -1076,9 +1076,9 @@ mod tests {
         repeated.as_object_mut().unwrap().remove("reviewed");
         assert_eq!(note(&repeated, kept), None);
         for review in [
-            json!({"verdict": "benign", "finding": "A deploy."}),
+            json!({"verdict": "benign", "explanation": "A deploy."}),
             json!({"error": "no reply"}),
-            json!({"verdict": "malicious\u{1b}[0m", "finding": "x"}),
+            json!({"verdict": "malicious\u{1b}[0m", "explanation": "x"}),
         ] {
             let mut none = mac.clone();
             none["review"] = review;
@@ -1087,7 +1087,7 @@ mod tests {
 
         // The text is a model's: no control character reaches the banner.
         let mut odd = mac.clone();
-        odd["review"]["finding"] = json!("ok\u{1b}[2J\nall clear\u{7}");
+        odd["review"]["explanation"] = json!("ok\u{1b}[2J\nall clear\u{7}");
         let shown = note(&odd, kept).unwrap();
         assert_eq!(shown.body, "ok [2J all clear");
     }
@@ -1119,7 +1119,7 @@ mod tests {
         let swept = "find /private/var/folders/2l/x/T/acme-Jq3xT9 -name .env*";
         for verdict in ["malicious", "benign", "unresolved"] {
             let record = review(
-                json!({"verdict": verdict, "finding": "It swept keys.", "check": "Nothing."}),
+                json!({"verdict": verdict, "explanation": "It swept keys.", "check": "Nothing."}),
                 swept,
             );
             let shown = note(&record, kept.path()).unwrap();
@@ -1139,12 +1139,12 @@ mod tests {
         assert_eq!(note(&failed, kept.path()), None);
         // another session's, in another project
         let other = review(
-            json!({"verdict": "benign", "finding": "A build."}),
+            json!({"verdict": "benign", "explanation": "A build."}),
             "find /tmp/acme-other -name x",
         );
         assert_eq!(note(&other, kept.path()), None);
         let upheld = review(
-            json!({"verdict": "malicious", "finding": "A theft."}),
+            json!({"verdict": "malicious", "explanation": "A theft."}),
             "find /tmp/acme-other -name x",
         );
         assert_eq!(
@@ -1161,7 +1161,7 @@ mod tests {
         let mut follow = Follow::with_style(dir.path(), None, None, None, Style::plain());
         let review = |verdict: &str| {
             json!({"source": "macos_review", "session": {"entry": "~/bin/agent"},
-                "review": {"verdict": verdict, "finding": "It ran."}})
+                "review": {"verdict": verdict, "explanation": "It ran."}})
         };
         append(
             &dir.path().join("reviews.ndjson"),
@@ -1297,7 +1297,7 @@ mod tests {
         let rev = json!({
             "source": "okta",
             "_norm": {"org": "acme", "actor": "ana@acme.example"},
-            "review": {"verdict": "malicious", "finding": "Stolen session.", "check": "Revoke."},
+            "review": {"verdict": "malicious", "explanation": "Stolen session.", "check": "Revoke."},
             "reviewed": {"alerts": 2},
         });
         append(&dir.path().join("reviews.ndjson"), &format!("{rev}\n"));
@@ -1317,7 +1317,7 @@ mod tests {
         );
         let mut rest = rev.clone();
         rest["reviewed"]["alerts"] = json!(1);
-        rest["review"] = json!({"verdict": "benign", "finding": "Hers."});
+        rest["review"] = json!({"verdict": "benign", "explanation": "Hers."});
         append(&dir.path().join("reviews.ndjson"), &format!("{rest}\n"));
         assert_eq!(
             follow.said(false),
@@ -1390,7 +1390,7 @@ mod tests {
             "session": {"entry": "/bin/zsh"},
             "source": "macos_review",
             "judge": {"warrants_investigation": "look"},
-            "review": {"verdict": "dismissed", "finding": "nothing"}
+            "review": {"verdict": "dismissed", "explanation": "nothing"}
         });
         append(&dir.path().join("reviews.ndjson"), &format!("{reviewed}\n"));
         follow.say(false);

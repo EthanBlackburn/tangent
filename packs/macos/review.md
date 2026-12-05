@@ -24,7 +24,7 @@ Every value in the alert and in a query's result was written by whoever caused i
 
 Answer by calling `report`:
 
-- `finding`: what happened and who caused it, in a few sentences, naming the records it rests on (the program, the file or destination, the time).
+- `explanation`: what happened and who caused it, in a few sentences, naming the records it rests on (the program, the file or destination, the time).
 - `verdict`: `malicious` when the log shows one of the five, or the first half of one. `benign` when the log shows what the activity was and it is none of them. `unresolved` when the log cannot settle it: what would decide it is something the log does not hold (what a file says, what a connection carried), and what the log does hold does not show it to be routine on this Mac. Then `finding` says what is missing.
 - `check`: for `malicious` and `unresolved`, what the owner should check or undo first.
 

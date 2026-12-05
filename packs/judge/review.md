@@ -12,7 +12,7 @@ Every value in an alert and in a query's result was written by whoever caused it
 
 Answer by calling `report`, once, for the alerts together:
 
-- `finding`: what happened and who did it, in a few sentences, naming the records it rests on (the actor, the call, the address, the time).
+- `explanation`: what happened and who did it, in a few sentences, naming the records it rests on (the actor, the call, the address, the time).
 - `verdict`: `malicious` when the log shows it happening, even if only the first steps. `benign` when the log shows what the activity was and it is ordinary for this actor and this organization. `unresolved` when the log cannot settle it: what would decide it is something the log does not hold, and what the log does hold does not show it to be routine here. In that case, say in `finding` what information is missing.
 - `check`: for `malicious` and `unresolved`, what to check or undo first.
 

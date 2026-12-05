@@ -99,7 +99,7 @@ Sonnet 5 on Bedrock, signed in as `AWS_PROFILE` in `AWS_REGION`
 (us-west-2 when unset), or the model `REVIEW_MODEL` names. An actor's alerts
 wait a little over an hour, until the lake has their records, and go to
 `reviews.ndjson` with `review`: a verdict (`malicious`, `benign` or
-`unresolved`), a finding and what to check first. `alerts.ndjson` is
+`unresolved`), an explanation and what to check first. `alerts.ndjson` is
 written as before. It costs money and sends records to a second model, so
 it is its own config.
 

@@ -225,9 +225,9 @@ runs the model's SQL (tangent's `lake.query`, DataFusion) on one table,
 the last alert, ending where it does, with a column for each field every
 source shares (`ts`, `source`, `org`, `actor`, `kind`, `ip`) and the record
 whole beside them as JSON text, which the model reads by key
-(`record->>'eventName'`). `report` gives the answer: `finding`, what
+(`record->>'eventName'`). `report` gives the answer: `explanation`, what
 happened and who did it, naming the records; `verdict`, `malicious`,
-`benign` or `unresolved` (the log cannot settle it, and the finding says
+`benign` or `unresolved` (the log cannot settle it, and the explanation says
 what is missing); and `check`, what to look at or undo first.
 
 Each alert goes on with `review`, the same on every alert of the actor's
