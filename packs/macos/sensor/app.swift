@@ -962,10 +962,15 @@ final class TangentStore: ObservableObject {
 
     func reloadHistory() {
         let dir = watchDir
+        // a drill that has run and raised no alert yet: what the judge made
+        // of it is read with the rest
+        let drilled = drill.awaited
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let loaded = loadFlaggedHistory(in: dir)
+            let verdict = drillVerdict(in: dir, project: drilled)
             DispatchQueue.main.async {
                 guard let self else { return }
+                if let verdict { self.drill.judged(verdict, of: drilled) }
                 self.events = loaded
                 // What was being read stays, whatever arrived.
                 if let shown = self.selectedEvent {

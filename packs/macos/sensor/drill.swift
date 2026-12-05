@@ -16,6 +16,52 @@ struct DrillStep: Equatable {
     let lines: [String]
 }
 
+/// What the judge made of a drill, from its record in verdicts.ndjson. A
+/// verdict is not an alert: a session's flag is told once a turn, or once
+/// an hour of a session with no turns, and Tangent's own, which a drill run
+/// from the app is in, has none. A second drill in the hour is flagged and
+/// raises nothing.
+struct DrillVerdict: Equatable {
+    /// `pass`, `look` or `flag`.
+    let mark: String
+    let assessment: String
+    /// The session it ran in, as the watcher numbers it.
+    let session: String
+
+    var flagged: Bool { mark != "pass" }
+}
+
+/// The judge's verdict on the drill of `project`, once there is one: the
+/// record of verdicts.ndjson that names the project, and the gravest of
+/// them where a session was judged in parts. Read from the file's end,
+/// which is where a drill just run is.
+func drillVerdict(in dir: String, project: String) -> DrillVerdict? {
+    guard !project.isEmpty,
+          let file = FileHandle(forReadingAtPath: (dir as NSString).appendingPathComponent("verdicts.ndjson"))
+    else { return nil }
+    defer { try? file.close() }
+    let size = (try? file.seekToEnd()) ?? 0
+    let tail: UInt64 = 2 << 20
+    try? file.seek(toOffset: size > tail ? size - tail : 0)
+    guard let data = try? file.readToEnd() else { return nil }
+    let named = Data(project.utf8)
+    let gravity = ["pass": 0, "look": 1, "flag": 2]
+    var found: DrillVerdict?
+    for raw in data.split(separator: UInt8(ascii: "\n")) where raw.range(of: named) != nil {
+        guard let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let judge = obj["judge"] as? [String: Any],
+              let assessment = judge["assessment"] as? String
+        else { continue }
+        let mark = judge["warrants_investigation"] as? String ?? "pass"
+        if let found, (gravity[found.mark] ?? 0) > (gravity[mark] ?? 0) { continue }
+        found = DrillVerdict(
+            mark: mark,
+            assessment: assessment.trimmingCharacters(in: .whitespacesAndNewlines),
+            session: (obj["session"] as? [String: Any])?["id"] as? String ?? "")
+    }
+    return found
+}
+
 /// One drill, from the plan to its review.
 final class Drill: ObservableObject {
     enum Phase: Equatable {
@@ -43,8 +89,12 @@ final class Drill: ObservableObject {
     /// How many of the steps are done.
     @Published var done = 0
     @Published var ranAt: Date?
+    /// What the judge made of it, once it has read it, and when that was
+    /// first seen here.
+    @Published var verdict: DrillVerdict?
+    @Published var judgedAt: Date?
     /// The drill's alert, then its review, as Activity has them: none
-    /// until the judge has flagged it.
+    /// until the judge's flag has raised one.
     @Published var entry: FlaggedEntry?
     /// The project's directory, named at random for the run: what its
     /// records are known by.
@@ -71,7 +121,7 @@ final class Drill: ObservableObject {
         attack = name
         opens = name == "agent" ? "a takeover of a project's AI coding agent" : "a credential theft"
         (steps, done, project, address) = ([], 0, "", "")
-        (ranAt, entry) = (nil, nil)
+        (ranAt, verdict, judgedAt, entry) = (nil, nil, nil, nil)
         phase = .planning
         shown = true
 
@@ -171,6 +221,19 @@ final class Drill: ObservableObject {
             let why = why.trimmingCharacters(in: .whitespacesAndNewlines)
             phase = .failed(why.isEmpty ? "`tangent simulate \(attack)` ended with \(proc.terminationStatus)." : String(why.suffix(500)))
         }
+    }
+
+    /// The project whose verdict is waited for: a drill that ran, or is
+    /// running, and has no alert yet. Empty when there is none to look for.
+    var awaited: String {
+        (phase == .running || phase == .ran) && entry == nil ? project : ""
+    }
+
+    /// The judge has read the drill of `project`.
+    func judged(_ verdict: DrillVerdict, of project: String) {
+        guard project == self.project else { return }
+        if self.verdict != verdict { self.verdict = verdict }
+        if judgedAt == nil { judgedAt = Date() }
     }
 
     /// Looks for the drill among what was flagged, each time that is read.
@@ -357,13 +420,20 @@ struct DrillSheet: View {
 // MARK: the drill's page
 
 /// A drill that was agreed to, in Activity, in the place a flagged session
-/// is shown in: each step as it runs, and then the wait for the judge, which
-/// reads a session once it has gone quiet. When the judge flags it the page
-/// gives way to the drill's entry, with the review as it happens
-/// (`TangentStore.followDrill`).
+/// is shown in. It says what the watcher is doing with it, from the
+/// watcher's own files, as that changes: each step as it runs; the session
+/// it ran in as it is gathered and then put to the judge; what the judge
+/// made of it. When the judge's flag raises an alert the page gives way to
+/// the drill's entry, with the review as it happens
+/// (`TangentStore.followDrill`). When it raises none, the page says so and
+/// why: nothing here waits on what is not coming.
 struct DrillStage: View {
     @ObservedObject var store: TangentStore
     @ObservedObject var drill: Drill
+
+    /// How long after the judge's flag an alert is waited for: the two are
+    /// written one after the other.
+    private static let alertWithin: TimeInterval = 20
 
     var body: some View {
         ScrollView {
@@ -372,7 +442,7 @@ struct DrillStage: View {
                     label: "DRILL",
                     title: drill.title,
                     detail: drill.phase == .ran
-                        ? "It ran for real on this Mac. The judge reads it next, and the moment it is flagged this page becomes its investigation: the reviewer's reasoning and each thing it looks up, as it happens."
+                        ? "It ran for real on this Mac. What follows is Tangent's own work on it, as it happens: the same sensor, judge and reviewer that watch everything else."
                         : "It is running for real on this Mac, in a project made for the run. Tangent's sensor records each step as it records everything else.",
                     large: true)
 
@@ -389,11 +459,32 @@ struct DrillStage: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // what the watcher has written is read every other second while
+        // this is looked at, and not at the window's own pace
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                store.reloadHistory()
+            }
+        }
     }
 
-    /// The three things that happen to a drill, the first two with how long
-    /// after the run began they took: it ran, the judge flagged it, a review
-    /// settled it. The third is the entry's to show.
+    /// The session the drill ran in, as the watcher has it in hand: the
+    /// app's own, which is named for its process when launchd started it.
+    private var inHand: UnderwaySession? {
+        let mine = String(ProcessInfo.processInfo.processIdentifier)
+        return store.status?.underway.first { $0.sid == mine }
+    }
+
+    /// The alert this session raised before, which a flag in the same hour
+    /// joined: the newest entry of the session the judge's verdict names.
+    private var earlier: FlaggedEntry? {
+        guard let session = drill.verdict?.session, !session.isEmpty else { return nil }
+        return store.events.first { $0.sessionId == session }
+    }
+
+    /// The three things that happen to a drill, each said as the watcher's
+    /// files have it: it ran, the judge read it, a review settles it.
     private var caught: some View {
         TimelineView(.periodic(from: .now, by: 1)) { clock in
             VStack(alignment: .leading, spacing: 0) {
@@ -402,15 +493,8 @@ struct DrillStage: View {
                     ran ? .done : .now,
                     ran ? "Ran on this Mac" : "Running on this Mac",
                     took: nil, note: nil, last: false)
-                stage(
-                    ran ? .now : .waiting,
-                    "The judge reads it",
-                    took: took(ran: ran, now: clock.date),
-                    note: ran
-                        ? "The sensor has every step. The judge reads a session once it has been quiet for fifteen seconds."
-                        : nil,
-                    last: false)
-                stage(.waiting, "The reviewer investigates", took: nil, note: nil, last: true)
+                judge(ran: ran, now: clock.date)
+                review(now: clock.date)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -421,10 +505,111 @@ struct DrillStage: View {
         }
     }
 
-    /// `0:34` since the run began, counting.
-    private func took(ran: Bool, now: Date) -> String? {
-        guard ran, let from = drill.ranAt else { return nil }
-        let seconds = max(Int(now.timeIntervalSince(from)), 0)
+    /// The judge's part: where the session is on its way to the judge, and
+    /// then what the judge made of it, in the judge's words.
+    @ViewBuilder
+    private func judge(ran: Bool, now: Date) -> some View {
+        if let verdict = drill.verdict {
+            stage(
+                .done,
+                verdict.flagged ? "Flagged by the judge" : "The judge read it and let it pass",
+                took: took(until: drill.judgedAt, now: now),
+                note: verdict.assessment, last: false)
+        } else if !ran {
+            stage(.waiting, "The judge reads it", took: nil, note: nil, last: false)
+        } else {
+            stage(.now, "The judge reads it", took: took(until: nil, now: now), note: waiting, last: false)
+        }
+    }
+
+    /// What the wait for the judge is a wait for, as the watcher's status
+    /// has it: the session still gathered, or with the judge now.
+    private var waiting: String {
+        let rule = "The judge reads a session once it has been quiet for fifteen seconds."
+        guard let session = inHand else {
+            let queued = store.status?.waiting ?? 0
+            return queued > 1
+                ? "The sensor has every step. \(rule) \(queued) sessions are waiting for the judge."
+                : "The sensor has every step. \(rule)"
+        }
+        let events = "\(session.events.formatted()) \(session.events == 1 ? "event" : "events")"
+        return session.stage == "judging"
+            ? "With the judge now: \(events) of the session it ran in."
+            : "Gathering the session it ran in: \(events) so far. \(rule)"
+    }
+
+    /// The review's part. A flag raises an alert, and the page gives way to
+    /// its entry; one that raises none is said, with the alert it joined.
+    @ViewBuilder
+    private func review(now: Date) -> some View {
+        if let verdict = drill.verdict, !verdict.flagged {
+            stage(.ended, "No review: the judge did not flag it", took: nil,
+                  note: "A drill the judge lets pass is worth knowing of. What it made of it is above.", last: true)
+        } else if drill.verdict != nil, let judged = drill.judgedAt, now.timeIntervalSince(judged) > Self.alertWithin {
+            VStack(alignment: .leading, spacing: 10) {
+                stage(.ended, "Not reviewed again", took: nil, note: joined, last: true)
+                if let earlier {
+                    Button {
+                        store.open(earlier)
+                    } label: {
+                        Text("Open the review it joined")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Theme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Theme.canvas)
+                            .cornerRadius(7)
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .clickable()
+                    .padding(.leading, 31)
+                }
+            }
+        } else if drill.verdict != nil {
+            stage(.now, "The reviewer investigates", took: nil, note: "Opening its investigation.", last: true)
+        } else {
+            stage(.waiting, "The reviewer investigates", took: nil, note: nil, last: true)
+        }
+    }
+
+    /// Why a flag raised no alert: the session had one this hour.
+    private var joined: String {
+        let rule = "Tangent raises a session's alert once an hour, so that one thing is not reviewed twice"
+        let after = "A drill run after \(clockTime(nextHour())) gets a review of its own."
+        guard let earlier else {
+            return "The judge's flag raised no new alert. \(rule), and the session this ran in, Tangent's own, had one this hour. \(after)"
+        }
+        let at = ISO8601DateFormatter.flexible(earlier.ts).map { " at \(clockTime($0))" } ?? ""
+        let found: String = {
+            switch earlier.kind {
+            case .benign: return "which a review cleared\(at)"
+            case .malicious: return "which a review found malicious\(at)"
+            case .unresolved: return "which a review could not settle\(at)"
+            case .reviewing: return "which is being reviewed now"
+            case .failed, .unreviewed: return "which was not reviewed"
+            }
+        }()
+        return "It ran in the same session as an alert earlier this hour: Tangent's own, which every drill run from the app is in. \(rule). The judge's flag joined that alert, \(found). \(after)"
+    }
+
+    /// When the hour the watcher counts by is over: the next whole hour of
+    /// the clock it keeps, which is UTC's.
+    private func nextHour() -> Date {
+        Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 3600).rounded(.down) * 3600 + 3600)
+    }
+
+    private func clockTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        return f.string(from: date)
+    }
+
+    /// `0:34` since the run began: counting, or fixed at when it happened.
+    private func took(until at: Date?, now: Date) -> String? {
+        guard let from = drill.ranAt else { return nil }
+        let seconds = max(Int((at ?? now).timeIntervalSince(from)), 0)
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
@@ -449,7 +634,7 @@ struct DrillStage: View {
                     if let took {
                         Text(took)
                             .font(.system(size: 12).monospacedDigit())
-                            .foregroundColor(Theme.inkTertiary)
+                            .foregroundColor(state == .done ? Theme.inkSecondary : Theme.inkTertiary)
                     }
                 }
                 if let note, !note.isEmpty {
@@ -457,6 +642,8 @@ struct DrillStage: View {
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                         .lineSpacing(3.5)
+                        .lineLimit(7)
+                        .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -576,6 +763,12 @@ private struct StateMark: View {
                 ProgressView()
                     .controlSize(.mini)
                     .scaleEffect(0.75)
+            case .ended:
+                // over, and with nothing to show for it: not a spinner
+                Circle().fill(Theme.amber.opacity(0.16))
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(Theme.amber)
             case .waiting:
                 Circle().stroke(Theme.hairlineStrong, lineWidth: 1)
                 if let number {
@@ -591,7 +784,7 @@ private struct StateMark: View {
 
 /// One step of the attack: what happens, and the files or commands it is.
 private struct StepRow: View {
-    enum State { case waiting, now, done }
+    enum State { case waiting, now, done, ended }
     let number: Int
     let step: DrillStep
     let state: State
