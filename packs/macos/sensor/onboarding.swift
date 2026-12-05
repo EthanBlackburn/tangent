@@ -287,10 +287,14 @@ struct OnboardingView: View {
         (drafts[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The one in use, where there is one; else the first that needs nothing.
+    /// The one in use, where there is one; else the first that needs nothing
+    /// and has something of its own on this Mac: the model here, or a
+    /// provider whose key is kept. One that is ready only for what it falls
+    /// back on is there to be picked, and is not picked for anybody: what
+    /// this Mac does is not sent to a provider nobody chose.
     private func pickFirst() {
         guard pickedChoice == nil else { return }
-        picked = (store.choices.first { $0.current } ?? store.choices.first { $0.ready })?.id
+        picked = (store.choices.first { $0.current } ?? store.choices.first { $0.ready && !$0.readyUnasked })?.id
     }
 
     private var model: some View {
@@ -828,6 +832,15 @@ private struct AppToDrag: NSViewRepresentable {
     }
 }
 
+extension ModelChoice {
+    /// Ready with nothing kept for it on this Mac: Bedrock, whose profile
+    /// is `default` where none is named, and which `tangent` therefore
+    /// calls ready on a Mac that has never heard of AWS.
+    var readyUnasked: Bool {
+        ready && !envVars.isEmpty && !envVars.contains { $0.isSet }
+    }
+}
+
 /// One way to judge this Mac, to be picked: and, picked, what it still
 /// needs typed.
 private struct ModelRow: View {
@@ -917,7 +930,14 @@ private struct ModelRow: View {
     /// more, or what stands in its way.
     @ViewBuilder
     private var said: some View {
-        if choice.ready {
+        if choice.readyUnasked {
+            // not "Ready": nothing here says the profile is there, or that
+            // its account is served these models
+            Text("Uses your AWS profile “default”")
+                .font(.system(size: 12))
+                .foregroundColor(Theme.inkTertiary)
+                .lineLimit(1)
+        } else if choice.ready {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11))
