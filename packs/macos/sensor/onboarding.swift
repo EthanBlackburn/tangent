@@ -26,28 +26,45 @@ enum OnboardingPage: String {
 /// Where it is kept that the first run is over, done or put off: it is shown once.
 private let onboardedKey = "onboarded"
 
+/// Where it is kept which page a first run is at, while one is under way.
+private let onboardingAtKey = "onboardingAt"
+
+/// Keeps the page a first run is at, or that none is under way. The app
+/// that shows a first run is not always the one that finishes it: as soon
+/// as Tangent's switch under Login Items is on, launchd starts a menu bar
+/// of its own and the one opened by hand gives way to it (menubar.swift's
+/// `giveWay`), in the middle of the page that asked for the switch.
+func rememberOnboarding(at page: OnboardingPage?) {
+    if let page {
+        UserDefaults.standard.set(page.rawValue, forKey: onboardingAtKey)
+    } else {
+        UserDefaults.standard.removeObject(forKey: onboardingAtKey)
+    }
+}
+
 extension TangentStore {
-    /// The page this Mac's first run opens at, as Tangent starts: the first,
-    /// where nobody has been chosen to judge and the first run has not been
-    /// seen. Read before `tangent status` has answered, so that the window
-    /// does not open as its own and then turn into this.
+    /// The page this Mac's first run opens at, as Tangent starts. The first
+    /// page, where nobody has been chosen to judge and the first run has
+    /// not been seen; the page it was at, where one was under way when
+    /// Tangent last ended. Read before `tangent status` has answered, so
+    /// that the window does not open as its own and then turn into this.
     func firstRunPageAtStart() -> OnboardingPage? {
         if let named = ProcessInfo.processInfo.environment["TANGENT_ONBOARDING"],
            let page = OnboardingPage(rawValue: named) {
             return page
         }
         guard !UserDefaults.standard.bool(forKey: onboardedKey) else { return nil }
-        return ServiceConfigStore.hasChoice(in: watchDir) ? nil : .welcome
+        // nobody chosen is the start of it, whatever page was kept: a page
+        // kept from a Tangent that was taken off this Mac since
+        guard ServiceConfigStore.hasChoice(in: watchDir) else { return .welcome }
+        return UserDefaults.standard.string(forKey: onboardingAtKey).flatMap(OnboardingPage.init(rawValue:))
     }
 
-    /// The page a first run that was left part way goes on from, once what
-    /// is still to do is known: a model was chosen, and macOS has not been
-    /// asked for the rest.
+    /// The first run's first page, for a Mac that turns out to have nobody
+    /// chosen once `tangent status` has answered, and has not seen it.
     func firstRunPageToResume() -> OnboardingPage? {
         guard onboarding == nil, !UserDefaults.standard.bool(forKey: onboardedKey) else { return nil }
-        if needsModel { return .welcome }
-        if !isAlive && (needsApproval || needsFda) { return .permissions }
-        return nil
+        return needsModel ? .welcome : nil
     }
 
     /// The first run is over: done, or put off. The window is its own again.
