@@ -1579,6 +1579,12 @@ struct AuthProblem {
             short = "Sign-in expired"
             title = "Your AWS sign-in has expired"
             aKeyMendsIt = false
+        } else if e.contains("being verified") {
+            // a new AWS account, which AWS serves nothing until it has
+            // looked at: it ends by itself, and the watch asks again
+            short = "Account pending"
+            title = "AWS is still verifying your account"
+            aKeyMendsIt = false
         } else if e.contains("payment_instrument") || e.contains("model access is denied")
             || e.contains("insufficient_quota") || e.contains("credit balance")
         {
