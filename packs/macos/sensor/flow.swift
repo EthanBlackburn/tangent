@@ -382,7 +382,7 @@ private struct FlowList: View {
                     ) { store.choose(session) }
                 }
                 ForEach(flow.entries(in: group).prefix(Self.shown)) { entry in
-                    row(dot: entry.kind.dotColor, name: entry.subject, note: entry.summary, time: clock(entry.ts)) {
+                    row(dot: entry.kind.dotColor, name: entry.title, note: entry.summary, time: clock(entry.ts)) {
                         store.open(entry)
                     }
                 }
