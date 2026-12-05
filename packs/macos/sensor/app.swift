@@ -203,6 +203,15 @@ struct FlaggedEntry: Identifiable, Equatable {
     /// The project of the drill it is of (`tangent simulate`), when it is
     /// of one: its owner's own doing, and not an alert to answer.
     var drill: String = ""
+    /// What that drill is: "a credential theft".
+    var drillOpens: String = ""
+
+    /// What it is called where it is listed and shown: a drill by what the
+    /// drill is, since the session it ran in is Tangent's own and named
+    /// for its launchd job; anything else by its program.
+    var title: String {
+        drillOpens.isEmpty ? subject : "Drill: " + drillOpens
+    }
 
     static func == (lhs: FlaggedEntry, rhs: FlaggedEntry) -> Bool {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.ts == rhs.ts && lhs.finding == rhs.finding
@@ -489,7 +498,7 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
     var ids = Set<String>()
     // a record that names a drill's project is that drill's
     let drills = drillProjects(in: dir)
-    let drill = { (line: Substring) in drills.last(where: { line.contains($0) }) ?? "" }
+    let drill = { (line: Substring) in drills.last(where: { line.contains($0.project) }) }
 
     let reviewsPath = (dir as NSString).appendingPathComponent("reviews.ndjson")
     if let text = try? String(contentsOfFile: reviewsPath, encoding: .utf8) {
@@ -577,7 +586,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackFile: feedbackFile,
                 feedbackLineJSON: feedbackLineJSON,
                 steps: reviewSteps(record: obj),
-                drill: drill(raw)
+                drill: drill(raw)?.project ?? "",
+                drillOpens: drill(raw)?.opens ?? ""
             ))
         }
     }
@@ -657,7 +667,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackFile: nil,
                 feedbackLineJSON: nil,
                 steps: dropped ? [] : (live["\(sid)|\(window)"] ?? []),
-                drill: drill(raw)
+                drill: drill(raw)?.project ?? "",
+                drillOpens: drill(raw)?.opens ?? ""
             ))
             if pending.count >= 15 { break }
         }
@@ -710,7 +721,10 @@ final class TangentStore: ObservableObject {
     /// As many are kept as could still be in the list.
     private static let seenErrorsKept = 500
     @Published var events: [FlaggedEntry] = [] {
-        didSet { drill.saw(events) }
+        didSet {
+            drill.saw(events)
+            showFollowedDrill()
+        }
     }
     /// What this Mac has been doing, and the drill being run, if one is.
     let report: ReportModel
@@ -733,6 +747,11 @@ final class TangentStore: ObservableObject {
     @Published private(set) var selectedUnderway: UnderwaySession?
     /// The judged session that is open, from a list under the flow.
     @Published private(set) var selectedJudged: JudgedSession?
+    /// Whether Activity shows the drill that was just agreed to, in the
+    /// place of an entry (`DrillStage`): from the agreeing until the judge
+    /// flags it, when its entry is chosen as any other is, or until
+    /// something else is chosen.
+    @Published private(set) var followsDrill = false
     @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
@@ -822,6 +841,7 @@ final class TangentStore: ObservableObject {
         guard !q.isEmpty else { return events }
         return events.filter {
             $0.subject.lowercased().contains(q)
+                || $0.title.lowercased().contains(q)
                 || $0.who.lowercased().contains(q)
                 || $0.finding.lowercased().contains(q)
                 || $0.check.lowercased().contains(q)
@@ -862,8 +882,29 @@ final class TangentStore: ObservableObject {
         return nil
     }
 
+    /// A drill was agreed to: Activity shows it, and nothing else is chosen.
+    /// Nobody waits on a spinner for the minute a drill takes: its page
+    /// shows each step as it runs, and gives way to its entry, with the
+    /// review as it happens, as soon as there is one.
+    func followDrill() {
+        showOverview()
+        selectedTab = .activity
+        followsDrill = true
+    }
+
+    /// The followed drill's entry is chosen once the judge has flagged it,
+    /// each time what was flagged is read.
+    private func showFollowedDrill() {
+        guard followsDrill, let entry = drill.entry else { return }
+        followsDrill = false
+        // its review is listed under Done, which is folded away
+        folded.remove(.done)
+        choose(entry)
+    }
+
     /// Back to the run as a whole: nothing is chosen.
     func showOverview() {
+        followsDrill = false
         selectedEventId = nil
         selectedSessionKey = nil
         selectedUnderway = nil
@@ -873,6 +914,7 @@ final class TangentStore: ObservableObject {
 
     /// Opens a session the judge has read.
     func choose(_ session: JudgedSession) {
+        followsDrill = false
         selectedUnderway = nil
         selectedJudged = session
     }
@@ -893,6 +935,7 @@ final class TangentStore: ObservableObject {
     /// list is read again, is not.
     func open(_ entry: FlaggedEntry) {
         if section(of: entry) == .errored { see(entry) }
+        followsDrill = false
         selectedUnderway = nil
         selectedJudged = nil
         choose(entry)
@@ -900,6 +943,7 @@ final class TangentStore: ObservableObject {
 
     /// Opens a session that is not judged yet.
     func choose(_ session: UnderwaySession) {
+        followsDrill = false
         selectedJudged = nil
         selectedUnderway = session
     }
@@ -932,6 +976,7 @@ final class TangentStore: ObservableObject {
     }
 
     func selectAlert(matchingSubjectOrTs ts: String, subject: String) {
+        followsDrill = false
         selectedUnderway = nil
         selectedJudged = nil
         selectedTab = .activity
@@ -1006,9 +1051,16 @@ final class TangentStore: ObservableObject {
 
 // MARK: Root Shell (Frameless Unified Titlebar + Vibrancy Sidebar + Calm Reading Canvas)
 
+/// How tall the window's content is, for a sheet that fits itself to it.
+private struct WindowHeight: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct TangentAppView: View {
     @ObservedObject var store: TangentStore
     @ObservedObject var drill: Drill
+    @State private var height: CGFloat = 680
 
     init(store: TangentStore) {
         self.store = store
@@ -1025,11 +1077,15 @@ struct TangentAppView: View {
         }
         .frame(minWidth: 820, minHeight: 540)
         .ignoresSafeArea(.container, edges: .top)
+        .background(GeometryReader { room in
+            Color.clear.preference(key: WindowHeight.self, value: room.size.height)
+        })
+        .onPreferenceChange(WindowHeight.self) { height = $0 }
         .sheet(item: $store.keySheetChoice) { choice in
             KeyEditorSheet(store: store, choice: choice)
         }
         .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
-            DrillSheet(store: store, drill: drill)
+            DrillSheet(store: store, drill: drill, room: height)
         }
     }
 
@@ -1544,7 +1600,7 @@ private struct SidebarActivityRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.subject)
+                    Text(entry.title)
                         .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundColor(Theme.ink)
                         .lineLimit(1)
@@ -1782,7 +1838,9 @@ private struct ActivityDetailStage: View {
     @ObservedObject var store: TangentStore
 
     var body: some View {
-        if let session = store.selectedUnderway {
+        if store.followsDrill {
+            DrillStage(store: store, drill: store.drill)
+        } else if let session = store.selectedUnderway {
             SessionStage(store: store, model: store.session, chosen: session)
         } else if let session = store.selectedJudged {
             JudgedStage(store: store, session: session)
@@ -1824,6 +1882,23 @@ private struct IncidentBriefView: View {
                         .background(entry.kind.dotColor.opacity(entry.kind == .benign ? 0.10 : 0.14))
                         .clipShape(Capsule())
 
+                        // a drill's is its owner's own doing, and says so
+                        if !entry.drill.isEmpty {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bolt.shield.fill")
+                                    .font(.system(size: 10.5))
+                                Text("Drill")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor(Theme.inkSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Theme.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+                            .help("A drill you ran from Tangent: the attack was real, in a project made for it.")
+                        }
+
                         Text(formatExactTime(entry.ts))
                             .font(.system(size: 12).monospacedDigit())
                             .foregroundColor(Theme.inkTertiary)
@@ -1851,7 +1926,7 @@ private struct IncidentBriefView: View {
                     }
 
                     // Editorial headline
-                    Text(entry.subject)
+                    Text(entry.title)
                         .font(.system(size: 24, weight: .semibold))
                         .tracking(-0.4)
                         .foregroundColor(Theme.ink)
@@ -2058,7 +2133,7 @@ private struct IncidentBriefView: View {
 
     private func copyReport() {
         var lines = [
-            "[\(entry.kind.label)] \(entry.subject) (\(entry.ts))",
+            "[\(entry.kind.label)] \(entry.title) (\(entry.ts))",
             "Path: \(entry.who)",
             "",
             "What happened: \(entry.finding)",
