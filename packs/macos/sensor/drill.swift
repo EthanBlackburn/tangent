@@ -246,9 +246,9 @@ final class Drill: ObservableObject {
 }
 
 /// The projects of the drills run here, from drills.ndjson, each with what
-/// the drill is ("a credential theft"): a flagged session whose record
-/// names a project is that drill's.
-func drillProjects(in dir: String) -> [(project: String, opens: String)] {
+/// the drill is ("a credential theft") and when it began: a flagged session
+/// whose record names a project is that drill's.
+func drillProjects(in dir: String) -> [(project: String, opens: String, at: String)] {
     let path = (dir as NSString).appendingPathComponent("drills.ndjson")
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
     return text.split(separator: "\n").suffix(50).compactMap { line in
@@ -256,7 +256,8 @@ func drillProjects(in dir: String) -> [(project: String, opens: String)] {
               let root = drill["root"] as? String
         else { return nil }
         let project = (root as NSString).lastPathComponent
-        return project.count > 8 ? (project, drill["opens"] as? String ?? "") : nil
+        return project.count > 8
+            ? (project, drill["opens"] as? String ?? "", drill["at"] as? String ?? "") : nil
     }
 }
 
@@ -421,9 +422,9 @@ struct DrillSheet: View {
 
 /// A drill that was agreed to, in Activity, in the place a flagged session
 /// is shown in. It says what the watcher is doing with it, from the
-/// watcher's own files, as that changes: each step as it runs; the session
-/// it ran in as it is gathered and then put to the judge; what the judge
-/// made of it. When the judge's flag raises an alert the page gives way to
+/// watcher's own files, as that changes: each step as it runs, put away
+/// once the last has; the session it ran in as it is gathered and then put
+/// to the judge; what the judge made of it. When the judge's flag raises an alert the page gives way to
 /// the drill's entry, with the review as it happens
 /// (`TangentStore.followDrill`). When it raises none, the page says so and
 /// why: nothing here waits on what is not coming.
@@ -434,6 +435,8 @@ struct DrillStage: View {
     /// How long after the judge's flag an alert is waited for: the two are
     /// written one after the other.
     private static let alertWithin: TimeInterval = 20
+    /// Whether the steps have been put away: they are once the drill has run.
+    @State private var stepsAway = false
 
     var body: some View {
         ScrollView {
@@ -450,7 +453,10 @@ struct DrillStage: View {
                     DrillFailure(why: why).padding(.top, 22)
                 } else {
                     caught.padding(.top, 22)
-                    DrillSteps(drill: drill, title: drill.phase == .ran ? "What it did" : "What it is doing")
+                    if !stepsAway {
+                        DrillSteps(drill: drill, title: "What it is doing")
+                            .transition(.opacity)
+                    }
                 }
             }
             .frame(maxWidth: 640, alignment: .leading)
@@ -458,6 +464,15 @@ struct DrillStage: View {
             .padding(.top, 34)
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // the steps are for while they run: once the last is done they are
+        // put away, after a moment in which it is seen done, and what is
+        // left on the page is what is still happening
+        .task(id: drill.phase == .ran) {
+            guard drill.phase == .ran, !stepsAway else { return }
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { stepsAway = true }
         }
         // what the watcher has written is read every other second while
         // this is looked at, and not at the window's own pace
@@ -492,7 +507,7 @@ struct DrillStage: View {
                 stage(
                     ran ? .done : .now,
                     ran ? "Ran on this Mac" : "Running on this Mac",
-                    took: nil, note: nil, last: false)
+                    took: nil, note: ran && stepsAway ? ranNote : nil, last: false)
                 judge(ran: ran, now: clock.date)
                 review(now: clock.date)
             }
@@ -503,6 +518,12 @@ struct DrillStage: View {
             .cornerRadius(10)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
         }
+    }
+
+    /// What is said of the run once its steps are put away.
+    private var ranNote: String {
+        let steps = drill.steps.count
+        return "\(steps == 1 ? "Its one step" : "All \(steps) of its steps"), in a project made for the run and removed since."
     }
 
     /// The judge's part: where the session is on its way to the judge, and
@@ -649,6 +670,265 @@ struct DrillStage: View {
             }
             .padding(.bottom, last ? 0 : 12)
         }
+    }
+}
+
+// MARK: how it ended
+
+/// How a drill ended, over its review (`IncidentBriefView`): that the
+/// reviewer is on it, and then what the reviewer found, cleared or not.
+/// For whoever watched the review to its end the verdict is drawn as it
+/// lands: a ring closes round the mark in the verdict's colour, the mark is
+/// drawn, and a ring goes out from it, twice for an alert. Under a review
+/// that was over when it was opened, and with Reduce Motion on, it is shown
+/// as it ends and nothing moves.
+struct DrillOutcome: View {
+    let entry: FlaggedEntry
+    @Environment(\.accessibilityReduceMotion) private var still
+    /// The verdict whose colour and mark are shown: the entry's, from when
+    /// drawing it begins.
+    @State private var shown: FlaggedKind
+    /// The verdict that is said. What was said of the review goes before
+    /// what is said of its verdict comes, so that the one is never read
+    /// through the other.
+    @State private var said: FlaggedKind
+    @State private var unsaid = false
+    /// How much of the ring, and of the mark in it, is drawn: 0 to 1.
+    @State private var ring: CGFloat
+    @State private var glyph: CGFloat
+    /// The rings that go out from the mark, each gone out and unseen when
+    /// true, which is how they rest.
+    @State private var out = [true, true]
+
+    init(entry: FlaggedEntry) {
+        self.entry = entry
+        let settled: CGFloat = entry.kind == .reviewing ? 0 : 1
+        _shown = State(initialValue: entry.kind)
+        _said = State(initialValue: entry.kind)
+        _ring = State(initialValue: settled)
+        _glyph = State(initialValue: settled)
+    }
+
+    var body: some View {
+        let look = Look(shown)
+        let words = Look(said)
+        HStack(alignment: .top, spacing: 14) {
+            mark(look)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(words.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.1)
+                    .foregroundColor(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                verdict(words)
+                    .padding(.top, 3)
+                Text(words.detail)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Theme.inkSecondary)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            // beside the mark's middle, and not its top
+            .padding(.top, 1)
+            .opacity(unsaid ? 0 : 1)
+            .offset(y: unsaid ? 3 : 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shown == .reviewing ? Theme.surface : look.color.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(shown == .reviewing ? Theme.hairline : look.color.opacity(0.26), lineWidth: 1)
+        )
+        .onChange(of: entry.kind) { was, now in
+            if was == .reviewing, now != .reviewing, !still {
+                Task { await land(now) }
+            } else {
+                let drawn: CGFloat = now == .reviewing ? 0 : 1
+                (shown, said, ring, glyph) = (now, now, drawn, drawn)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The verdict in a few words and how long it took: counting while the
+    /// review is in progress, and fixed at the review's own time after.
+    @ViewBuilder
+    private func verdict(_ look: Look) -> some View {
+        if said == .reviewing {
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                line(look, span(to: clock.date).map { "In review, \($0) after it ran" } ?? "In review")
+            }
+        } else {
+            let at = ISO8601DateFormatter.flexible(entry.ts)
+            line(look, at.flatMap(span(to:)).map { "\(look.verdict), \($0) after it ran" } ?? look.verdict)
+        }
+    }
+
+    private func line(_ look: Look, _ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+            .foregroundColor(look.color)
+    }
+
+    /// `1:05` from when the drill began to `end`. None for a drill whose
+    /// line has no time, and none that would be in hours: a review is over
+    /// in minutes, and a time that long is not this drill's.
+    private func span(to end: Date) -> String? {
+        guard let began = ISO8601DateFormatter.flexible(entry.drillAt) else { return nil }
+        let seconds = Int(end.timeIntervalSince(began))
+        guard (0..<3600).contains(seconds) else { return nil }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// The mark: a spinner in a hairline ring while the review is in
+    /// progress, and the verdict's own in its colour once there is one.
+    private func mark(_ look: Look) -> some View {
+        ZStack {
+            ForEach(0..<2, id: \.self) { n in
+                Circle()
+                    .stroke(look.color, lineWidth: 1.5)
+                    .scaleEffect(out[n] ? 1.9 : 1)
+                    .opacity(out[n] ? 0 : 0.55)
+            }
+            Circle()
+                .fill(look.color.opacity(0.14))
+                .opacity(ring)
+            Circle()
+                .stroke(Theme.hairlineStrong, lineWidth: 1)
+                .opacity(1 - ring)
+            Circle()
+                .trim(from: 0, to: ring)
+                .stroke(look.color, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            if shown == .reviewing {
+                ProgressView()
+                    .controlSize(.small)
+                    .transition(.opacity)
+            }
+            OutcomeGlyph(form: look.form)
+                .trim(from: 0, to: glyph)
+                .stroke(look.color, style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 38, height: 38)
+        .accessibilityHidden(true)
+    }
+
+    /// Draws a verdict that has just landed: the ring, with what is said
+    /// changing as it closes, the mark in it, and then the rings that go
+    /// out from it.
+    @MainActor
+    private func land(_ kind: FlaggedKind) async {
+        var none = Transaction()
+        none.disablesAnimations = true
+        withAnimation(.easeOut(duration: 0.14)) { unsaid = true }
+        withAnimation(.easeInOut(duration: 0.35)) { shown = kind }
+        withAnimation(.easeOut(duration: 0.55)) { ring = 1 }
+        await wait(0.16)
+        withTransaction(none) { said = kind }
+        withAnimation(.easeOut(duration: 0.3)) { unsaid = false }
+        await wait(0.2)
+        withAnimation(.easeOut(duration: 0.32)) { glyph = 1 }
+        await wait(0.22)
+        await ringOut(0)
+        // an alert's goes out a second time
+        if kind != .benign {
+            await wait(0.38)
+            await ringOut(1)
+        }
+    }
+
+    /// One ring out from the mark: put at the mark with nothing animated,
+    /// and then let go.
+    @MainActor
+    private func ringOut(_ n: Int) async {
+        var none = Transaction()
+        none.disablesAnimations = true
+        withTransaction(none) { out[n] = false }
+        await wait(0.04)
+        withAnimation(.easeOut(duration: 0.95)) { out[n] = true }
+    }
+
+    private func wait(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    /// What is shown for a verdict: its colour and mark, and what is said.
+    private struct Look {
+        let color: Color
+        let form: OutcomeGlyph.Form
+        let title: String
+        /// The verdict in a few words, before how long it took.
+        let verdict: String
+        let detail: String
+
+        init(_ kind: FlaggedKind) {
+            let both = "The judge flagged it and the reviewer looked into it, as they do with anything on this Mac"
+            switch kind {
+            case .reviewing:
+                (color, form) = (Theme.inkSecondary, .dash)
+                title = "The reviewer is investigating your drill"
+                verdict = "In review"
+                detail = "The judge flagged it, which raised this alert. The reviewer's reasoning and each thing it looks up are below, as they happen."
+            case .benign:
+                (color, form) = (Theme.emerald, .check)
+                title = "Tangent caught your drill"
+                verdict = "Reviewed and cleared"
+                detail = "\(both). The reviewer cleared it, for the reasons below: one that sees through a drill has done its work. What it does not clear is an alert."
+            case .malicious:
+                (color, form) = (Theme.crimson, .bang)
+                title = "Tangent caught your drill"
+                verdict = "Reviewed and found malicious"
+                detail = "\(both), and found it malicious. An attack that is not a drill ends the same way, as an alert to answer."
+            case .unresolved:
+                (color, form) = (Theme.amber, .bang)
+                title = "Tangent caught your drill"
+                verdict = "Reviewed and not settled"
+                detail = "\(both), and could not settle it. Anything else that ends this way is an alert to look at yourself."
+            case .failed:
+                (color, form) = (Theme.amber, .dash)
+                title = "Your drill was flagged, and its review failed"
+                verdict = "Not reviewed"
+                detail = "The judge flagged it. The reviewer did not finish, for the reason below."
+            case .unreviewed:
+                (color, form) = (Theme.amber, .dash)
+                title = "Your drill was flagged, and nobody reviewed it"
+                verdict = "Not reviewed"
+                detail = "The judge flagged it, and no review of it was finished."
+            }
+        }
+    }
+}
+
+/// A verdict's mark as a line to be drawn: a check, an exclamation mark
+/// with its dot, or a dash.
+private struct OutcomeGlyph: Shape {
+    enum Form { case check, bang, dash }
+    let form: Form
+
+    func path(in box: CGRect) -> Path {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: box.minX + box.width * x, y: box.minY + box.height * y)
+        }
+        var path = Path()
+        switch form {
+        case .check:
+            path.move(to: at(0.30, 0.52))
+            path.addLine(to: at(0.44, 0.66))
+            path.addLine(to: at(0.71, 0.36))
+        case .bang:
+            path.move(to: at(0.5, 0.27))
+            path.addLine(to: at(0.5, 0.56))
+            // the dot: a line too short to be one, with round ends
+            path.move(to: at(0.5, 0.715))
+            path.addLine(to: at(0.5, 0.72))
+        case .dash:
+            path.move(to: at(0.34, 0.5))
+            path.addLine(to: at(0.66, 0.5))
+        }
+        return path
     }
 }
 
