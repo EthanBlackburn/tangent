@@ -293,7 +293,8 @@ struct Touched {
     group: Group,
     read: BTreeMap<String, Seen>,
     written: BTreeMap<String, Seen>,
-    files: BTreeMap<String, u64>,
+    /// Each of its files: how often read, and how often written.
+    files: BTreeMap<String, (u64, u64)>,
 }
 
 /// What is counted of the one program `--program` names, beside its
@@ -320,6 +321,161 @@ pub struct Tally {
     records: u64,
     since: Option<String>,
     jewels: BTreeMap<&'static str, Touched>,
+}
+
+/// How many of a file's times are kept to be shown: the latest.
+const TIMES_KEPT: usize = 500;
+
+/// One time a file was touched: when, how, and the process that did it with
+/// everything above it.
+#[derive(Debug, PartialEq)]
+pub struct Access {
+    pub ts: String,
+    /// `read` or `written`.
+    pub what: &'static str,
+    /// The process that did it, and then each program above it as far as
+    /// the record goes: the name a person gives it, and where it is.
+    pub chain: Vec<(String, String)>,
+    /// What the process was run with, where its record says.
+    pub command: Option<String>,
+    pub pid: Option<u64>,
+}
+
+/// Every time one program touched one file, itself or through what it ran:
+/// `--program` with `--file`. A program's own report says how often; this
+/// is each of those, the latest first, for the one that is being asked
+/// about, and under each the programs between it and the one that did it.
+pub struct Times {
+    program: String,
+    file: String,
+    since: Option<String>,
+    /// How many there were: more than are kept, in a long range.
+    pub total: u64,
+    pub accesses: Vec<Access>,
+}
+
+impl Times {
+    /// The times `program` touched `file`, a jewel's file as a program's
+    /// own report names it: `~` its home.
+    pub fn of(program: &str, file: &str) -> Self {
+        Self {
+            program: program.to_string(),
+            file: file.to_string(),
+            since: None,
+            total: 0,
+            accesses: Vec::new(),
+        }
+    }
+
+    /// Counts one record of the lake, by the rule a report counts it by.
+    pub fn add(&mut self, record: &Value) {
+        let event = record["event"].as_str().unwrap_or_default();
+        if matches!(event, "" | "monitor" | "prompt") {
+            return;
+        }
+        let ts = record["ts"].as_str().unwrap_or_default();
+        if self.since.as_deref().is_none_or(|first| second(ts) < first) {
+            self.since = Some(second(ts).to_string());
+        }
+        if !chain(record).contains(&self.program) {
+            return;
+        }
+        let file = record["file"].as_str().unwrap_or_default();
+        if paths::jewel(file).filter(|(_, g)| kind(*g).is_some()).is_none() {
+            return;
+        }
+        let named = paths::home(file).map_or_else(|| file.to_string(), |(_, tilde)| tilde);
+        let written = changes(record);
+        if named != self.file || (!written && event != "open") {
+            return;
+        }
+        self.total += 1;
+        let process = &record["process"];
+        let above = record["lineage"].as_array().into_iter().flatten();
+        self.accesses.push(Access {
+            ts: ts.to_string(),
+            what: if written { "written" } else { "read" },
+            chain: std::iter::once(process["path"].as_str().unwrap_or_default())
+                .chain(above.filter_map(Value::as_str))
+                .map(|path| {
+                    let at = paths::home(path).map_or_else(|| path.to_string(), |(_, tilde)| tilde);
+                    (program(path), at)
+                })
+                .collect(),
+            command: process["command"].as_str().filter(|c| !c.is_empty()).map(str::to_string),
+            pid: process["pid"].as_u64(),
+        });
+    }
+
+    /// The latest first, and of a great many the latest [`TIMES_KEPT`].
+    pub fn latest(mut self) -> Self {
+        self.accesses.sort_by(|a, b| b.ts.cmp(&a.ts));
+        self.accesses.truncate(TIMES_KEPT);
+        self
+    }
+
+    /// For a program to read: the app shows a file's times from this, and
+    /// the tree under one of them from its `chain`.
+    pub fn to_json(&self) -> Value {
+        let times: Vec<Value> = self
+            .accesses
+            .iter()
+            .map(|a| {
+                let chain: Vec<Value> = a
+                    .chain
+                    .iter()
+                    .map(|(name, path)| json!({ "name": name, "path": path }))
+                    .collect();
+                json!({
+                    "ts": a.ts, "what": a.what, "by": a.chain.first().map(|(name, _)| name),
+                    "command": a.command, "pid": a.pid, "chain": chain,
+                })
+            })
+            .collect();
+        json!({
+            "program": self.program, "file": self.file, "since": self.since.as_ref().map(|s| format!("{s}Z")),
+            "total": self.total, "times": times,
+        })
+    }
+
+    /// As the terminal has it: a line a time, with the programs from the
+    /// one asked about down to the one that did it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        if self.total == 0 {
+            let _ = writeln!(out, "Nothing is recorded of {} touching {} in this range.", self.program, self.file);
+            return out;
+        }
+        let _ = writeln!(
+            out,
+            "{} touched {} {}, itself or through what it ran. The latest first:\n",
+            self.program,
+            self.file,
+            count(self.total, "time"),
+        );
+        for access in &self.accesses {
+            // from the program down: what it ran, and what that ran
+            let mut down: Vec<&str> = Vec::new();
+            for (name, _) in &access.chain {
+                down.push(name);
+                if *name == self.program {
+                    break;
+                }
+            }
+            down.reverse();
+            let _ = writeln!(
+                out,
+                "  {}  {:<8} {}",
+                second(&access.ts).replace('T', " "),
+                access.what,
+                down.join(" > "),
+            );
+        }
+        if self.total as usize > self.accesses.len() {
+            let _ = writeln!(out, "\n  and {} before those.", grouped(self.total - self.accesses.len() as u64));
+        }
+        out
+    }
 }
 
 /// The rows of a ranking, the most often first.
@@ -393,7 +549,11 @@ impl Tally {
         });
         // a path as a person names it: their home is `~`, as the pack has it
         let named = paths::home(file).map_or_else(|| file.to_string(), |(_, tilde)| tilde);
-        *jewel.files.entry(named).or_default() += 1;
+        let times = jewel.files.entry(named).or_default();
+        match written {
+            true => times.1 += 1,
+            false => times.0 += 1,
+        }
         let seen = match written {
             true => jewel.written.entry(name.clone()),
             false => jewel.read.entry(name.clone()),
@@ -460,10 +620,15 @@ impl Tally {
                     name,
                     read: programs(&t.read),
                     written: programs(&t.written),
-                    files: ranked(t.files.iter().map(|(file, count)| Row {
+                    files: ranked(t.files.iter().map(|(file, (read, written))| Row {
                         name: file.clone(),
-                        detail: String::new(),
-                        count: *count,
+                        detail: match (*read > 0, *written > 0) {
+                            (true, true) => "read and written",
+                            (false, true) => "written",
+                            _ => "read",
+                        }
+                        .to_string(),
+                        count: read + written,
                     })),
                 })
             })
@@ -726,8 +891,8 @@ pub async fn tally(lake: &Path, from: &str, mut tally: Tally) -> Result<Tally> {
     Ok(tally)
 }
 
-/// `tangent report [--last SPAN] [--program NAME] [--json]`.
-pub async fn run(last: &str, program: Option<&str>, json: bool) -> Result<()> {
+/// `tangent report [--last SPAN] [--program NAME [--file PATH]] [--json]`.
+pub async fn run(last: &str, program: Option<&str>, file: Option<&str>, json: bool) -> Result<()> {
     let span = tangent_runtime::sources::poll::duration_ms(last)
         .filter(|ms| *ms > 0 && last.ends_with(|c: char| c.is_ascii_lowercase()))
         .with_context(|| format!("--last {last:?}: want a span with its unit (1h, 1d, 7d)"))?;
@@ -735,6 +900,16 @@ pub async fn run(last: &str, program: Option<&str>, json: bool) -> Result<()> {
     let to = crate::status::format_rfc3339(now);
     let from = crate::status::format_rfc3339(now.saturating_sub(span as u64 / 1000));
     let lake = crate::watch::data_dir("mac")?.join("lake");
+    if let (Some(program), Some(file)) = (program, file) {
+        let mut times = Times::of(program, file);
+        records(&lake, &from, "", |_| true, |record| times.add(&record)).await?;
+        let times = times.latest();
+        match json {
+            true => println!("{}", times.to_json()),
+            false => print!("{}", times.text()),
+        }
+        return Ok(());
+    }
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     let counted = tally(&lake, &from, Tally::of(program)).await?;
     let report = counted.report(&from, &to, &home);
@@ -915,14 +1090,14 @@ mod tests {
         assert_eq!(
             ssh.files,
             [
-                row("~/.ssh/id_ed25519", "", 1),
-                row("~/.ssh/known_hosts", "", 1)
+                row("~/.ssh/id_ed25519", "read", 1),
+                row("~/.ssh/known_hosts", "read", 1)
             ],
             "the files the name stands for"
         );
         assert_eq!(
             keys.files,
-            [row("~/Library/Keychains/login.keychain-db", "", 7)]
+            [row("~/Library/Keychains/login.keychain-db", "read and written", 7)]
         );
         assert!(ssh.written.is_empty());
         let memory = jewel(&report.jewels, "Agent instructions");
@@ -1083,6 +1258,70 @@ mod tests {
         none.add(&exec("/usr/bin/git", &shell));
         let none = none.report(NOW, NOW, Path::new(NOWHERE));
         assert!(none.jewels.is_empty() && none.program.unwrap().1.is_empty());
+    }
+
+    /// One file's times in one program's report: each time the program or
+    /// something under it touched that file, the latest first, with the
+    /// process that did it and what was above it. Another file's, another
+    /// program's and what is no jewel are not among them.
+    #[test]
+    fn a_files_times_are_each_time_the_program_touched_it() {
+        let key = "/Users/ana/.ssh/id_ed25519";
+        let at = |ts: &str, mut record: Value| {
+            record["ts"] = json!(ts);
+            record
+        };
+        let mut times = Times::of("claude", "~/.ssh/id_ed25519");
+        let mut ssh = open("/usr/bin/ssh", true, key, &["/usr/bin/git", "/bin/zsh", CLAUDE, GHOSTTY, LAUNCHD]);
+        ssh["process"]["command"] = json!("-T git@github.com");
+        ssh["process"]["pid"] = json!(4242);
+        times.add(&at("2026-11-30T15:00:01Z", ssh));
+        times.add(&at("2026-11-30T15:00:03Z", touch("rename", "", CLAUDE, false, key, &["/bin/zsh", GHOSTTY])));
+        times.add(&at("2026-11-30T15:00:02Z", open("/bin/cat", true, key, &["/bin/zsh", CLAUDE, GHOSTTY])));
+        // another file, somebody else's doing, and a file that is no jewel
+        times.add(&open("/usr/bin/ssh", true, "/Users/ana/.ssh/known_hosts", &[CLAUDE]));
+        times.add(&open("/bin/cat", true, key, &["/bin/zsh", GHOSTTY]));
+        times.add(&open("/bin/cat", true, "/Users/ana/notes.txt", &[CLAUDE]));
+        // a file only closed, unchanged, was not touched
+        times.add(&touch("close", "", CLAUDE, false, key, &[GHOSTTY]));
+        let times = times.latest();
+        assert_eq!(times.total, 3);
+        let said: Vec<(&str, &str, &str)> = times
+            .accesses
+            .iter()
+            .map(|a| (second(&a.ts), a.what, a.chain[0].0.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("2026-11-30T15:00:03", "written", "claude"),
+                ("2026-11-30T15:00:02", "read", "cat"),
+                ("2026-11-30T15:00:01", "read", "ssh"),
+            ]
+        );
+        let json = times.to_json();
+        assert_eq!(json["total"], 3);
+        assert_eq!(json["times"][2]["by"], "ssh");
+        assert_eq!(json["times"][2]["command"], "-T git@github.com");
+        assert_eq!(json["times"][2]["pid"], 4242);
+        let chain: Vec<&str> = json["times"][2]["chain"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(chain, ["ssh", "git", "zsh", "claude", "Ghostty", "launchd"]);
+        assert_eq!(json["times"][2]["chain"][0]["path"], "/usr/bin/ssh");
+        let text = times.text();
+        assert!(
+            text.starts_with("claude touched ~/.ssh/id_ed25519 3 times, itself or through what it ran."),
+            "{text}"
+        );
+        assert!(text.contains("  2026-11-30 15:00:01  read     claude > zsh > git > ssh\n"), "{text}");
+        assert!(text.contains("  2026-11-30 15:00:03  written  claude\n"), "{text}");
+
+        let none = Times::of("claude", "~/.aws/credentials").latest();
+        assert_eq!(none.text(), "Nothing is recorded of claude touching ~/.aws/credentials in this range.\n");
     }
 
     /// A jewel that is kept on this Mac and that nothing touched is named

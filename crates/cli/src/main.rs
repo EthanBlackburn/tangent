@@ -347,6 +347,11 @@ enum Commands {
         /// connected to and what it ran
         #[arg(long, value_name = "NAME")]
         program: Option<String>,
+        /// With --program, one file of its report (~/.ssh/id_ed25519): each
+        /// time the program touched it, itself or through what it ran, the
+        /// latest first, with the programs between it and the one that did
+        #[arg(long, value_name = "PATH", requires = "program")]
+        file: Option<String>,
         /// Print the report as one JSON object, for a program to read
         #[arg(long)]
         json: bool,
@@ -649,8 +654,9 @@ async fn main() -> Result<()> {
         Commands::Report {
             last,
             program,
+            file,
             json,
-        } => report::run(&last, program.as_deref(), json).await?,
+        } => report::run(&last, program.as_deref(), file.as_deref(), json).await?,
 
         Commands::Simulate { attack, json } => simulate::run(attack, json)?,
 
