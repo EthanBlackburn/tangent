@@ -205,6 +205,8 @@ struct FlaggedEntry: Identifiable, Equatable {
     var drill: String = ""
     /// What that drill is: "a credential theft".
     var drillOpens: String = ""
+    /// When that drill began, as its line has it.
+    var drillAt: String = ""
 
     /// What it is called where it is listed and shown: a drill by what the
     /// drill is, since the session it ran in is Tangent's own and named
@@ -587,7 +589,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackLineJSON: feedbackLineJSON,
                 steps: reviewSteps(record: obj),
                 drill: drill(raw)?.project ?? "",
-                drillOpens: drill(raw)?.opens ?? ""
+                drillOpens: drill(raw)?.opens ?? "",
+                drillAt: drill(raw)?.at ?? ""
             ))
         }
     }
@@ -668,7 +671,8 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 feedbackLineJSON: nil,
                 steps: dropped ? [] : (live["\(sid)|\(window)"] ?? []),
                 drill: drill(raw)?.project ?? "",
-                drillOpens: drill(raw)?.opens ?? ""
+                drillOpens: drill(raw)?.opens ?? "",
+                drillAt: drill(raw)?.at ?? ""
             ))
             if pending.count >= 15 { break }
         }
@@ -1938,29 +1942,40 @@ private struct IncidentBriefView: View {
                         .textSelection(.enabled)
                         .padding(.top, 16)
 
-                    // Executable / actor path + session id
-                    HStack(spacing: 8) {
-                        Text(entry.who)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(Theme.inkSecondary)
-                            .textSelection(.enabled)
-                            .lineLimit(2)
-                        if !entry.sessionId.isEmpty {
-                            Text("#\(entry.sessionId)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundColor(Theme.inkTertiary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Theme.surface)
-                                .cornerRadius(4)
+                    if entry.drill.isEmpty {
+                        // Executable / actor path + session id
+                        HStack(spacing: 8) {
+                            Text(entry.who)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(Theme.inkSecondary)
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                            if !entry.sessionId.isEmpty {
+                                Text("#\(entry.sessionId)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundColor(Theme.inkTertiary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.surface)
+                                    .cornerRadius(4)
+                            }
                         }
-                    }
-                    .padding(.top, 6)
+                        .padding(.top, 6)
 
-                    Rectangle()
-                        .fill(Theme.hairline)
-                        .frame(height: 1)
-                        .padding(.vertical, 22)
+                        Rectangle()
+                            .fill(Theme.hairline)
+                            .frame(height: 1)
+                            .padding(.vertical, 22)
+                    } else {
+                        // A drill's is not a program to look at: the session
+                        // it ran in is Tangent's own. What is under its name
+                        // is how it ended, drawn as that happens for whoever
+                        // watched the review to it.
+                        DrillOutcome(entry: entry)
+                            .id(entry.sessionKey)
+                            .padding(.top, 18)
+                            .padding(.bottom, 22)
+                    }
 
                     // Finding — clean open editorial prose with inline monospace paths
                     VStack(alignment: .leading, spacing: 8) {
@@ -2066,8 +2081,9 @@ private struct IncidentBriefView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // Quiet triage bar at the bottom
-            if entry.feedbackFile != nil {
+            // Quiet triage bar at the bottom. A drill's review asks nothing:
+            // its owner knows whose doing it was.
+            if entry.feedbackFile != nil && entry.drill.isEmpty {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 HStack(spacing: 10) {
                     let current = store.answered[entry.feedbackKey]
