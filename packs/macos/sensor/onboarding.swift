@@ -339,6 +339,16 @@ struct OnboardingView: View {
         store.watches || (asked.disk && !store.needsFda)
     }
 
+    /// System Settings is open at Login Items, or was, and Tangent's switch
+    /// there is still off: its jobs are registered and wait for it. Where
+    /// the row is in that page is said under this one, in words: macOS
+    /// opens the page at its top with Tangent far down it, nothing can be
+    /// dragged there or switched from here, and a picture of the switch
+    /// read as the switch itself.
+    private var waitsForItsSwitch: Bool {
+        (store.needsApproval || store.busyAction != nil) && !(store.sensorOn || store.isAlive)
+    }
+
     /// Everything asked for is granted, and the watch has not said it
     /// watches yet: it takes a few seconds to.
     private var starting: Bool {
@@ -358,20 +368,33 @@ struct OnboardingView: View {
                 PermissionRow(
                     symbol: "arrow.triangle.2.circlepath",
                     title: "Run in the background",
-                    detail: "Starts with this Mac. Switch Tangent on under Login Items."
+                    detail: "Starts with this Mac. macOS has you switch it on."
                 ) {
                     if store.sensorOn || store.isAlive {
                         Chip(text: "On", granted: true)
-                    } else if store.busyAction != nil {
+                    } else if store.busyAction != nil || store.needsApproval {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Waiting for its switch")
+                            // System Settings is slow to open at Login Items:
+                            // until Tangent's jobs wait there, that is the wait
+                            Text(store.needsApproval ? "Waiting for its switch" : "Opening System Settings…")
                                 .font(.system(size: 12))
                                 .foregroundColor(Theme.inkSecondary)
                         }
                     } else {
                         Grant(title: "Turn On…") { store.onRunCLI?(startArgs, "Starting…") }
                     }
+                }
+                if waitsForItsSwitch {
+                    Text("In System Settings, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.inkSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 62)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 14)
                 }
                 Divider().padding(.leading, 62)
                 PermissionRow(
