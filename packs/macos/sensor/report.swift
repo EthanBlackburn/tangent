@@ -2,9 +2,11 @@
 // jewels, as `tangent report --json` counts it from the lake: under each
 // jewel's name (Keychain, ~/.ssh, Browser logins, MCP servers) the programs
 // that read it and the programs that wrote it, ranked, and last the jewels
-// nothing touched. A click on a program is that program's own report: the
-// same jewels, counting only what it did, then the hosts it connected to
-// and what it ran. No model is
+// nothing touched. A click on a program is that program's own report: under
+// the same jewels the files it touched and how often, then the hosts it
+// connected to and what it ran. A click on a file is each time it was
+// touched, and a click on one of those is the programs from launchd down
+// to the one that did it. No model is
 // asked, so it has something to say within a minute of Tangent starting,
 // and on a Mac where nothing is ever flagged.
 
@@ -133,6 +135,61 @@ struct ProgramReport: Equatable {
     }
 }
 
+/// One time a file was touched, as `tangent report --program --file` gives
+/// it: when, how, and the process that did it with everything above it.
+struct FileAccess: Identifiable, Equatable {
+    /// One program of the chain: the name a person gives it, and where it is.
+    struct Link: Equatable {
+        let name: String
+        let path: String
+    }
+
+    let id: Int
+    let at: Date?
+    /// `read` or `written`.
+    let what: String
+    /// The process that did it.
+    let by: String
+    /// What it was run with, where the record says.
+    let command: String
+    let pid: Int?
+    /// The process first, then each program above it, up to launchd.
+    let chain: [Link]
+}
+
+/// Every time one program touched one file, the latest first.
+struct FileTimes: Equatable {
+    let program: String
+    let file: String
+    /// How many there were: more than `times`, in a long range.
+    let total: Int
+    let times: [FileAccess]
+
+    static func parse(_ data: Data) -> FileTimes? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let program = obj["program"] as? String,
+              let file = obj["file"] as? String,
+              let times = obj["times"] as? [[String: Any]]
+        else { return nil }
+        return FileTimes(
+            program: program,
+            file: file,
+            total: (obj["total"] as? NSNumber)?.intValue ?? times.count,
+            times: times.enumerated().map { n, time in
+                FileAccess(
+                    id: n,
+                    at: (time["ts"] as? String).flatMap(ISO8601DateFormatter.flexible),
+                    what: time["what"] as? String ?? "",
+                    by: time["by"] as? String ?? "",
+                    command: time["command"] as? String ?? "",
+                    pid: (time["pid"] as? NSNumber)?.intValue,
+                    chain: (time["chain"] as? [[String: Any]] ?? []).map {
+                        FileAccess.Link(name: $0["name"] as? String ?? "", path: $0["path"] as? String ?? "")
+                    })
+            })
+    }
+}
+
 /// How far back the report reaches, as `--last` takes it.
 enum ReportRange: String, CaseIterable {
     case hour = "1h"
@@ -158,6 +215,11 @@ final class ReportModel: ObservableObject {
     /// The program whose own report is shown in the jewels' place.
     @Published var program: String?
     @Published var own: ProgramReport?
+    /// The file of that program's whose times are shown in its report's
+    /// place, and the one of those times whose programs are shown in theirs.
+    @Published var file: String?
+    @Published var times: FileTimes?
+    @Published var access: FileAccess?
     /// Why the last asking gave none: the command's own words.
     @Published var failure: String?
     @Published var loading = false
@@ -172,6 +234,7 @@ final class ReportModel: ObservableObject {
     func open(_ program: String) {
         self.program = program
         own = nil
+        (file, times, access) = (nil, nil, nil)
         load()
     }
 
@@ -179,33 +242,64 @@ final class ReportModel: ObservableObject {
     func close() {
         program = nil
         own = nil
+        (file, times, access) = (nil, nil, nil)
         load()
+    }
+
+    /// Shows each time the program touched one of its files.
+    func openFile(_ file: String) {
+        self.file = file
+        (times, access) = (nil, nil)
+        load()
+    }
+
+    /// Back to the program's files.
+    func closeFile() {
+        (file, times, access) = (nil, nil, nil)
+        load()
+    }
+
+    /// One step back from wherever this is: a time's programs, a file's
+    /// times, a program's report.
+    func back() {
+        if access != nil {
+            access = nil
+        } else if file != nil {
+            closeFile()
+        } else {
+            close()
+        }
     }
 
     func load() {
         asked += 1
-        let (mine, bin, last, program) = (asked, tangentBin, range.rawValue, program)
+        let (mine, bin, last, program, file) = (asked, tangentBin, range.rawValue, program, file)
         loading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bin)
-            proc.arguments = ["report", "--last", last, "--json"] + (program.map { ["--program", $0] } ?? [])
+            proc.arguments = ["report", "--last", last, "--json"]
+                + (program.map { ["--program", $0] } ?? [])
+                + (program != nil ? file.map { ["--file", $0] } ?? [] : [])
             let (out, err) = (Pipe(), Pipe())
             proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = out
             proc.standardError = err
             var report: MacReport?
             var own: ProgramReport?
+            var times: FileTimes?
             var failure: String?
             do {
                 try proc.run()
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 let said = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 proc.waitUntilExit()
-                // a program's own is the report with its name in it
-                own = ProgramReport.parse(data)
-                if own == nil { report = MacReport.parse(data) }
-                if report == nil && own == nil {
+                // a file's times have its name in them, and a program's own
+                // is the report with the program's
+                times = FileTimes.parse(data)
+                if times == nil { own = ProgramReport.parse(data) }
+                if times == nil && own == nil { report = MacReport.parse(data) }
+                if report == nil && own == nil && times == nil {
                     let why = said.trimmingCharacters(in: .whitespacesAndNewlines)
                     failure = why.isEmpty ? "`tangent report` gave no report." : String(why.suffix(400))
                 }
@@ -219,6 +313,14 @@ final class ReportModel: ObservableObject {
                 self.failure = failure
                 if let report { self.report = report }
                 if let own { self.own = own }
+                if let times {
+                    self.times = times
+                    // the one being looked at, as it is now: the times are
+                    // counted again each half minute
+                    if let shown = self.access {
+                        self.access = times.times.first { $0.at == shown.at && $0.pid == shown.pid && $0.by == shown.by } ?? shown
+                    }
+                }
             }
         }
     }
@@ -256,7 +358,13 @@ struct ReportStage: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 if let program = model.program {
-                    own(program)
+                    if let access = model.access, let file = model.file {
+                        tree(program, file, access)
+                    } else if let file = model.file {
+                        times(program, file)
+                    } else {
+                        own(program)
+                    }
                 } else if let report = model.report, report.records > 0 {
                     summary(report)
                     ForEach(report.jewels) { jewel in
@@ -306,13 +414,18 @@ struct ReportStage: View {
         HStack(spacing: 10) {
             if model.program != nil {
                 Button {
-                    model.close()
+                    model.back()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10, weight: .semibold))
-                        Text("This Mac")
+                        // where back goes: the page this one was opened from
+                        Text(model.access != nil
+                            ? ((model.file ?? "") as NSString).lastPathComponent
+                            : (model.file != nil ? (model.program ?? "") : "This Mac"))
                             .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                     .foregroundColor(Theme.inkSecondary)
                     .padding(.vertical, 4)
@@ -402,11 +515,14 @@ struct ReportStage: View {
             if own.jewels.isEmpty && own.sections.isEmpty {
                 subtitle("Nothing is recorded of it in this range.")
             } else {
-                subtitle("What it did\(own.since.map { " since \(sinceWords($0))" } ?? ""), itself and through the programs it ran.")
-                // the report's own jewels, counting only this program's doing
+                subtitle("The files it touched\(own.since.map { " since \(sinceWords($0))" } ?? ""), itself and through the programs it ran. Click one for each time.")
+                // the report's own jewels, and under each the files of it
+                // this program touched: what it did, not who else did
                 ForEach(own.jewels) { jewel in
                     rule
-                    JewelView(jewel: jewel) { model.open($0) }
+                    Heading(symbol: jewel.symbol, title: jewel.name)
+                    Ranking(label: jewel.files.count == 1 ? "File" : "Files", rows: jewel.files, files: true) { model.openFile($0) }
+                        .padding(.top, 10)
                 }
                 ForEach(own.sections) { section in
                     rule
@@ -422,6 +538,88 @@ struct ReportStage: View {
         } else {
             subtitle("Counting what it did.")
         }
+    }
+
+    /// One file of a program's report: each time it was touched, the latest
+    /// first, with the process that did it.
+    @ViewBuilder
+    private func times(_ program: String, _ file: String) -> some View {
+        path(file)
+        if let times = model.times, times.program == program, times.file == file {
+            if times.times.isEmpty {
+                subtitle("Nothing is recorded of \(program) touching it in this range.")
+            } else {
+                let latest = times.total > times.times.count ? " The latest \(grouped(times.times.count)) of them." : ""
+                subtitle("\(program) touched it \(grouped(times.total)) \(times.total == 1 ? "time" : "times"), itself or through the programs it ran.\(latest) Click one for the programs behind it.")
+                HStack(spacing: 12) {
+                    Text("WHEN")
+                        .frame(width: 132, alignment: .leading)
+                    Text("HOW")
+                        .frame(width: 58, alignment: .leading)
+                    Text("BY")
+                    Spacer()
+                }
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(0.5)
+                .foregroundColor(Theme.inkTertiary)
+                .padding(.horizontal, 10)
+                .padding(.top, 22)
+                .padding(.bottom, 4)
+                VStack(spacing: 2) {
+                    ForEach(times.times) { access in
+                        TimeRow(access: access) { model.access = access }
+                    }
+                }
+                footnote("`tangent report --program \"\(program)\" --file \(file)` prints the same in a terminal.")
+            }
+        } else if let failure = model.failure {
+            subtitle(failure)
+        } else {
+            subtitle("Finding each time.")
+        }
+    }
+
+    /// One time a file was touched: the programs from launchd down to the
+    /// one that did it, each run by the one above it.
+    @ViewBuilder
+    private func tree(_ program: String, _ file: String, _ access: FileAccess) -> some View {
+        title("\(access.by) \(access.what == "written" ? "wrote" : "read") it")
+        Text(file)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundColor(Theme.inkSecondary)
+            .textSelection(.enabled)
+            .padding(.top, 6)
+        subtitle([access.at.map(whenWords), access.pid.map { "process \($0)" }].compactMap { $0 }.joined(separator: "  ·  "))
+        rule
+        // from the top down: each is run by the one above it
+        let down = Array(access.chain.reversed())
+        // the program this page is under: the nearest one of its name above
+        // the process, which is the last of them from the top
+        let under = down.lastIndex { $0.name == program }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(down.enumerated()), id: \.offset) { depth, link in
+                TreeRow(
+                    link: link,
+                    depth: depth,
+                    last: depth == down.count - 1,
+                    mark: depth == down.count - 1
+                        ? (access.what == "written" ? "wrote the file" : "read the file")
+                        : (depth == under ? "the program you are looking at" : nil),
+                    command: depth == down.count - 1 ? access.command : "")
+            }
+        }
+        footnote("Each program was run by the one above it. A shell (zsh, sh) is how one program runs another.")
+    }
+
+    /// A file's path as a page's name.
+    private func path(_ file: String) -> some View {
+        Text(file)
+            .font(.system(size: 19, weight: .semibold, design: .monospaced))
+            .tracking(-0.3)
+            .foregroundColor(Theme.ink)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 16)
     }
 
     /// Before there is a report, or a record in it: said for what it is.
@@ -444,6 +642,105 @@ struct ReportStage: View {
         }()
         title(head)
         subtitle(body)
+    }
+}
+
+/// When a file was touched, to the second: the time today, and its day
+/// with it before that.
+private func whenWords(_ date: Date) -> String {
+    let f = DateFormatter()
+    f.locale = Locale.current
+    let day = Calendar.current.isDateInToday(date) ? "" : "EEE d MMM "
+    f.dateFormat = DateFormatter.dateFormat(fromTemplate: day + "jmmss", options: 0, locale: f.locale)
+    return f.string(from: date)
+}
+
+/// One time a file was touched: when, how, and the process that did it
+/// with what it was run with. It opens the programs behind it.
+private struct TimeRow: View {
+    let access: FileAccess
+    let open: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(access.at.map(whenWords) ?? "")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundColor(Theme.ink)
+                    .frame(width: 132, alignment: .leading)
+                Text(access.what)
+                    .font(.system(size: 11.5, weight: access.what == "written" ? .semibold : .regular))
+                    .foregroundColor(access.what == "written" ? Theme.amber : Theme.inkSecondary)
+                    .frame(width: 58, alignment: .leading)
+                Text(access.by)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(Theme.ink)
+                    .lineLimit(1)
+                Text(access.command)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Theme.inkTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(hovered ? Theme.inkSecondary : Theme.inkTertiary.opacity(0.6))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(hovered ? Theme.surfaceHover : Theme.surface)
+            .cornerRadius(5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .clickable()
+        .onHover { hovered = $0 }
+    }
+}
+
+/// One program of the tree behind a time: under the one that ran it, with
+/// what it is to the page said beside it where it is something.
+private struct TreeRow: View {
+    let link: FileAccess.Link
+    let depth: Int
+    let last: Bool
+    let mark: String?
+    let command: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            // the line down from the one above
+            Text(depth == 0 ? "" : "\u{2514}")
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundColor(Theme.inkTertiary)
+                .frame(width: 14, alignment: .leading)
+                .padding(.leading, CGFloat(max(depth - 1, 0)) * 18)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(link.name)
+                        .font(.system(size: 13, weight: last || mark != nil ? .semibold : .medium))
+                        .foregroundColor(Theme.ink)
+                    if let mark {
+                        Text(mark)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(last ? Theme.primaryBtnFg : Theme.inkSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(last ? Theme.primaryBtnBg : Theme.surfaceHover)
+                            .clipShape(Capsule())
+                    }
+                }
+                Text(command.isEmpty ? link.path : "\(link.path) \(command)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Theme.inkSecondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -551,6 +848,8 @@ private struct JewelView: View {
 private struct Ranking: View {
     let label: String?
     let rows: [ReportRow]
+    /// Whether the rows are files: a path is given the room, and set as one.
+    var files = false
     let open: ((String) -> Void)?
     @State private var all = false
     private static let shown = 5
@@ -571,7 +870,7 @@ private struct Ranking: View {
                 .padding(.bottom, 2)
             }
             ForEach(all ? rows : Array(rows.prefix(Self.shown))) { row in
-                RankingRow(row: row, share: CGFloat(row.count) / CGFloat(most), open: open)
+                RankingRow(row: row, share: CGFloat(row.count) / CGFloat(most), file: files, open: open)
             }
             if rows.count > Self.shown {
                 Button {
@@ -595,23 +894,28 @@ private struct Ranking: View {
 private struct RankingRow: View {
     let row: ReportRow
     let share: CGFloat
+    var file = false
     let open: ((String) -> Void)?
     @State private var hovered = false
 
     var body: some View {
         let line = HStack(alignment: .firstTextBaseline, spacing: 12) {
+            // a program's name is short and what is said of it is not; a
+            // file's path is long and what is said of it is a word or two
             Text(row.name)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: file ? 12 : 12.5, weight: .medium, design: file ? .monospaced : .default))
                 .foregroundColor(Theme.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 190, alignment: .leading)
+                .frame(width: file ? nil : 190, alignment: .leading)
+                .frame(maxWidth: file ? .infinity : nil, alignment: .leading)
             Text(row.detail)
                 .font(.system(size: 11.5))
                 .foregroundColor(Theme.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: file ? 112 : nil, alignment: .leading)
+                .frame(maxWidth: file ? nil : .infinity, alignment: .leading)
             Text(grouped(row.count))
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundColor(Theme.ink)

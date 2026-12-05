@@ -183,9 +183,15 @@ tangent report --program claude
 
 One program's own report, by the name the rankings give it: the same jewels under the same names, counting only what that program did, itself or through what it ran, and then the hosts it connected to and the programs it ran.
 
+```bash
+tangent report --program claude --file ~/.ssh/id_ed25519
+```
+
+One file of that report: each time the program touched it, itself or through what it ran, the latest first, with the programs from it down to the one that did (`claude > zsh > git > ssh`).
+
 It is counted from the records the watch keeps in its lake, the ones not yet in a Parquet file included. No model reads anything for it and nothing leaves the Mac. `--json` prints either for a program.
 
-Tangent's app shows the rankings under This Mac, the files a jewel's name stands for when it is pointed at, and a program's own report when its row is clicked.
+Tangent's app shows the rankings under This Mac, the files a jewel's name stands for when it is pointed at, and a program's own report when its row is clicked: the files it touched and how often. A click on a file there is each time it was touched, and a click on one of those is the programs behind it, from launchd down to the one that did it.
 
 ### See it catch something: `tangent simulate`
 
