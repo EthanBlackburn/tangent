@@ -417,15 +417,23 @@ struct OnboardingView: View {
                     }
                 }
                 if waitsForItsSwitch {
-                    Text("In System Settings, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
-                        .font(.system(size: 12))
-                        .foregroundColor(Theme.inkSecondary)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 62)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 14)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("In System Settings, under General → Login Items & Extensions, scroll down to Tangent under “Allow in the Background” and switch it on. The list is in alphabetical order.")
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.inkSecondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // System Settings that was closed, or that quit, is
+                        // opened there again: the button that opened it is
+                        // a spinner by now
+                        if store.needsApproval {
+                            Grant(title: "Open System Settings Again") { openLoginItems() }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 62)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 14)
                 }
                 Divider().padding(.leading, 62)
                 PermissionRow(
