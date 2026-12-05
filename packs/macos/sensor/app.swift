@@ -6,6 +6,7 @@
 // API keys. Zero third-party dependencies; targets macOS 13.0+.
 
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -2874,13 +2875,34 @@ enum SetupStep {
 
 final class TangentWindowController: NSWindowController, NSWindowDelegate {
     let store: TangentStore
+    /// Told when the first run ends, to give the window the room the rest
+    /// of Tangent is read in.
+    private var firstRunEnds: AnyCancellable?
+
+    /// The size the window opens at: a report or a review read without
+    /// scrolling for its first screenful, on a screen with the room.
+    private static let opens = NSSize(width: 1000, height: 860)
+    /// The size the first run is shown at: its pages are a few lines each,
+    /// and its tallest, a model with its key asked for, fits in this.
+    private static let firstRun = NSSize(width: 920, height: 680)
+    private static let least = NSSize(width: 820, height: 540)
+
+    /// A size as near the one wanted as the screen has room for, with a
+    /// margin around it: a small MacBook's screen is not as tall as `opens`.
+    private static func fitted(_ wanted: NSSize, on screen: NSScreen?) -> NSSize {
+        guard let room = (screen ?? NSScreen.main)?.visibleFrame.size else { return wanted }
+        return NSSize(
+            width: max(least.width, min(wanted.width, room.width - 40)),
+            height: max(least.height, min(wanted.height, room.height - 40)))
+    }
 
     init(store: TangentStore) {
         self.store = store
         let rootView = TangentAppView(store: store)
         let host = NSHostingController(rootView: rootView)
+        let size = Self.fitted(store.onboarding == nil ? Self.opens : Self.firstRun, on: NSScreen.main)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 920, height: 600),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -2894,14 +2916,41 @@ final class TangentWindowController: NSWindowController, NSWindowDelegate {
         // before it is laid out. Centred like that, its corner is at the
         // middle of the screen and its far side is off a small one, so it is
         // given its size again first.
-        // The first run's tallest page, a model with its key asked for,
-        // fits in a taller window than the rest of Tangent opens in.
-        window.setContentSize(NSSize(width: 920, height: store.onboarding == nil ? 600 : 680))
-        window.minSize = NSSize(width: 820, height: 540)
+        window.setContentSize(size)
+        window.minSize = Self.least
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)
         window.delegate = self
+        // The first run's window is the one the rest of Tangent is then
+        // shown in: it is given that room as the first run ends.
+        firstRunEnds = store.$onboarding
+            .map { $0 == nil }
+            .removeDuplicates()
+            .dropFirst()
+            .filter { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.grow() }
+    }
+
+    /// Makes the window as large as it opens at, where it is smaller, about
+    /// the place it is in. A window somebody has made larger is left alone.
+    private func grow() {
+        guard let window else { return }
+        let wanted = Self.fitted(Self.opens, on: window.screen)
+        var frame = window.frame
+        let size = NSSize(width: max(frame.width, wanted.width), height: max(frame.height, wanted.height))
+        guard size != frame.size else { return }
+        // about its middle, and its top where it was: a window grows down
+        frame.origin.x -= (size.width - frame.width) / 2
+        frame.origin.y -= size.height - frame.height
+        frame.size = size
+        // and all of it on the screen
+        if let room = (window.screen ?? NSScreen.main)?.visibleFrame {
+            frame.origin.x = min(max(frame.origin.x, room.minX), max(room.maxX - frame.width, room.minX))
+            frame.origin.y = min(max(frame.origin.y, room.minY), max(room.maxY - frame.height, room.minY))
+        }
+        window.setFrame(frame, display: true, animate: true)
     }
 
     @available(*, unavailable)
