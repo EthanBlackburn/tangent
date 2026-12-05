@@ -12,7 +12,7 @@
 // jobs (service.swift) and waits at Login Items for its switch; the pages read
 // back what the window's store already knew, and say it where it is looked for.
 //
-//   TANGENT_ONBOARDING=welcome|model|permissions|done   opens at that page, whatever this Mac has: to look at one
+//   TANGENT_ONBOARDING=welcome|how|model|permissions|done   opens at that page, whatever this Mac has: to look at one
 
 import AppKit
 import SwiftUI
@@ -20,7 +20,7 @@ import UserNotifications
 
 /// The pages of the first run, in the order they are shown.
 enum OnboardingPage: String {
-    case welcome, model, permissions, done
+    case welcome, how, model, permissions, done
 }
 
 /// Where it is kept that the first run is over, done or put off: it is shown once.
@@ -192,6 +192,7 @@ struct OnboardingView: View {
                             case .welcome: welcome
                             case .model: model
                             case .permissions: permissions
+                            case .how: how
                             case .done: done
                             }
                         }
@@ -217,6 +218,7 @@ struct OnboardingView: View {
                     switch page {
                     case .model: modelWays
                     case .permissions: permissionsWays
+                    case .how: howWays
                     case .welcome, .done: EmptyView()
                     }
                 }
@@ -246,10 +248,10 @@ struct OnboardingView: View {
                 .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 6)
             Heading(
                 title: "Get started with Tangent",
-                detail: "Tangent watches what the programs on this Mac run, open and connect to, and has a model judge it. It takes a model and two permissions to start."
+                detail: "Three steps: see what it does, choose a model, and let it watch this Mac."
             )
             .padding(.top, 18)
-            Forward(title: "Continue") { go(.model) }
+            Forward(title: "Continue") { go(.how) }
                 .padding(.top, 28)
             Button("Skip") { store.endOnboarding() }
                 .buttonStyle(.plain)
@@ -339,7 +341,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: 520)
             }
             HStack(spacing: 10) {
-                Backward { go(.welcome) }
+                Backward { go(.how) }
                 Forward(title: "Continue") {
                     guard let choice = pickedChoice else { return }
                     // kept, and not started: the next page starts it, where
@@ -489,6 +491,22 @@ struct OnboardingView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Theme.inkSecondary)
             }
+        }
+    }
+
+    // MARK: what it does
+
+    /// What Tangent does, shown on a made-up program (howitworks.swift),
+    /// before anything is asked: the model it is about to ask for is the
+    /// one that reads, and the permissions are for the watching.
+    private var how: some View {
+        HowItWorks()
+    }
+
+    private var howWays: some View {
+        HStack(spacing: 10) {
+            Backward { go(.welcome) }
+            Forward(title: "Continue") { go(.model) }
         }
     }
 
