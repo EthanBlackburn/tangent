@@ -84,7 +84,7 @@ impl AlertSummary {
         }
         let finding = clean_text(
             record
-                .pointer("/review/finding")
+                .pointer("/review/explanation")
                 .and_then(Value::as_str)
                 .unwrap_or(""),
         );
@@ -1418,7 +1418,7 @@ mod tests {
             "judge": {"warrants_investigation": "flag"},
             "review": {
                 "verdict": "malicious",
-                "finding": "Uploaded SSH keys.",
+                "explanation": "Uploaded SSH keys.",
                 "check": "Inspect ~/.ssh."
             }
         });
@@ -1443,7 +1443,7 @@ mod tests {
                 "judge": {"warrants_investigation": "flag"},
                 "review": {
                     "verdict": "unresolved",
-                    "finding": "Hidden script contacted external host.",
+                    "explanation": "Hidden script contacted external host.",
                     "check": "Check extensions."
                 }
             }),

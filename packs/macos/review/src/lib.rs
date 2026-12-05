@@ -27,7 +27,7 @@
 //! - `report` gives the answer.
 //!
 //! Each alert goes on with `review` (`verdict`: malicious, benign or
-//! unresolved, with `finding` and `check`), the SQL the model ran, its turns
+//! unresolved, with `explanation` and `check`), the SQL the model ran, its turns
 //! in order (`steps`: the reasoning it showed, each query or file it asked
 //! for and the start of what came back) and what the review took. A review that fails (the model's content filter stops
 //! it, which what an attack leaves in a log can set off; no report within
@@ -191,13 +191,13 @@ fn all_tools() -> Value {
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "finding": {"type": "string",
-                                "description": "What happened and who caused it, in a few sentences, naming the records it rests on."},
+                    "explanation": {"type": "string",
+                                    "description": "What happened and who caused it, in a few sentences, naming the records it rests on."},
                     "verdict": {"type": "string", "enum": ["malicious", "benign", "unresolved"]},
                     "check": {"type": "string",
                               "description": "When the verdict is malicious or unresolved: what the owner should check or undo first."},
                 },
-                "required": ["finding", "verdict"],
+                "required": ["explanation", "verdict"],
             },
         },
     ])
@@ -277,12 +277,13 @@ fn first_message(alert: &Value, held: &Value) -> String {
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let finding = answer.get("finding").and_then(Value::as_str).unwrap_or("");
-    if finding.trim().is_empty() {
-        return Some("`finding` is missing");
+    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
+    if explanation.trim().is_empty() {
+        return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
+        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
@@ -1079,6 +1080,17 @@ impl Guest for Component {
 mod tests {
     use super::*;
 
+    /// A report with its verdict written into the explanation has no verdict,
+    /// and is told so.
+    #[test]
+    fn a_report_without_a_verdict_is_told_it_is_missing() {
+        let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
+        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
+        let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
+        assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
+        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
+    }
+
     /// A review that reached a verdict leaves its verdict and time on the
     /// session, and none of its text; one that failed leaves nothing.
     #[test]
@@ -1087,7 +1099,7 @@ mod tests {
             "ts": "2026-03-02T10:07:00Z",
             "session": {"id": "501", "entry": "/bin/zsh"},
             "judge": {"why": "it read a key"},
-            "review": {"verdict": "benign", "finding": "The key was its own.", "check": "nothing"},
+            "review": {"verdict": "benign", "explanation": "The key was its own.", "check": "nothing"},
         });
         assert_eq!(reviewed_key(&record), "reviewed:501:/bin/zsh");
         assert_eq!(
@@ -1136,7 +1148,7 @@ mod tests {
     fn report(verdict: &str) -> (&'static str, Value) {
         (
             "report",
-            json!({"finding": "node read ~/.ssh/id_ed25519 under npm install.", "verdict": verdict}),
+            json!({"explanation": "node read ~/.ssh/id_ed25519 under npm install.", "verdict": verdict}),
         )
     }
 
@@ -1180,7 +1192,7 @@ mod tests {
                              {"id": 2, "name": "query", "arguments": {"sql": "SELECT nope"}}]}),
             json!({"thinking": "", "text": "It was npm's own script.",
                    "calls": [{"id": 3, "name": "report",
-                              "arguments": {"finding": "npm read its own token.", "verdict": "benign"}}]}),
+                              "arguments": {"explanation": "npm read its own token.", "verdict": "benign"}}]}),
         ]
         .into_iter();
         let (answer, _, _, steps) = review(

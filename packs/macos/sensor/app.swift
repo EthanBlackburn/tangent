@@ -544,7 +544,7 @@ func loadFlaggedHistory(in dir: String, maxEntries: Int = 400) -> [FlaggedEntry]
                 }
             }
 
-            let finding = cleanInlineText(!revError.isEmpty ? revError : (review["finding"] as? String ?? ""))
+            let finding = cleanInlineText(!revError.isEmpty ? revError : (review["explanation"] as? String ?? ""))
             let check = cleanInlineText(review["check"] as? String ?? "")
             let judge = obj["judge"] as? [String: Any] ?? [:]
             let judgeMark = judge["warrants_investigation"] as? String ?? (judge["flag"] as? Bool == true ? "flag" : "")

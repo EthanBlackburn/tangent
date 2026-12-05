@@ -397,9 +397,9 @@ column for each field a question turns on (the event, the session, the
 program and its signer, parents, command line, file, destination, prompt)
 and the record whole beside them. `read_file` reads a file on the Mac
 (below). `report` gives the answer:
-`finding`, what happened and who caused it, naming the records; `verdict`,
+`explanation`, what happened and who caused it, naming the records; `verdict`,
 `malicious`, `benign` or `unresolved` (the log cannot settle it, and the
-finding says what is missing); and `check`, what to look at or undo first.
+explanation says what is missing); and `check`, what to look at or undo first.
 The alert goes on with its review, with the SQL it ran, the files it read and the
 tokens it took; examples/macos writes them to `reviews.ndjson`. `steps` is
 how the review went, a turn each: the reasoning the model showed

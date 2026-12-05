@@ -17,7 +17,7 @@
 //! - `report` gives the answer.
 //!
 //! Each alert goes on with `review` (`verdict`: malicious, benign or
-//! unresolved, with `finding` and `check`), the same on every alert of the
+//! unresolved, with `explanation` and `check`), the same on every alert of the
 //! group; the first also carries `reviewed`: how many alerts the review
 //! covered, the SQL the model ran, what the review took and the node. A
 //! review that fails is an `error` in `review`, and the alerts stand.
@@ -84,13 +84,13 @@ fn tools() -> Value {
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "finding": {"type": "string",
-                                "description": "What happened and who did it, in a few sentences, naming the records it rests on."},
+                    "explanation": {"type": "string",
+                                    "description": "What happened and who did it, in a few sentences, naming the records it rests on."},
                     "verdict": {"type": "string", "enum": ["malicious", "benign", "unresolved"]},
                     "check": {"type": "string",
                               "description": "When the verdict is malicious or unresolved: what to check or undo first."},
                 },
-                "required": ["finding", "verdict"],
+                "required": ["explanation", "verdict"],
             },
         },
     ])
@@ -203,12 +203,13 @@ fn first_message(alerts: &[Value], held: &Value) -> String {
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let finding = answer.get("finding").and_then(Value::as_str).unwrap_or("");
-    if finding.trim().is_empty() {
-        return Some("`finding` is missing");
+    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
+    if explanation.trim().is_empty() {
+        return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
+        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
@@ -545,8 +546,19 @@ mod tests {
     fn report(verdict: &str) -> (&'static str, Value) {
         (
             "report",
-            json!({"finding": "dana made a key for herself from 203.0.113.7.", "verdict": verdict}),
+            json!({"explanation": "dana made a key for herself from 203.0.113.7.", "verdict": verdict}),
         )
+    }
+
+    /// A report with its verdict written into the explanation has no verdict,
+    /// and is told so.
+    #[test]
+    fn a_report_without_a_verdict_is_told_it_is_missing() {
+        let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
+        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
+        let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
+        assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
+        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
     }
 
     fn query(sql: &str) -> (&'static str, Value) {
@@ -668,7 +680,7 @@ mod tests {
             |_| unreachable!(),
             model(vec![
                 vec![report("suspicious")],
-                vec![("report", json!({"finding": " ", "verdict": "benign"}))],
+                vec![("report", json!({"explanation": " ", "verdict": "benign"}))],
                 vec![report("unresolved")],
             ]),
         );

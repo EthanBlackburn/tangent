@@ -94,7 +94,7 @@ Replay reads a past range of CloudTrail from the account's Event history, up to 
 
 The models' calls are billed to your model account: replay prints about how many records the range holds before it judges any, and Ctrl-C stops it. The reference manual's [Volume and cost](reference.md#volume-and-cost) prices a day.
 
-What the judge flagged is in alerts.ndjson and every verdict in verdicts.ndjson. Each alert is in reviews.ndjson too, with `review`: a verdict (`malicious`, `benign` or `unresolved`), a finding and what to check first; those are the ones to read. Tangent warns that four enrichment files are missing and runs without them; tangent.yaml says where they come from.
+What the judge flagged is in alerts.ndjson and every verdict in verdicts.ndjson. Each alert is in reviews.ndjson too, with `review`: a verdict (`malicious`, `benign` or `unresolved`), an explanation and what to check first; those are the ones to read. Tangent warns that four enrichment files are missing and runs without them; tangent.yaml says where they come from.
 
 ## `tangent watch cloud`: both steps in one
 
@@ -106,7 +106,7 @@ It takes init's flags, and runs the pipeline init would write for them, leaving 
 
 While it runs, the terminal shows what it finds: each alert as the judge marks it (`#1`, `#2`, ... with a short summary while the reviewer works on it), an actor's alerts that wait for one review as one line and one number, with their count, each settled review (`cleared`, `MALICIOUS`, `ALERT`, or `REVIEW FAILED` tied back to `#1`, `#2`, ...), and each minute a quiet `checked` count with how many alerts are still in review. Runtime logs go to `watch.log` in the pipeline's directory (only errors reach stderr; set `RUST_LOG=info` for verbose terminal logs). A model wrote the alert text after reading whatever an attacker put in a record, so control characters are taken out of it before it is printed.
 
-On a Mac, a review that upholds its alert is a notification too: `malicious` with a sound, `unresolved` without one, and a click on it shows the finding and what to check. A Mac's review also asks whether the session was your doing, with three buttons, and keeps the answer in `feedback.ndjson` beside the reviews. A review that clears its alert is not a notification, and neither is the judge's flag before its review. macOS asks once whether Tangent may show notifications, and they come from tangent's signed app, which `watch` fetches once per version. `--no-notify` shows none, and over ssh there are none.
+On a Mac, a review that upholds its alert is a notification too: `malicious` with a sound, `unresolved` without one, and a click on it shows the explanation and what to check. A Mac's review also asks whether the session was your doing, with three buttons, and keeps the answer in `feedback.ndjson` beside the reviews. A review that clears its alert is not a notification, and neither is the judge's flag before its review. macOS asks once whether Tangent may show notifications, and they come from tangent's signed app, which `watch` fetches once per version. `--no-notify` shows none, and over ssh there are none.
 
 ```
 #1  03:09Z  flagged  okta  ana@acme.example  a sign-in from a Tor exit  (reviewing)
