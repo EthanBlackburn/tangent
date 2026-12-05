@@ -371,6 +371,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private var busyAction: String?
     /// Who can judge this Mac, as `tangent status --json` last listed them.
     private var modelChoices: [ModelChoice] = []
+    /// Where macOS is asked of Tangent's jobs, and whether it is being asked.
+    private let jobsQueue = DispatchQueue(label: "tangent.menubar.jobs", qos: .utility)
+    private var readingJobs = false
     /// Whether the window has been opened on the models for nobody having
     /// been picked, which it is once a start.
     private var askedForModel = false
@@ -559,14 +562,31 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         answered = loadAnsweredAlerts(in: watchDir)
         store.status = currentStatus
         store.answered = answered
-        let waits = jobsWaitForApproval()
-        if store.needsApproval != waits { store.needsApproval = waits }
-        let on = sensorIsOn()
-        if store.sensorOn != on { store.sensorOn = on }
+        readJobs()
         if windowController?.window?.isVisible == true {
             store.reloadHistory()
         }
         updateIcon()
+    }
+
+    /// Asks macOS where Tangent's jobs stand, off the main thread. Each
+    /// answer is a round trip to another process, this is asked whenever
+    /// the watch's folder changes, and a watch that is starting, or failing
+    /// for want of Full Disk Access, changes it several times a second:
+    /// asked on the main thread, that is the window not answering.
+    private func readJobs() {
+        guard !readingJobs else { return }
+        readingJobs = true
+        jobsQueue.async { [weak self] in
+            let waits = jobsWaitForApproval()
+            let on = sensorIsOn()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readingJobs = false
+                if self.store.needsApproval != waits { self.store.needsApproval = waits }
+                if self.store.sensorOn != on { self.store.sensorOn = on }
+            }
+        }
     }
 
     private var unacknowledgedAlerts: [AlertItem] {
