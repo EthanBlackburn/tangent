@@ -22,5 +22,11 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/EthanBlackburn/tangent/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>wycvl2wJVXA4pOrAqZkC10V46mcz2P8COc4ltG1RuKo=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 </dict>
 </plist>

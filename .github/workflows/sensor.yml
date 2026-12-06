@@ -8,6 +8,9 @@
 # Tangent.dmg: the whole app, for a person to drag to Applications.
 # And the image's Homebrew cask (packs/macos/sensor/cask.rb) into the tap,
 # where HOMEBREW_TAP_TOKEN is set, as dist's formula is.
+# And appcast.xml beside the image, where SPARKLE_ED_PRIVATE_KEY is set: what
+# a Tangent that is installed reads to learn of this release, with the
+# image's signature by Tangent's update key (packs/macos/sensor/appcast.sh).
 #
 # dist's release workflow calls this once the release exists
 # (dist-workspace.toml's publish-jobs). Run by hand (workflow_dispatch) it
@@ -140,6 +143,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+      # What a Tangent that is installed reads: that this release is to be
+      # had, and the image's signature by the key every Tangent holds the
+      # public half of. Uploaded after the image it names, and only where
+      # that key is set: without it no Tangent is told of this release.
+      - name: Is there a key to sign the update with?
+        id: sparkle
+        if: steps.have.outputs.yes && inputs.plan
+        run: |
+          if [ -n "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no SPARKLE_ED_PRIVATE_KEY in this repository's secrets: no appcast, and no installed Tangent learns of this release"
+          fi
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+      - name: The appcast, beside the image
+        if: steps.sparkle.outputs.yes
+        run: |
+          packs/macos/sensor/appcast.sh "$TAG"
+          gh release upload "$TAG" packs/macos/sensor/build/appcast.xml --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
       # What `brew install --cask` reads: where this release's image is, and
       # what it is. Written into the tap dist publishes its formula to, with
       # the same token, and only where that token is set.
