@@ -736,6 +736,10 @@ final class TangentStore: ObservableObject {
     let flow: FlowModel
     let drill: Drill
     @Published var busyAction: String?
+    /// A newer Tangent that is to be had, by its version (updater.swift).
+    @Published var updateFound: String?
+    /// Whether this Tangent fetches its own updates: a release does.
+    @Published var updatesOn = false
     @Published var lastErrorMessage: String?
 
     @Published var selectedTab: AppTab = .mac
@@ -763,6 +767,8 @@ final class TangentStore: ObservableObject {
     var onOpenLog: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onCopyStatus: (() -> Void)?
+    /// Looks for a newer Tangent now, and shows what is found.
+    var onCheckForUpdates: (() -> Void)?
     var onUninstall: (() -> Void)?
     var onReloadRequested: (() -> Void)?
 
@@ -1794,6 +1800,18 @@ private struct ActionBannerStrip: View {
                 }
             }
 
+            if let version = store.updateFound {
+                bannerRow(
+                    icon: "arrow.down.circle.fill",
+                    tint: Theme.emerald,
+                    title: "Tangent \(version) is available",
+                    detail: "This is Tangent \(Updater.running).",
+                    buttonTitle: "Update…"
+                ) {
+                    store.onCheckForUpdates?()
+                }
+            }
+
             if let err = store.lastErrorMessage {
                 bannerRow(
                     icon: "exclamationmark.circle.fill",
@@ -2453,6 +2471,9 @@ private struct HealthStage: View {
                     link("Open watch log", "doc.text") { store.onOpenLog?() }
                     link("Open data folder", "folder") { store.onOpenFolder?() }
                     link("Copy diagnostics", "doc.on.doc") { store.onCopyStatus?() }
+                }
+                if store.updatesOn {
+                    link("Check for updates…", "arrow.down.circle") { store.onCheckForUpdates?() }
                 }
                 // Apart from the rest: it is not one to click in passing.
                 link("Uninstall Tangent…", "trash") { store.onUninstall?() }
