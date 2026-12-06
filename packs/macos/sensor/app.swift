@@ -1587,7 +1587,10 @@ struct AuthProblem {
             aKeyMendsIt = false
         } else if e.contains("payment_instrument") || e.contains("model access is denied")
             || e.contains("insufficient_quota") || e.contains("credit balance")
+            || e.contains("not available for this account")
         {
+            // the last is Bedrock's, for an account AWS does not serve the
+            // model whatever its keys: a new one, often
             short = "Model blocked"
             title = "Your account is not served this model"
             aKeyMendsIt = false
