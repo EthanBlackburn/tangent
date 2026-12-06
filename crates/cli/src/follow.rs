@@ -524,8 +524,17 @@ pub struct Follow {
     /// Whether the judge has answered since the status was last written:
     /// what its request was refused for while it was tried again is over.
     judge_answered: bool,
+    /// The error the judge's latest verdicts were, and how many in a row:
+    /// none since it last answered a session.
+    judge_failed: Option<(String, u32)>,
     status: Option<Tracker>,
 }
+
+/// As many of the judge's verdicts in a row are errors before its model is
+/// said to be down: one session it could not answer for (a reply that is
+/// not what was asked for, a summary the provider would not take) is not
+/// the model refusing them all.
+const FAILED_IN_A_ROW: u32 = 3;
 
 impl Follow {
     pub fn new(
@@ -570,6 +579,7 @@ impl Follow {
             judge_auth: None,
             review_auth: None,
             judge_answered: false,
+            judge_failed: None,
             status,
         }
     }
@@ -686,16 +696,23 @@ impl Follow {
         let mut lines = Vec::new();
         let parsed = |line: String| serde_json::from_str::<Value>(&line).ok();
         for record in self.verdicts.lines().into_iter().filter_map(parsed) {
-            self.judged += 1;
-            self.checked += 1;
+            // A verdict that is the model's error is a session no model
+            // read: it is not one that was judged or checked.
             let err = text(&record, &["judge", "error"]);
             if !err.is_empty() {
                 if status::looks_like_auth_error(&err) {
-                    self.judge_auth = Some(err);
+                    self.judge_auth = Some(err.clone());
                 }
-            } else if record.get("judge").is_some() {
+                let before = self.judge_failed.take().map_or(0, |(_, n)| n);
+                self.judge_failed = Some((err, before + 1));
+                continue;
+            }
+            self.judged += 1;
+            self.checked += 1;
+            if record.get("judge").is_some() {
                 self.judge_auth = None;
                 self.judge_answered = true;
+                self.judge_failed = None;
             }
         }
         let alerts: Vec<Value> = self.alerts.lines().into_iter().filter_map(parsed).collect();
@@ -818,6 +835,14 @@ impl Follow {
             if std::mem::take(&mut self.judge_answered) {
                 status.set_refused(None);
                 status.set_down(None);
+            }
+            // The runtime says a model is down when it is not reached or
+            // refuses the key. One that answers every session with another
+            // error is as far from judging, and nothing else says so.
+            if let Some((why, n)) = &self.judge_failed {
+                if *n >= FAILED_IN_A_ROW {
+                    status.set_down(Some(why.clone()));
+                }
             }
         } else {
             self.new_alerts.clear();
@@ -1354,6 +1379,49 @@ mod tests {
         append(&dir.path().join("verdicts.ndjson"), &format!("{ok}\n"));
         follow.say(false);
         assert_eq!(status::read(dir.path()).unwrap().auth_error, None);
+    }
+
+    /// A provider that answers every request with an error the runtime
+    /// does not take for a refused key (a 400 for the key's workspace)
+    /// leaves a verdict for each session with the error in the answer's
+    /// place. None of them is a session that was judged: the count stays
+    /// where it was, and after a few in a row the model is said to be down,
+    /// with what it said, until it answers one.
+    #[test]
+    fn verdicts_that_are_errors_are_not_sessions_judged_and_say_the_model_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
+        tracker.set_watching();
+        let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
+        let why = "ProviderResponseError: status 400 Bad Request: invalid_request_error";
+        let failed = json!({"session": {"entry": "/bin/zsh"}, "judge": {"error": why}});
+        let verdicts = dir.path().join("verdicts.ndjson");
+
+        // one alone is a session the model could not answer for
+        append(&verdicts, &format!("{failed}\n"));
+        follow.say(false);
+        let said = status::read(dir.path()).unwrap();
+        assert_eq!((said.checked, said.model_down), (0, None));
+
+        append(&verdicts, &format!("{failed}\n{failed}\n"));
+        follow.say(false);
+        let said = status::read(dir.path()).unwrap();
+        assert_eq!(said.checked, 0, "no model read them");
+        assert_eq!(said.model_down.as_deref(), Some(why));
+        assert_eq!(said.auth_error, None, "it is not known to be the key");
+        assert_eq!(follow.judged, 0);
+
+        let ok =
+            json!({"session": {"entry": "/bin/zsh"}, "judge": {"warrants_investigation": "pass"}});
+        append(&verdicts, &format!("{ok}\n"));
+        follow.say(false);
+        let said = status::read(dir.path()).unwrap();
+        assert_eq!((said.checked, said.model_down), (1, None));
+
+        // and one that fails after it starts the count again
+        append(&verdicts, &format!("{failed}\n{failed}\n"));
+        follow.say(false);
+        assert_eq!(status::read(dir.path()).unwrap().model_down, None);
     }
 
     #[test]
