@@ -62,12 +62,39 @@ fn resolve(config_dir: &Path, file: &Path) -> PathBuf {
     }
 }
 
-/// The request, its prompt kept by the provider for the next one. The brief
-/// has a checkpoint of its own: the one a provider puts at the end of a
-/// request is behind what differs between two requests, and a brief read
-/// only from there is written again with each.
-fn kept(mut request: CompletionRequest) -> CompletionRequest {
-    request.cache_points.push(CachePoint::System);
+/// A single-turn request with only its brief kept by the provider: what comes
+/// after the brief is one batch's records and is never asked again, so a
+/// checkpoint at the end of the request pays the provider's cache-write rate
+/// for records that are never read back.
+/// - Anthropic: `CachePoint::System` alone marks the system block without
+///   setting top-level automatic caching over the user message.
+/// - Bedrock: `CachePoint::System` with `CacheRetention::Short` tells
+///   `vendor/rig-bedrock` to put a checkpoint on `system` only.
+/// - OpenAI / Responses: prefix caching has no write surcharge.
+fn kept_brief(mut request: CompletionRequest, kind: ModelKind) -> CompletionRequest {
+    match kind {
+        ModelKind::Anthropic => {
+            request.cache_points.push(CachePoint::System);
+            request
+        }
+        ModelKind::Bedrock => {
+            request.cache_points.push(CachePoint::System);
+            request
+                .cache(CacheRetention::Short)
+                .on_unsupported(OnUnsupported::Ignore)
+        }
+        ModelKind::Openai | ModelKind::Responses => request
+            .cache(CacheRetention::Short)
+            .on_unsupported(OnUnsupported::Ignore),
+    }
+}
+
+/// A multi-turn conversation with both its brief (reused across conversations)
+/// and its turns so far (reused by the next turn) kept by the provider.
+fn kept_conversation(mut request: CompletionRequest, kind: ModelKind) -> CompletionRequest {
+    if kind == ModelKind::Anthropic {
+        request.cache_points.push(CachePoint::System);
+    }
     request
         .cache(CacheRetention::Short)
         .on_unsupported(OnUnsupported::Ignore)
@@ -201,8 +228,7 @@ impl InferenceNode {
     /// no prompt and no records.
     pub async fn check(&self) -> Result<()> {
         let ask = chat_message(&json!({"role": "user", "text": "Reply with the one word: ok"}))?;
-        let mut request =
-            CompletionRequest::new(ask).max_tokens(u64::from(self.cfg.max_tokens));
+        let mut request = CompletionRequest::new(ask).max_tokens(u64::from(self.cfg.max_tokens));
         if let Some(t) = self.cfg.temperature {
             request = request.temperature(t);
         }
@@ -257,7 +283,7 @@ impl InferenceNode {
         let mut cached = request.get("cache").and_then(Value::as_bool) == Some(true)
             && !uncached.load(std::sync::atomic::Ordering::Relaxed);
         if cached {
-            turn = kept(turn);
+            turn = kept_conversation(turn, self.model.cfg.kind);
         }
         // A turn with neither text nor a call (a model that thought and
         // stopped, a server that dropped what it wrote) is asked for again as
@@ -656,13 +682,12 @@ impl InferenceNode {
         };
         let preamble = format!(
             "{}\n\n{format} Reply with one JSON object, \
-             {{\"answers\": [...]}}, holding one answer per record, {n} in all, {order}, each the \
+             {{\"answers\": [...]}}, holding one answer per record, {order}, each the \
              record's answer with its index first: {{\"i\": k, ...}}. Keep going through \
-             every record: the reply is not finished until the answer with \"i\": {last} is written, then close \
+             every record until the last one is written, then close \
              the array and the object. The reply is the JSON object itself: no code fence, no text before or \
              after it.",
             self.prompt.trim_end(),
-            last = n.saturating_sub(1)
         );
         let mut request = CompletionRequest::new(user)
             .preamble(preamble)
@@ -697,7 +722,7 @@ impl InferenceNode {
         let uncached = &self.uncached;
         let cached = self.cfg.cache && !uncached.load(std::sync::atomic::Ordering::Relaxed);
         let reply = if cached {
-            let kept = kept(request.clone());
+            let kept = kept_brief(request.clone(), self.model.cfg.kind);
             match self.model.send(&self.name, kept).await {
                 Err(e) if refuses_the_cache(&format!("{e:#}")) => {
                     tracing::warn!(
@@ -1543,7 +1568,7 @@ mod tests {
         assert_eq!(req["messages"][0]["role"], "system");
         let system = stub::text(&req["messages"][0]["content"]);
         assert!(system.starts_with("You are a test judge."), "{system}");
-        assert!(system.contains("3 in all"), "{system}");
+        assert!(system.contains("holding one answer per record"), "{system}");
         assert_eq!(req["messages"][1]["role"], "user");
         let lines = user_lines(&seen[0]);
         assert_eq!(lines.len(), 3);
@@ -1795,7 +1820,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_kept_brief_has_a_checkpoint_of_its_own() {
+    async fn a_kept_brief_has_a_checkpoint_of_its_own_and_leaves_records_uncached() {
         let (url, seen) = stub::model().await;
         let dir = stub::dir("brief-kept");
         let mut cfg = stub::config(&url);
@@ -1806,10 +1831,111 @@ mod tests {
         let node = cfg.node("judge", &dir).unwrap();
         node.annotate_all(vec![json!({"id": 1, "msg": "refused"})])
             .await;
-        let sent: Value = serde_json::from_str(&seen.lock().await[0]).unwrap();
-        let brief = sent["system"].as_array().unwrap().last().unwrap();
-        assert_eq!(brief["cache_control"]["type"], "ephemeral", "{sent}");
+        node.annotate_all(vec![
+            json!({"id": 1, "msg": "refused"}),
+            json!({"id": 2, "msg": "refused"}),
+            json!({"id": 3, "msg": "refused"}),
+        ])
+        .await;
+        let seen = seen.lock().await;
+        let one: Value = serde_json::from_str(&seen[0]).unwrap();
+        let three: Value = serde_json::from_str(&seen[1]).unwrap();
+        let brief = one["system"].as_array().unwrap().last().unwrap();
+        assert_eq!(brief["cache_control"]["type"], "ephemeral", "{one}");
+        assert!(
+            one.get("cache_control").is_none(),
+            "single-turn judge sets no top-level cache_control over unique records: {one}"
+        );
+        let user_blocks = one["messages"][0]["content"].as_array().unwrap();
+        assert!(
+            user_blocks.iter().all(|b| b.get("cache_control").is_none()),
+            "single-turn judge marks no user block: {one}"
+        );
+        assert_eq!(
+            one["system"], three["system"],
+            "the cached brief stays identical across batch sizes"
+        );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_kept_conversation_caches_its_system_blocks_and_turns() {
+        let (url, seen) = stub::model().await;
+        let dir = stub::dir("chat-kept");
+        let mut cfg = stub::config(&url);
+        cfg.model.kind = ModelKind::Anthropic;
+        cfg.model.api_key = Some("k".into());
+        cfg.node.extra.clear();
+        let node = cfg.node("reviewer", &dir).unwrap();
+        let _ = node
+            .chat(
+                &json!({
+                    "messages": [
+                        {"role": "system", "text": "The table columns."},
+                        {"role": "user", "text": "refused"}
+                    ],
+                    "cache": true
+                })
+                .to_string(),
+            )
+            .await;
+        let sent: Value = serde_json::from_str(&seen.lock().await[0]).unwrap();
+        let system = sent["system"].as_array().unwrap();
+        assert_eq!(
+            system.len(),
+            2,
+            "preamble and leading system message: {sent}"
+        );
+        assert!(system[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("The table columns."));
+        assert_eq!(
+            system[1]["cache_control"]["type"], "ephemeral",
+            "checkpoint sits after the leading system message: {sent}"
+        );
+        assert_eq!(
+            sent["cache_control"]["type"], "ephemeral",
+            "multi-turn conversation keeps top-level cache_control for turns: {sent}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_kept_bedrock_brief_marks_system_only_and_conversation_marks_both() {
+        use rig_core::wire::{Mode, Wire};
+        let wire = rig_bedrock::completion::Converse::new("us.anthropic.claude-sonnet-5");
+        let point = json!({ "cachePoint": { "type": "default" } });
+
+        let brief = kept_brief(
+            CompletionRequest::new("record").preamble("brief"),
+            ModelKind::Bedrock,
+        );
+        let body = serde_json::to_value(wire.encode(brief, Mode::Unary).unwrap().body).unwrap();
+        assert_eq!(body["system"], json!([{ "text": "brief" }, point]));
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([{ "text": "record" }]),
+            "single-turn Bedrock brief leaves the user message uncached: {body}"
+        );
+
+        let chat = kept_conversation(
+            CompletionRequest::new("alert")
+                .messages([Message::system("columns")])
+                .preamble("brief"),
+            ModelKind::Bedrock,
+        );
+        let body = serde_json::to_value(wire.encode(chat, Mode::Unary).unwrap().body).unwrap();
+        assert_eq!(
+            body["system"],
+            json!([{ "text": "brief" }, { "text": "columns" }, point]),
+            "leading system blocks precede the Bedrock system checkpoint: {body}"
+        );
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([{ "text": "alert" }, point]),
+            "multi-turn Bedrock conversation keeps the message checkpoint: {body}"
+        );
     }
 
     #[tokio::test]
@@ -1957,14 +2083,20 @@ mod tests {
         assert!(passes.down() && !passes.takes());
         let began = std::time::Instant::now();
         let out = passes.annotate_unsent(vec![json!({"id": 3})]).await;
-        let said = out[0].as_ref().unwrap()["judge"]["error"].as_str().unwrap().to_string();
+        let said = out[0].as_ref().unwrap()["judge"]["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(said.contains("the model is down"), "{said}");
         assert!(began.elapsed() < std::time::Duration::from_secs(1));
         // due, one request tries it: sent, and refused by the server again
         passes.tried_every(std::time::Duration::ZERO);
         assert!(passes.takes());
         let out = passes.annotate_unsent(vec![json!({"id": 4})]).await;
-        let said = out[0].as_ref().unwrap()["judge"]["error"].as_str().unwrap().to_string();
+        let said = out[0].as_ref().unwrap()["judge"]["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(!said.contains("the model is down"), "sent: {said}");
         assert!(passes.down());
         let _ = std::fs::remove_dir_all(dir);
@@ -2035,7 +2167,10 @@ mod tests {
         assert!(!nodes["judge"].down());
         let asked = seen.lock().await.clone();
         assert_eq!(asked.len(), 1, "{asked:?}");
-        assert!(asked[0].contains("Reply with the one word: ok"), "{asked:?}");
+        assert!(
+            asked[0].contains("Reply with the one word: ok"),
+            "{asked:?}"
+        );
 
         // Nothing listens on port 1.
         cfg.model.url = Some("http://127.0.0.1:1/v1".to_string());

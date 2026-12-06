@@ -10,7 +10,7 @@ use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::prelude::BASE64_STANDARD;
 use rig_core::completion::options::{BaseInput, FinalBody, RawAt, request_params};
-use rig_core::completion::{CacheRetention, CompletionRequest, Message, Replay};
+use rig_core::completion::{CachePoint, CacheRetention, CompletionRequest, Message, Replay};
 use rig_core::error::EncodeError;
 use rig_core::message::{
     AssistantContent, Document, DocumentData, DocumentMediaType, DocumentSourceKind, Image,
@@ -132,14 +132,23 @@ fn base(
             }
         }
     }
-    // tangent's change to rig-bedrock 0.45.0, the only one: the checkpoint
-    // goes at the end of the conversation after a reasoning turn too. 0.45.0
-    // refused it there ("Bedrock rejects a message cache checkpoint after a
-    // reasoning turn"), so a conversation with a model that thinks was sent
-    // whole and uncached on every turn. Converse takes it and reads it back:
-    // us.anthropic.claude-sonnet-5, 2026-11-28, 12054 tokens written by one
-    // request and read by the next.
+    // tangent's changes to rig-bedrock 0.45.0:
+    // 1. the checkpoint goes at the end of the conversation after a reasoning
+    //    turn too. 0.45.0 refused it there ("Bedrock rejects a message cache
+    //    checkpoint after a reasoning turn"), so a conversation with a model
+    //    that thinks was sent whole and uncached on every turn. Converse takes
+    //    it and reads it back: us.anthropic.claude-sonnet-5, 2026-11-28,
+    //    12054 tokens written by one request and read by the next.
+    // 2. a request whose `cache_points` ask only for `System`/`Tools` gets no
+    //    message checkpoint, so a single-turn request caches its brief without
+    //    paying cache-write rates on a user message never read back.
+    let brief_only = !request.cache_points.is_empty()
+        && request
+            .cache_points
+            .iter()
+            .all(|p| matches!(p, CachePoint::System | CachePoint::Tools));
     if let Some(cache) = cache
+        && !brief_only
         && let Some(Value::Array(last)) =
             messages.last_mut().and_then(|last| last.get_mut("content"))
     {
