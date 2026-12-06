@@ -777,15 +777,15 @@ impl Tracker {
         tracker
     }
 
-    /// Marks the pipeline live once the sensor/pipeline starts.
+    /// Marks the pipeline live once the sensor/pipeline starts. What a
+    /// model refused this run for is still said: each model is checked as
+    /// the run starts, which may be before the sensor has, and one that
+    /// refuses is asked nothing more that would say it again.
     pub fn set_watching(&self) {
         let mut g = self.inner.lock().unwrap();
         g.snapshot.state = "watching".to_string();
         g.snapshot.error = None;
         g.snapshot.needs_fda = false;
-        g.snapshot.auth_error = None;
-        g.answered = None;
-        g.refused = None;
         g.snapshot.updated_at = now_rfc3339();
         write_atomic(&g.dir, &g.snapshot);
     }

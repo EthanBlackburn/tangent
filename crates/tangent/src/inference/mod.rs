@@ -532,6 +532,7 @@ impl InferenceNode {
             Err(e) if self.holds() && e.downcast_ref::<model::Unreached>().is_some() => {
                 tracing::warn!(
                     node = %self.name,
+                    model = %self.model.name,
                     records = n,
                     "the model was not reached, and the records are held to be asked again: {e:#}"
                 );
