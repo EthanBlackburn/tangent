@@ -815,6 +815,15 @@ async fn following(
             );
         }
     });
+    // The app was replaced under the watch launchd runs: it stops as a
+    // signal stops it, and launchd starts the new one (replaced.rs).
+    #[cfg(unix)]
+    tokio::spawn(async {
+        crate::replaced::replaced(crate::service::WATCH_LABEL).await;
+        println!("Tangent.app was replaced: stopping, for launchd to start the watch that is in it now.");
+        // the signal the runtime and `signalled` both hear
+        unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    });
     let ran = tangent_runtime::run(config, opts).await;
     let _ = stop.send(());
     let _ = said.await;
