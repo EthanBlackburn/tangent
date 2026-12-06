@@ -290,6 +290,26 @@ impl Ready {
     }
 }
 
+impl Ready {
+    /// Says in the status why the model `said` names does not answer, which
+    /// is `why`, and what its request was refused for when that is its
+    /// credentials. A request sent once, as a model's check is, is not
+    /// tried again, so this is where it is said.
+    fn is_down(&self, status: &Tracker, said: &Said, why: &str) {
+        let credentials = self.credentials.lock().unwrap().clone();
+        if let Some(why) = refused(why, credentials.as_deref()) {
+            status.set_refused(Some(why));
+        }
+        let why = match said.node.as_str() {
+            "judge" => why.to_string(),
+            node => format!("{node}: {why}"),
+        };
+        let mut down = self.down.lock().unwrap();
+        down.insert(said.model.clone(), why);
+        status.set_down(down.values().next().cloned());
+    }
+}
+
 struct MessageMatches {
     want: &'static str,
     matched: bool,
@@ -343,6 +363,12 @@ const TRIED_AGAIN: &str = "inference failed, retrying";
 /// often it is tried and the error, and when one finds it answering again.
 const DOWN: &str = "the model is down: ";
 const ANSWERS_AGAIN: &str = "the model answers again";
+
+/// What the runtime logs for each request a model that is down did not
+/// answer, before the error: what the model said to the one request a
+/// minute that tries it, or, for every other, only that it is down.
+const HELD: &str = "the model was not reached, and the records are held to be asked again: ";
+const NOT_TRIED: &str = "the model is down, and is tried again every";
 
 /// What to do about an AWS sign-in that has run out, for the profile the
 /// watch signs in with.
@@ -493,20 +519,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                     // the error is what follows the last "tries it: "
                     if let Some(rest) = said.message.strip_prefix(DOWN) {
                         let why = rest.split_once("tries it: ").map_or(rest, |(_, e)| e);
-                        // a request sent once, as a model's check is, is
-                        // not tried again: what it was refused for is said
-                        // here
-                        let credentials = self.credentials.lock().unwrap().clone();
-                        if let Some(why) = refused(why, credentials.as_deref()) {
-                            status.set_refused(Some(why));
-                        }
-                        let why = match said.node.as_str() {
-                            "judge" => why.to_string(),
-                            node => format!("{node}: {why}"),
-                        };
-                        let mut down = self.down.lock().unwrap();
-                        down.insert(said.model.clone(), why);
-                        status.set_down(down.values().next().cloned());
+                        self.is_down(status, &said, why);
                     }
                     if said.node == "judge" {
                         if let Some((_, error)) = said
@@ -518,6 +531,20 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                             if let Some(why) = refused(error, credentials.as_deref()) {
                                 status.set_refused(Some(why));
                             }
+                        }
+                    }
+                    return;
+                }
+                // A model that is down is tried once a minute, and need
+                // not say then what it said first: AWS refuses an account
+                // it is still verifying, and then, verified, one it does
+                // not serve the model. What it says now is what is said.
+                if meta.target() == "tangent_runtime::inference" {
+                    let mut said = Said::default();
+                    event.record(&mut said);
+                    if let Some(why) = said.message.strip_prefix(HELD) {
+                        if !why.starts_with(NOT_TRIED) && !said.model.is_empty() {
+                            self.is_down(status, &said, why);
                         }
                     }
                     return;
@@ -887,6 +914,71 @@ mod tests {
 
     /// The pipeline is kept under the data directory, XDG's or the home's,
     /// by what is watched.
+    /// What AWS said to someone's new account, in the order it said it: it
+    /// refused the models' checks while it verified the account, before the
+    /// sensor had started, and a minute later refused the judge's model to
+    /// the account outright. The status says each while it is so.
+    #[test]
+    fn what_a_model_that_is_down_says_now_is_what_the_status_says() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let dir = tempfile::tempdir().unwrap();
+        let status = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
+        let ready = Ready {
+            target: "tangent_runtime::sources::macos",
+            message: "the sensor is started",
+            printed: AtomicBool::new(false),
+            status: Some(status),
+            credentials: std::sync::Mutex::new(None),
+            no_roots: AtomicBool::new(false),
+            starting_over: AtomicBool::new(false),
+            down: Default::default(),
+        };
+        let said = || {
+            let status = crate::status::read(dir.path()).unwrap();
+            (
+                status.auth_error.unwrap_or_default(),
+                status.model_down.unwrap_or_default(),
+            )
+        };
+        const VERIFYING: &str =
+            "ProviderResponseError: status 403 Forbidden: Your account is currently being verified.";
+        const NOT_SERVED: &str = "ProviderResponseError: status 403 Forbidden: \
+             anthropic.claude-haiku-5-5 is not available for this account.";
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(ready), || {
+            tracing::warn!(
+                target: "tangent_runtime::inference::model",
+                node = "judge",
+                model = "judge",
+                "the model is down: requests to it fail at once, and one every 60 s tries it: {VERIFYING}"
+            );
+            tracing::info!(target: "tangent_runtime::sources::macos", "the sensor is started");
+            assert_eq!(
+                said(),
+                (VERIFYING.to_string(), VERIFYING.to_string()),
+                "once watching"
+            );
+
+            // a request that was not sent says nothing of the model
+            tracing::warn!(
+                target: "tangent_runtime::inference",
+                node = "judge",
+                model = "judge",
+                records = 2,
+                "{HELD}{NOT_TRIED} 60 s"
+            );
+            assert_eq!(said().0, VERIFYING);
+
+            tracing::warn!(
+                target: "tangent_runtime::inference",
+                node = "judge",
+                model = "judge",
+                records = 2,
+                "{HELD}{NOT_SERVED}"
+            );
+            assert_eq!(said(), (NOT_SERVED.to_string(), NOT_SERVED.to_string()));
+        });
+    }
+
     #[test]
     fn the_pipeline_is_kept_in_the_data_directory() {
         let both = vars(&[("XDG_DATA_HOME", "/x/data"), ("HOME", "/home/me")]);
