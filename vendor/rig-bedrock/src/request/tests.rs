@@ -215,6 +215,13 @@ fn cache_points_follow_what_the_request_sends() {
         body["messages"][0]["content"],
         json!([{ "text": "q" }, point])
     );
+    let mut brief = cached(vec![Message::system("s"), Message::user("q")]);
+    brief
+        .cache_points
+        .push(rig_core::completion::CachePoint::System);
+    let body = encoded(&wire, brief, Mode::Unary);
+    assert_eq!(body["system"], json!([{ "text": "s" }, point]));
+    assert_eq!(body["messages"][0]["content"], json!([{ "text": "q" }]));
     let signed = whole(
         CLAUDE,
         vec![reasoning("hm", Some("sig")), json!({ "text": "a" })],
