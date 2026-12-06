@@ -86,7 +86,12 @@ impl Pending {
             value["tries"] = json!(tries);
         }
         let value = StateValue::Json(value);
-        self.store.set(PENDING_NS, &key, &value, Some(0)).await?;
+        // In a transaction, which is committed as it ends: the records are
+        // the source's no longer, and a run that is stopping may not be
+        // there a moment from now, when a single write would be.
+        let mut kept = self.store.begin().await?;
+        kept.set(PENDING_NS, &key, &value, Some(0)).await?;
+        kept.commit().await?;
         Ok(Some(key))
     }
 

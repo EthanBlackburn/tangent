@@ -67,7 +67,10 @@ pub trait StateStore: Send + Sync {
     /// A transaction, once every call and transaction before it has ended.
     async fn begin(&self) -> Result<Box<dyn Txn>>;
 
-    // A call on one key or key range is a transaction of that one call.
+    // A call on one key or key range is a transaction of that one call,
+    // unless the store has its own way with them: SQLite's commits those of
+    // a moment together (`sqlite`), and what must be kept at once is written
+    // in a transaction.
 
     async fn get(&self, ns: &str, key: &str) -> Result<Option<StateValue>> {
         let mut t = self.begin().await?;
@@ -125,6 +128,13 @@ pub trait StateStore: Send + Sync {
 
     /// Drop everything.
     async fn reset(&self) -> Result<()>;
+
+    /// Commits every write the store has taken and not committed yet, for a
+    /// run that is ending. A store that commits each as it takes it has
+    /// none.
+    async fn settle(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Calls that see each other's writes and land together: `commit` keeps

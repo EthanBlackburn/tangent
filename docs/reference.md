@@ -73,7 +73,9 @@ A call can also end with nothing wrong in the plugin: the model it asks was not 
 
 Each state call stands alone: two workers running a plugin can interleave one's read with the other's write. A plugin that reads state and writes what depends on it makes them one transaction: `state.begin()`, its reads and writes, then `state.commit()`, or `state.rollback()`. They see each other's writes and land together, or not at all, however many workers run the plugin. A plugin that keeps state per tenant puts the tenant in its keys: [examples/counter](/examples/counter) counts events per org under `count:<org>`, and marks "first time this org did X" in a transaction. No other state call runs while one is open, so begin late, after the parsing, and commit early. A second `begin`, or a remote call, inside one fails, and a call that returns with one open has it rolled back, with a warning: only what a plugin commits is kept.
 
-The store is readable while the pipeline runs:
+A state call outside a transaction is not written to disk on its own: `sqlite` commits those of a second together, since each commit writes whole pages and a plugin that keeps a row per process or per user would otherwise write megabytes a second to a small file. The plugin and every other reads them at once. They are on disk within a second, and a transaction when it commits, with the calls before it: a pipeline that is killed loses the last second of what was written outside one, and one that is stopped loses nothing.
+
+The store is readable while the pipeline runs, a write outside a transaction a second late at most:
 
 ```bash
 tangent state --config tangent.yaml ls                          # keys per namespace

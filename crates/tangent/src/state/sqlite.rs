@@ -4,6 +4,21 @@
 //! read-only without the lock. Calls are microseconds of local I/O, so they
 //! run inline on the async executor.
 //!
+//! A call on its own (a `set`, a `del`, an `incr` outside a transaction) is
+//! not a commit of its own. SQLite writes a commit a page at a time, and one
+//! row of a few hundred bytes is three pages of it, the table's and two of
+//! the index on `expires_at`: 12 KB. A Mac pack that keeps a row for each
+//! process, on a Mac starting 150 a second, wrote 4 MB a second that way,
+//! 45 GB in two hours, to a file of a megabyte. The store takes such writes
+//! into one transaction of its own and commits it [`GATHERED_FOR`] after the
+//! first of them, so a page that many of them touch is written once: about
+//! a fortieth of the bytes. Every call on the store sees them at once, being
+//! on the same connection. A reader in another process sees them when they
+//! are committed, and a process that is killed loses those of its last
+//! second. A transaction (`begin` to `commit`) is committed as it ends, as
+//! before, and what was gathered before it with it: a write that must be
+//! kept before the next thing happens is made in one.
+//!
 //! Schema: `state(ns, key, kind, value, expires_at, updated_at)`.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,6 +30,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::fs::{create_dir_all, OpenOptions};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tangent_shared::runtime::StateConfig;
@@ -28,6 +44,12 @@ static OPEN_GUARD: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 /// Expired rows a purge deletes per turn: about 20 ms on a table of a
 /// million rows, as long as a call that comes in meanwhile waits on it.
 const PURGE_BATCH: usize = 1000;
+
+/// How long single writes are gathered before they are committed together:
+/// what a killed process loses of them, and how far behind a reader in
+/// another process may be. Longer saves little more: at 150 processes a
+/// second, 120 KB a second is written at one second and 78 KB at five.
+const GATHERED_FOR: Duration = Duration::from_secs(1);
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS state (
@@ -50,6 +72,40 @@ pub struct SqliteStore {
     /// None: a reader's handle.
     lock: Option<Arc<std::fs::File>>,
     cfg: StateConfig,
+    /// The single writes taken and not yet committed.
+    gathered: Arc<Gathered>,
+    /// How long they are gathered for: none commits each as it is made.
+    gathered_for: Duration,
+}
+
+/// The store's own transaction, which holds the single writes it has
+/// gathered: whether it is open, and whether a task waits to commit it.
+/// Both are read and written with the store's turn, so never while a
+/// transaction of a caller's is open.
+#[derive(Default)]
+struct Gathered {
+    open: AtomicBool,
+    timed: AtomicBool,
+}
+
+impl Gathered {
+    /// Commits what was gathered, if anything was.
+    fn commit(&self, conn: &Connection) -> Result<()> {
+        if !self.open.swap(false, Ordering::Relaxed) {
+            return Ok(());
+        }
+        // As it does on some errors, a full disk among them.
+        if conn.is_autocommit() {
+            bail!("SQLite rolled back the single writes of the last moments; they are not kept");
+        }
+        conn.execute_batch("COMMIT").map_err(|e| {
+            if !conn.is_autocommit() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+            anyhow!(e)
+                .context("committing the single writes of the last moments; they are not kept")
+        })
+    }
 }
 
 impl SqliteStore {
@@ -81,6 +137,8 @@ impl SqliteStore {
             turn: Default::default(),
             lock: Some(Arc::new(lock)),
             cfg: cfg.clone(),
+            gathered: Default::default(),
+            gathered_for: GATHERED_FOR,
         })
     }
 
@@ -108,7 +166,64 @@ impl SqliteStore {
             turn: Default::default(),
             lock: None,
             cfg: StateConfig::default(),
+            gathered: Default::default(),
+            gathered_for: GATHERED_FOR,
         })
+    }
+
+    /// Runs `op`, the write of one call that is in no transaction, in the
+    /// store's own, which it opens when none is. Called with the store's
+    /// turn. An `op` that fails has written nothing, and what was gathered
+    /// before it stands.
+    fn write<T>(&self, conn: &Connection, op: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if self.gathered.open.load(Ordering::Relaxed) {
+            if !conn.is_autocommit() {
+                return op(conn);
+            }
+            // As it does on some errors, a full disk among them.
+            self.gathered.open.store(false, Ordering::Relaxed);
+            tracing::warn!(target: "state", "SQLite rolled back the single writes of the last moments; they are not kept");
+        }
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        if self.commits_later() {
+            self.gathered.open.store(true, Ordering::Relaxed);
+            return op(conn);
+        }
+        // Nothing would commit it later: this write is a commit of its own.
+        let out = op(conn);
+        let ended = conn.execute_batch(if out.is_ok() { "COMMIT" } else { "ROLLBACK" });
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        let out = out?;
+        ended?;
+        Ok(out)
+    }
+
+    /// Whether a task will commit the store's transaction: one is started
+    /// unless one waits already, to commit [`Self::gathered_for`] from now.
+    /// None can be outside a runtime, or when nothing is gathered.
+    fn commits_later(&self) -> bool {
+        if self.gathered_for.is_zero() {
+            return false;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return false;
+        };
+        if self.gathered.timed.swap(true, Ordering::Relaxed) {
+            return true;
+        }
+        let (conn, turn) = (Arc::clone(&self.conn), Arc::clone(&self.turn));
+        let (gathered, wait) = (Arc::clone(&self.gathered), self.gathered_for);
+        runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            let _turn = turn.lock().await;
+            gathered.timed.store(false, Ordering::Relaxed);
+            if let Err(e) = gathered.commit(&conn.lock()) {
+                tracing::warn!(target: "state", "{e:#}");
+            }
+        });
+        true
     }
 
     /// Run a read-only SQL statement and return the rows as JSON objects.
@@ -197,12 +312,16 @@ impl StateStore for SqliteStore {
     async fn begin(&self) -> Result<Box<dyn Txn>> {
         let turn = Arc::clone(&self.turn).lock_owned().await;
         let writer = self.lock.is_some();
-        // A writer takes SQLite's write lock at once, so nothing outside the
-        // process slips a write between its reads and its writes; a reader
-        // reads one snapshot.
-        self.conn
-            .lock()
-            .execute_batch(if writer { "BEGIN IMMEDIATE" } else { "BEGIN" })?;
+        {
+            let conn = self.conn.lock();
+            // The single writes before it are kept before it begins: it
+            // ends with a commit of its own, or with nothing of it kept.
+            self.gathered.commit(&conn)?;
+            // A writer takes SQLite's write lock at once, so nothing outside
+            // the process slips a write between its reads and its writes; a
+            // reader reads one snapshot.
+            conn.execute_batch(if writer { "BEGIN IMMEDIATE" } else { "BEGIN" })?;
+        }
         Ok(Box::new(SqliteTxn {
             conn: Arc::clone(&self.conn),
             cfg: self.cfg.clone(),
@@ -210,6 +329,59 @@ impl StateStore for SqliteStore {
             open: true,
             _turn: turn,
         }))
+    }
+
+    // A call on one key or key range takes a turn, and its write is
+    // gathered with the others' ([`SqliteStore::write`]).
+
+    async fn get(&self, ns: &str, key: &str) -> Result<Option<StateValue>> {
+        let _turn = self.turn.lock().await;
+        let conn = self.conn.lock();
+        match read(&conn, ns, key)? {
+            Read::Is(v) => Ok(Some(v)),
+            Read::Nothing => Ok(None),
+            Read::Expired => {
+                // A reader leaves the row to the writer.
+                if self.lock.is_some() {
+                    self.write(&conn, |conn| remove(conn, ns, key))?;
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    async fn set(
+        &self,
+        ns: &str,
+        key: &str,
+        value: &StateValue,
+        ttl_ms: Option<u64>,
+    ) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let conn = self.conn.lock();
+        self.write(&conn, |conn| put(conn, &self.cfg, ns, key, value, ttl_ms))
+    }
+
+    async fn del(&self, ns: &str, key: &str) -> Result<bool> {
+        let _turn = self.turn.lock().await;
+        let conn = self.conn.lock();
+        self.write(&conn, |conn| remove(conn, ns, key))
+    }
+
+    async fn incr(&self, ns: &str, key: &str, by: i64, ttl_ms: Option<u64>) -> Result<i64> {
+        let _turn = self.turn.lock().await;
+        let conn = self.conn.lock();
+        self.write(&conn, |conn| add(conn, &self.cfg, ns, key, by, ttl_ms))
+    }
+
+    async fn range(&self, ns: &str, from: &str, to: &str, limit: usize) -> Result<Vec<Entry>> {
+        let _turn = self.turn.lock().await;
+        slice(&self.conn.lock(), ns, from, to, limit)
+    }
+
+    async fn settle(&self) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        self.gathered.commit(&self.conn.lock())
     }
 
     async fn scan(&self, ns: Option<&str>, key_prefix: &str, limit: usize) -> Result<Vec<Entry>> {
@@ -311,34 +483,127 @@ impl SqliteTxn {
     }
 }
 
+/// What a key holds.
+enum Read {
+    Is(StateValue),
+    Nothing,
+    /// A row that has run out, which its reader deletes when it may.
+    Expired,
+}
+
+fn read(conn: &Connection, ns: &str, key: &str) -> Result<Read> {
+    let now = now_ms() as i64;
+    let found = conn
+        .prepare_cached("SELECT kind, value, expires_at FROM state WHERE ns = ?1 AND key = ?2")?
+        .query_row(params![ns, key], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Value>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })
+        .optional()?;
+    Ok(match found {
+        None => Read::Nothing,
+        Some((_, _, Some(exp))) if exp <= now => Read::Expired,
+        Some((kind, raw, _)) => Read::Is(from_sqlite(&kind, raw)?),
+    })
+}
+
+fn put(
+    conn: &Connection,
+    cfg: &StateConfig,
+    ns: &str,
+    key: &str,
+    value: &StateValue,
+    ttl_ms: Option<u64>,
+) -> Result<()> {
+    let now = now_ms();
+    let (kind, raw) = to_sqlite(value)?;
+    let expires_at = expires_at(cfg, ttl_ms, now).map(|e| e as i64);
+    conn.execute(
+        "INSERT INTO state (ns, key, kind, value, expires_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (ns, key) DO UPDATE SET
+            kind = excluded.kind, value = excluded.value,
+            expires_at = excluded.expires_at, updated_at = excluded.updated_at",
+        params![ns, key, kind, raw, expires_at, now as i64],
+    )?;
+    Ok(())
+}
+
+fn remove(conn: &Connection, ns: &str, key: &str) -> Result<bool> {
+    let n = conn.execute(
+        "DELETE FROM state WHERE ns = ?1 AND key = ?2",
+        params![ns, key],
+    )?;
+    Ok(n > 0)
+}
+
+fn add(
+    conn: &Connection,
+    cfg: &StateConfig,
+    ns: &str,
+    key: &str,
+    by: i64,
+    ttl_ms: Option<u64>,
+) -> Result<i64> {
+    let now = now_ms();
+    let expires_at = expires_at(cfg, ttl_ms, now).map(|e| e as i64);
+    let current: Option<(String, Value, Option<i64>)> = conn
+        .query_row(
+            "SELECT kind, value, expires_at FROM state WHERE ns = ?1 AND key = ?2",
+            params![ns, key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let base = match current {
+        Some((_, _, Some(exp))) if exp <= now as i64 => 0,
+        Some((kind, raw, _)) => match from_sqlite(&kind, raw)? {
+            StateValue::Int(i) => i,
+            other => bail!("incr on a non-integer value: {other:?}"),
+        },
+        None => 0,
+    };
+    let next = base.saturating_add(by);
+    conn.execute(
+        "INSERT INTO state (ns, key, kind, value, expires_at, updated_at)
+         VALUES (?1, ?2, 'int', ?3, ?4, ?5)
+         ON CONFLICT (ns, key) DO UPDATE SET
+            kind = 'int', value = excluded.value,
+            expires_at = excluded.expires_at, updated_at = excluded.updated_at",
+        params![ns, key, Value::Integer(next), expires_at, now as i64],
+    )?;
+    Ok(next)
+}
+
+fn slice(conn: &Connection, ns: &str, from: &str, to: &str, limit: usize) -> Result<Vec<Entry>> {
+    let now = now_ms() as i64;
+    // Walks the primary key (ns, key): one index range.
+    let mut st = conn.prepare_cached(
+        "SELECT ns, key, kind, value, expires_at, updated_at FROM state
+         WHERE ns = ?1 AND key >= ?2 AND key < ?3
+           AND (expires_at IS NULL OR expires_at > ?4)
+         ORDER BY key LIMIT ?5",
+    )?;
+    let rows = st.query_map(params![ns, from, to, now, limit as i64], row_entry)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 #[async_trait]
 impl Txn for SqliteTxn {
     async fn get(&mut self, ns: &str, key: &str) -> Result<Option<StateValue>> {
-        let now = now_ms() as i64;
         let conn = self.conn()?;
-        let found = conn
-            .prepare_cached("SELECT kind, value, expires_at FROM state WHERE ns = ?1 AND key = ?2")?
-            .query_row(params![ns, key], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Value>(1)?,
-                    r.get::<_, Option<i64>>(2)?,
-                ))
-            })
-            .optional()?;
-        match found {
-            None => Ok(None),
-            Some((_, _, Some(exp))) if exp <= now => {
+        match read(&conn, ns, key)? {
+            Read::Is(v) => Ok(Some(v)),
+            Read::Nothing => Ok(None),
+            Read::Expired => {
                 // A reader leaves the row to the writer.
                 if self.writer {
-                    conn.execute(
-                        "DELETE FROM state WHERE ns = ?1 AND key = ?2",
-                        params![ns, key],
-                    )?;
+                    remove(&conn, ns, key)?;
                 }
                 Ok(None)
             }
-            Some((kind, raw, _)) => Ok(Some(from_sqlite(&kind, raw)?)),
         }
     }
 
@@ -349,71 +614,23 @@ impl Txn for SqliteTxn {
         value: &StateValue,
         ttl_ms: Option<u64>,
     ) -> Result<()> {
-        let now = now_ms();
-        let (kind, raw) = to_sqlite(value)?;
-        let expires_at = expires_at(&self.cfg, ttl_ms, now).map(|e| e as i64);
-        self.conn()?.execute(
-            "INSERT INTO state (ns, key, kind, value, expires_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (ns, key) DO UPDATE SET
-                kind = excluded.kind, value = excluded.value,
-                expires_at = excluded.expires_at, updated_at = excluded.updated_at",
-            params![ns, key, kind, raw, expires_at, now as i64],
-        )?;
-        Ok(())
+        let conn = self.conn()?;
+        put(&conn, &self.cfg, ns, key, value, ttl_ms)
     }
 
     async fn del(&mut self, ns: &str, key: &str) -> Result<bool> {
-        let n = self.conn()?.execute(
-            "DELETE FROM state WHERE ns = ?1 AND key = ?2",
-            params![ns, key],
-        )?;
-        Ok(n > 0)
+        let conn = self.conn()?;
+        remove(&conn, ns, key)
     }
 
     async fn incr(&mut self, ns: &str, key: &str, by: i64, ttl_ms: Option<u64>) -> Result<i64> {
-        let now = now_ms();
-        let expires_at = expires_at(&self.cfg, ttl_ms, now).map(|e| e as i64);
         let conn = self.conn()?;
-        let current: Option<(String, Value, Option<i64>)> = conn
-            .query_row(
-                "SELECT kind, value, expires_at FROM state WHERE ns = ?1 AND key = ?2",
-                params![ns, key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let base = match current {
-            Some((_, _, Some(exp))) if exp <= now as i64 => 0,
-            Some((kind, raw, _)) => match from_sqlite(&kind, raw)? {
-                StateValue::Int(i) => i,
-                other => bail!("incr on a non-integer value: {other:?}"),
-            },
-            None => 0,
-        };
-        let next = base.saturating_add(by);
-        conn.execute(
-            "INSERT INTO state (ns, key, kind, value, expires_at, updated_at)
-             VALUES (?1, ?2, 'int', ?3, ?4, ?5)
-             ON CONFLICT (ns, key) DO UPDATE SET
-                kind = 'int', value = excluded.value,
-                expires_at = excluded.expires_at, updated_at = excluded.updated_at",
-            params![ns, key, Value::Integer(next), expires_at, now as i64],
-        )?;
-        Ok(next)
+        add(&conn, &self.cfg, ns, key, by, ttl_ms)
     }
 
     async fn range(&mut self, ns: &str, from: &str, to: &str, limit: usize) -> Result<Vec<Entry>> {
-        let now = now_ms() as i64;
         let conn = self.conn()?;
-        // Walks the primary key (ns, key): one index range.
-        let mut st = conn.prepare_cached(
-            "SELECT ns, key, kind, value, expires_at, updated_at FROM state
-             WHERE ns = ?1 AND key >= ?2 AND key < ?3
-               AND (expires_at IS NULL OR expires_at > ?4)
-             ORDER BY key LIMIT ?5",
-        )?;
-        let rows = st.query_map(params![ns, from, to, now, limit as i64], row_entry)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        slice(&conn, ns, from, to, limit)
     }
 
     async fn commit(mut self: Box<Self>) -> Result<()> {
@@ -431,6 +648,16 @@ impl Drop for SqliteTxn {
             if let Err(e) = conn.execute_batch("ROLLBACK") {
                 tracing::warn!(target: "state", "rolling a transaction back: {e}");
             }
+        }
+    }
+}
+
+/// A store that is let go of keeps what it had gathered. Nothing else has
+/// the connection then: a transaction of a caller's began by committing it.
+impl Drop for SqliteStore {
+    fn drop(&mut self) {
+        if let Err(e) = self.gathered.commit(&self.conn.lock()) {
+            tracing::warn!(target: "state", "{e:#}");
         }
     }
 }
@@ -506,6 +733,159 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A store that gathers for `wait`, and what a reader in another
+    /// process finds under a key of `ns`.
+    fn gathering(name: &str, wait: Duration) -> (std::path::PathBuf, SqliteStore) {
+        let dir = temp_dir(name);
+        let mut store = SqliteStore::open(&StateConfig::default(), &dir).unwrap();
+        store.gathered_for = wait;
+        (dir, store)
+    }
+
+    async fn committed(dir: &Path, key: &str) -> Option<StateValue> {
+        let reader =
+            SqliteStore::open_readonly(&sqlite_path(&StateConfig::default(), dir)).unwrap();
+        reader.get("ns", key).await.unwrap()
+    }
+
+    const LONG: Duration = Duration::from_secs(3600);
+
+    /// Single writes are the store's own callers' to read at once, and
+    /// committed together a moment after the first of them.
+    #[tokio::test]
+    async fn single_writes_are_committed_together_a_moment_later() {
+        let (dir, store) = gathering("gathered", Duration::from_millis(100));
+        store
+            .set("ns", "a", &StateValue::Int(1), None)
+            .await
+            .unwrap();
+        assert_eq!(store.incr("ns", "n", 2, None).await.unwrap(), 2);
+        assert_eq!(store.incr("ns", "n", 2, None).await.unwrap(), 4);
+        assert_eq!(
+            store.get("ns", "a").await.unwrap(),
+            Some(StateValue::Int(1))
+        );
+        assert_eq!(committed(&dir, "a").await, None, "not yet");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(committed(&dir, "a").await, Some(StateValue::Int(1)));
+        assert_eq!(committed(&dir, "n").await, Some(StateValue::Int(4)));
+        // and those after it, a moment after the first of those
+        assert!(store.del("ns", "a").await.unwrap());
+        assert_eq!(
+            committed(&dir, "a").await,
+            Some(StateValue::Int(1)),
+            "not yet"
+        );
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(committed(&dir, "a").await, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A transaction is committed as it ends, with the single writes that
+    /// came before it; one that is dropped takes none of them with it.
+    #[tokio::test]
+    async fn a_transaction_keeps_the_single_writes_before_it() {
+        let (dir, store) = gathering("gathered-txn", LONG);
+        store
+            .set("ns", "a", &StateValue::Int(1), None)
+            .await
+            .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        assert_eq!(committed(&dir, "a").await, Some(StateValue::Int(1)));
+        tx.set("ns", "b", &StateValue::Int(2), None).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(committed(&dir, "b").await, Some(StateValue::Int(2)));
+
+        store
+            .set("ns", "c", &StateValue::Int(3), None)
+            .await
+            .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        tx.set("ns", "d", &StateValue::Int(4), None).await.unwrap();
+        drop(tx);
+        assert_eq!(committed(&dir, "c").await, Some(StateValue::Int(3)));
+        assert_eq!(committed(&dir, "d").await, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A run that ends keeps what it had gathered: when it settles, and
+    /// when the store is let go of.
+    #[tokio::test]
+    async fn what_was_gathered_is_kept_when_the_run_ends() {
+        let (dir, store) = gathering("gathered-end", LONG);
+        store
+            .set("ns", "a", &StateValue::Int(1), None)
+            .await
+            .unwrap();
+        store.settle().await.unwrap();
+        assert_eq!(committed(&dir, "a").await, Some(StateValue::Int(1)));
+        store
+            .set("ns", "b", &StateValue::Int(2), None)
+            .await
+            .unwrap();
+        drop(store);
+        assert_eq!(committed(&dir, "b").await, Some(StateValue::Int(2)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A single write that fails writes nothing, and takes nothing of what
+    /// was gathered before it.
+    #[tokio::test]
+    async fn a_single_write_that_fails_leaves_the_others() {
+        let (dir, store) = gathering("gathered-fails", LONG);
+        store
+            .set("ns", "word", &StateValue::Str("x".into()), None)
+            .await
+            .unwrap();
+        assert!(
+            store.incr("ns", "word", 1, None).await.is_err(),
+            "not a number"
+        );
+        store
+            .set("ns", "after", &StateValue::Int(1), None)
+            .await
+            .unwrap();
+        store.settle().await.unwrap();
+        assert_eq!(
+            committed(&dir, "word").await,
+            Some(StateValue::Str("x".into()))
+        );
+        assert_eq!(committed(&dir, "after").await, Some(StateValue::Int(1)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What it is for. A process's row is written when it forks, when it
+    /// execs and when it exits, and each of those alone is a commit of
+    /// three pages: gathered, a page many of them touch is written once.
+    #[tokio::test]
+    async fn gathered_writes_are_a_fraction_of_the_bytes() {
+        async fn written(name: &str, wait: Duration) -> u64 {
+            let (dir, store) = gathering(name, wait);
+            let row = StateValue::Str("some-tool --flag value /Users/x/code/project ".repeat(7));
+            for pid in 1000..1100 {
+                for _ in ["fork", "exec", "exit"] {
+                    store
+                        .set("ns", &format!("p:{pid}"), &row, None)
+                        .await
+                        .unwrap();
+                }
+            }
+            store.settle().await.unwrap();
+            // under the 1000 pages a checkpoint starts at, the log's size is
+            // every page that was written
+            let mut wal = sqlite_path(&StateConfig::default(), &dir).into_os_string();
+            wal.push("-wal");
+            let bytes = std::fs::metadata(wal).unwrap().len();
+            drop(store);
+            let _ = std::fs::remove_dir_all(dir);
+            bytes
+        }
+        let alone = written("bytes-alone", Duration::ZERO).await;
+        let gathered = written("bytes-gathered", LONG).await;
+        assert!(alone > 2_000_000, "300 commits of three pages: {alone}");
+        assert!(gathered * 20 < alone, "{gathered} gathered, {alone} alone");
+    }
+
     #[tokio::test]
     async fn readers_see_the_runtime_writes_without_the_lock() {
         let dir = temp_dir("reader");
@@ -514,6 +894,8 @@ mod tests {
             .set("detect", "org-1:seen", &StateValue::Int(3), Some(0))
             .await
             .unwrap();
+        // a single write is another process's to read once it is committed
+        store.settle().await.unwrap();
         let path = sqlite_path(&StateConfig::default(), &dir);
         let reader = SqliteStore::open_readonly(&path).unwrap();
         assert_eq!(
@@ -542,6 +924,7 @@ mod tests {
             .set("sources", "okta:seen:1", &StateValue::Bool(true), Some(1))
             .await
             .unwrap();
+        writer.settle().await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
         let reader =
             SqliteStore::open_readonly(&sqlite_path(&StateConfig::default(), &dir)).unwrap();
@@ -740,6 +1123,7 @@ mod tests {
             .set("history", "seen", &StateValue::Int(3), Some(0))
             .await
             .unwrap();
+        writer.settle().await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
         assert_eq!(
             reader.get("history", "seen").await.unwrap(),
