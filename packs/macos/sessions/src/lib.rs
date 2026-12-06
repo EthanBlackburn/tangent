@@ -5,12 +5,14 @@
 //! each record's `session`, and the config groups them by it, a few minutes
 //! at a time. One endpoint event is a fragment; a marketplace refresh is two
 //! thousand of them in a second. The summary says, for each program in the
-//! session, what it is, what started it, the commands it ran with how often,
-//! and what it did to the files that matter, by what was done: every file
-//! named, or for many under one directory, the directory with a count and a
-//! few names. The groups that chose the files, and the plugin's facts, stay
-//! out: a model reads `persistence` or `credentials` on a file as a verdict.
-//! Every record still reaches the lake as it was.
+//! session, what it is, what started it, the commands it ran with how often
+//! (a compiler's hundreds of long lines in a build as the first of each
+//! kind, with how many), and what it did to the files that matter, by what
+//! was done: every file named, or for many under one directory, the
+//! directory with a count and a few names. The groups that chose the files,
+//! and the plugin's facts, stay out: a model reads `persistence` or
+//! `credentials` on a file as a verdict. Every record still reaches the lake
+//! as it was.
 //!
 //! One kind of session gets no summary, and so is not judged
 //! ([`idle_service`]): macOS starting a service of its own that then does
@@ -41,8 +43,11 @@ export!(Component);
 
 /// A summary is written whole. One longer than this goes out in parts, each
 /// about this long: nothing a session did is left out for the session having
-/// done a great deal, which a session can do on purpose. A part is one request
-/// to the judge, within its `batch_bytes` (judge.yaml).
+/// done a great deal, which a session can do on purpose. The one thing shown
+/// in short is a build tool's long lines to its compiler, alike but for
+/// their files ([`summary::alike`]), which were most of what a busy Mac
+/// sent. A part is one request to the judge, within its `batch_bytes`
+/// (judge.yaml).
 const PART_BYTES: usize = 32_000;
 /// What every part of a summary in parts spends on the window's files and
 /// destinations across all its programs ([`across`]).
@@ -1352,6 +1357,294 @@ mod tests {
             &[long.clone(), exec("/bin/ls", &["ls"], 1), long],
         ));
         assert_eq!(all(&ps, "ran").len(), 2);
+    }
+
+    /// A build's compiler lines, alike but for the file each is given, are
+    /// one line with how many there were; a line with an option the others
+    /// lack is its own.
+    #[test]
+    fn command_lines_alike_but_for_their_paths_are_one() {
+        let clang = "/usr/bin/clang";
+        let flags = "-O2 ".repeat(120);
+        let compile = |i: usize| {
+            let (src, obj) = (format!("/Users/dev/x/src/f{i}.c"), format!("/tmp/o/f{i}.o"));
+            let mut args = vec!["clang".to_string(), "-c".into(), src];
+            args.extend(flags.split_whitespace().map(str::to_string));
+            args.extend(["-I/opt/include".to_string(), "-o".into(), obj]);
+            args
+        };
+        let mut recs: Vec<Value> = (0..300)
+            .map(|i| {
+                let args = compile(i);
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                exec(clang, &args, i)
+            })
+            .collect();
+        // the same again: a line run twice is still one line
+        let again = compile(7);
+        let again: Vec<&str> = again.iter().map(String::as_str).collect();
+        recs.push(exec(clang, &again, 300));
+        recs.push(exec(
+            clang,
+            &[
+                "clang",
+                "-c",
+                "/Users/dev/x/src/g.c",
+                "-fplugin=/tmp/p.dylib",
+                "-o",
+                "/tmp/o/g.o",
+            ],
+            301,
+        ));
+        let s = summary("9", &recs);
+        let ran: Vec<&str> = s["programs"][0]["ran"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect();
+        assert_eq!(ran.len(), 2, "{ran:?}");
+        assert!(
+            ran[0].starts_with("/usr/bin/clang -c /Users/dev/x/src/f0.c -O2"),
+            "{}",
+            ran[0]
+        );
+        assert!(
+            ran[0].ends_with(
+                "-o /tmp/o/f0.o … and 299 more like it but for paths and option values (301 starts in all)"
+            ),
+            "{}",
+            ran[0]
+        );
+        assert_eq!(
+            ran[1],
+            "/usr/bin/clang -c /Users/dev/x/src/g.c -fplugin=/tmp/p.dylib -o /tmp/o/g.o"
+        );
+        // and the build is one request to the judge, not several
+        assert_eq!(parts(s).len(), 1);
+
+        // the line that stands for the others is shown by its start and its end
+        let objects: Vec<String> = (0..400).map(|i| format!("/tmp/o/f{i}.o")).collect();
+        let link = |out: &str| {
+            let mut args = vec!["cc"];
+            args.extend(objects.iter().map(String::as_str));
+            args.extend(["-o", out, "-nodefaultlibs"]);
+            exec("/usr/bin/cc", &args, 0)
+        };
+        let s = summary("9", &[link("/tmp/a"), link("/tmp/b")]);
+        let line = s["programs"][0]["ran"][0].as_str().unwrap();
+        assert!(line.len() < ALIKE_START + ALIKE_END + 200, "{}", line.len());
+        assert!(line.contains(" bytes … "), "{line}");
+        assert!(
+            line.contains("-o /tmp/a -nodefaultlibs … and 1 more like it"),
+            "{line}"
+        );
+    }
+
+    /// Lines are alike by their options and their words, and by nothing
+    /// else: another word, another address or another option is another line.
+    #[test]
+    fn a_line_with_another_word_or_address_is_not_alike() {
+        let said =
+            |args: &[&str]| alike(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(
+            said(&[
+                "--crate-name",
+                "anyhow",
+                "--edition=2021",
+                "-L",
+                "dependency=/t/deps",
+                "/c/anyhow/src/lib.rs"
+            ]),
+            said(&[
+                "--crate-name",
+                "serde",
+                "/c/serde/src/lib.rs",
+                "--edition=2018",
+                "-L",
+                "dependency=/u/deps",
+                "-L",
+                "x"
+            ]),
+        );
+        assert_eq!(
+            said(&["-I/a", "CC=/usr/bin/cc"]),
+            said(&["-I/b/c", "CC=~/bin/cc"])
+        );
+        for (one, other) in [
+            (&["push", "origin"][..], &["pull", "origin"][..]),
+            (
+                &["-s", "https://a.example/x"],
+                &["-s", "https://b.example/x"],
+            ),
+            (&["-c", "/a.c"], &["-c", "/a.c", "-fplugin=/p.dylib"]),
+            (&["MODE=fast"], &["MODE=slow"]),
+            (&["load", "/a.plist"], &["unload", "/a.plist"]),
+            (&["--", "-rf"], &["--", "-v"]),
+            // a script is not a path, for the slashes in it
+            (&["s|^\\./||"], &["s|^lib/|bin/|"]),
+            (&["print $1"], &["print $2"]),
+        ] {
+            assert_ne!(said(one), said(other), "{one:?} {other:?}");
+        }
+        assert!(is_path("/Users/dev/My Project/a.c") && is_path("src/main.c") && is_path("~/x"));
+        assert!(!is_path("main.c") && !is_path("s|^\\./||") && !is_path("a b/c"));
+        // what is handed to a shell, an interpreter or a runtime is code:
+        // such a line is like no other
+        for handed in [
+            &["exec", "vm", "sh", "-c", "id"][..],
+            &["-u", "root", "/bin/bash", "/tmp/x.sh"],
+            &["/opt/homebrew/bin/python3", "x.py"],
+            &["-0", "node", "-e", "1"],
+        ] {
+            let args: Vec<String> = handed.iter().map(|a| a.to_string()).collect();
+            assert_eq!(alike(&args), None, "{handed:?}");
+        }
+        // a directory of that name is not one
+        let args: Vec<String> = ["-L", "/usr/lib/swift", "-I/opt/include/ruby-4.0.0/ruby"]
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        assert!(alike(&args).is_some());
+
+        // in a summary: forty long lines to forty addresses stay forty, and
+        // so do forty words
+        let pad = "-H x ".repeat(120);
+        let mut args: Vec<Vec<String>> = Vec::new();
+        for i in 0..40 {
+            let mut a = vec!["curl".to_string()];
+            a.extend(pad.split_whitespace().map(str::to_string));
+            a.push(format!("https://h{i}.example/up"));
+            args.push(a);
+        }
+        let recs: Vec<Value> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                exec(
+                    "/usr/bin/curl",
+                    &a.iter().map(String::as_str).collect::<Vec<_>>(),
+                    i,
+                )
+            })
+            .collect();
+        let s = summary("9", &recs);
+        assert_eq!(s["programs"][0]["ran"].as_array().unwrap().len(), 40, "{s}");
+    }
+
+    /// What is never shown as one: a shell's or an interpreter's lines, the
+    /// lines of a program with a file, a connection or a steering variable
+    /// on it, and the lines of a program that ran little.
+    #[test]
+    fn command_lines_that_may_explain_a_program_are_each_shown() {
+        let long = "-O2 ".repeat(120);
+        let many = |path: &str, with: &dyn Fn(&mut Value)| {
+            let recs: Vec<Value> = (0..60)
+                .map(|i| {
+                    let file = format!("/Users/dev/x/f{i}");
+                    let mut args = vec![path, file.as_str()];
+                    args.extend(long.split_whitespace());
+                    let mut r = exec(path, &args, i);
+                    with(&mut r);
+                    r
+                })
+                .collect();
+            let s = summary("9", &recs);
+            let p = s["programs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p.get("ran").is_some())
+                .unwrap();
+            p["ran"].as_array().unwrap().len()
+        };
+        let as_is = |_: &mut Value| {};
+        assert_eq!(many("/usr/bin/clang", &as_is), 1);
+        for runs in [
+            "/bin/zsh",
+            "/bin/bash",
+            "/usr/bin/python3",
+            "/opt/homebrew/bin/node",
+            "/usr/bin/osascript",
+        ] {
+            assert_eq!(many(runs, &as_is), 60, "{runs}");
+        }
+        // a script is its interpreter's
+        let script = |r: &mut Value| r["process"]["name"] = json!("build.sh");
+        assert_eq!(many("/bin/bash", &script), 60);
+        let steered =
+            |r: &mut Value| r["exec"]["env"] = json!({"DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"});
+        assert_eq!(many("/usr/bin/clang", &steered), 60);
+        let unsigned = |r: &mut Value| r["_facts"] = json!({"unsigned": true});
+        assert_eq!(many("/usr/bin/clang", &unsigned), 60);
+        // a file the pack keeps, or a connection, on any one of its records
+        let recs = |more: Value| {
+            let mut recs: Vec<Value> = (0..60)
+                .map(|i| {
+                    let file = format!("/Users/dev/x/f{i}");
+                    let mut args = vec!["clang", file.as_str()];
+                    args.extend(long.split_whitespace());
+                    exec("/usr/bin/clang", &args, i)
+                })
+                .collect();
+            recs.push(more);
+            summary("9", &recs)["programs"][0]["ran"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        let on = |event: &str, more: Value| {
+            let mut r = json!({"ts": "t9000", "event": event, "session": {"id": "9", "entry": "/bin/zsh", "window": "w"},
+                               "process": {"path": "/usr/bin/clang", "platform": true},
+                               "parents": ["/bin/zsh", "/sbin/launchd"], "lineage": ["/bin/zsh", "/sbin/launchd"]});
+            r.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            r
+        };
+        assert_eq!(
+            recs(on(
+                "open",
+                json!({"access": "read", "file": "/Users/dev/.ssh/id_ed25519", "_facts": {"credentials": true}})
+            )),
+            60
+        );
+        assert_eq!(
+            recs(on(
+                "connect",
+                json!({"connect": {"dst": "203.0.113.5", "port": 443}})
+            )),
+            60
+        );
+        // short lines, however many: `cat` on each key a search found is
+        // a hundred and forty paths, and each is what happened
+        let keys: Vec<Value> = (0..140)
+            .map(|i| {
+                exec(
+                    "/bin/cat",
+                    &[
+                        "cat",
+                        &format!("/Users/dev/projects/client{i}/deploy/keys/id_ed25519"),
+                    ],
+                    i,
+                )
+            })
+            .collect();
+        let s = summary("9", &keys);
+        let ran = s["programs"][0]["ran"].as_array().unwrap();
+        assert!(s["programs"][0]["ran"].to_string().len() > ALIKE_BYTES);
+        assert_eq!(ran.len(), 140);
+        // little: three lines alike are three lines
+        let few: Vec<Value> = (0..3)
+            .map(|i| exec("/bin/ls", &["ls", "-la", &format!("/Users/dev/d{i}")], i))
+            .collect();
+        assert_eq!(
+            summary("9", &few)["programs"][0]["ran"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
     }
 
     #[test]

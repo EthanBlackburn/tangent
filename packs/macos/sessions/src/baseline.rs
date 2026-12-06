@@ -1,22 +1,11 @@
 //! What a window's programs did, exactly, and whether it has been passed
 //! before: a window whose every program did only that is not judged again.
 
-use crate::summary::{gist, s, RUNS_CODE};
+use crate::summary::{gist, runs_code, s};
 use crate::tangent::logs::log::Scalar;
 use crate::tangent::logs::state;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Programs that run the code they are handed, whose own identity says
-/// nothing of what they do: [`RUNS_CODE`] and the JavaScript runtimes. What
-/// one of them does is never taken as known.
-pub const RUNTIMES: [&str; 3] = ["node", "bun", "deno"];
-
-pub fn runs_code(path: &str) -> bool {
-    let base = path.rsplit('/').next().unwrap_or(path);
-    let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    RUNS_CODE.contains(&name) || RUNTIMES.contains(&name)
-}
 
 /// What a window's programs did, exactly: for each program, one text that
 /// holds who it is (its Developer ID team and signing identifier, or Apple's
