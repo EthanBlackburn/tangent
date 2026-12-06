@@ -55,6 +55,9 @@ pub struct DagRuntime {
     pending: Option<Arc<Pending>>,
     /// The task handing back what the last stop saved.
     resume: Option<tokio::task::JoinHandle<()>>,
+    /// The state store, which a shutdown has commit what it had gathered
+    /// once nothing writes to it.
+    store: Arc<dyn StateStore>,
     /// The enrichment tables every plugin on every worker reads, here so a
     /// test can count what holds them; the engines keep them alive.
     #[cfg(test)]
@@ -290,6 +293,7 @@ impl DagRuntime {
             stop,
             pending,
             resume,
+            store,
             #[cfg(test)]
             tables,
         })
@@ -335,6 +339,7 @@ impl DagRuntime {
             stop,
             pending,
             resume,
+            store,
             ..
         } = self;
 
@@ -412,6 +417,12 @@ impl DagRuntime {
                 tracing::warn!("WorkerPool still has refs; cannot consume for join()");
             }
         }
+
+        // The workers are down, and what their plugins wrote last is kept.
+        if let Err(e) = store.settle().await {
+            tracing::warn!("{e:#}");
+        }
+        drop(store);
 
         tracing::info!("waiting on sink manager to shutdown...");
         let sink_owned = Arc::try_unwrap(sink_manager)
@@ -891,6 +902,15 @@ fn spawn_consumers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A state store for a runtime put together by hand, whose shutdown has
+    /// nothing of it to commit.
+    fn no_state() -> Arc<dyn StateStore> {
+        Arc::new(
+            crate::state::lru::LruStore::new(tangent_shared::runtime::StateConfig::default())
+                .unwrap(),
+        )
+    }
     use crate::sinks::manager::{Sink, SinkManager, SinkWrite};
     use crate::worker::Ack;
     use anyhow::Result;
@@ -984,6 +1004,7 @@ mod tests {
             stop: Stop::default(),
             pending: None,
             resume: None,
+            store: no_state(),
             tables: Default::default(),
         };
 
@@ -1115,6 +1136,7 @@ mod tests {
             stop: Stop::default(),
             pending: None,
             resume: None,
+            store: no_state(),
             tables: Default::default(),
         };
         (runtime, through)
@@ -1378,6 +1400,7 @@ sinks:
             stop: Stop::default(),
             pending: None,
             resume: None,
+            store: no_state(),
             tables: Default::default(),
         };
         let down = AtomicBool::new(false);
