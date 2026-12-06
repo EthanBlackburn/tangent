@@ -1209,6 +1209,8 @@ fn every_path_field_is_rebased() {
         tests: _, // PATHS: input, expected
         config: _,
         state_namespace: _,
+        state_backend: _,
+        state_max_entries: _,
         data: _,   // PATHS
         tables: _, // sinks' names
         inference: _,

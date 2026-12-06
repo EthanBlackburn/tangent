@@ -36,6 +36,8 @@ plugins:
     inputs: [mac]
     module_type: rust
     prebuilt: { repo: EthanBlackburn/tangent, workflow: .github/workflows/attest-packs.yml }
+    state_backend: lru           # the process tree is kept in memory, not in state.sqlite: it is written with every process started
+    state_max_entries: 500000    # room for 500 processes started a second
 
   # A session is a terminal tab, an app or an agent, with everything it ran.
   # Its records are held as a group and summed up: what each program ran,

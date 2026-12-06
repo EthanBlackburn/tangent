@@ -42,6 +42,21 @@ pub struct PluginConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_namespace: Option<String>,
 
+    /// `lru` keeps this plugin's state in memory, in a store of its own,
+    /// and not in the pipeline's (`runtime.state`): for what is written
+    /// with every record and can be built again when the pipeline starts,
+    /// like a table of the processes that are running. It is gone when the
+    /// pipeline stops, and no other plugin reads it, whatever their
+    /// namespaces. Unset, the plugin's state is the pipeline's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_backend: Option<crate::runtime::StateBackend>,
+
+    /// How many entries the plugin's own store holds (`state_backend: lru`)
+    /// before the least recently used goes: `runtime.state.max_entries`
+    /// when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_max_entries: Option<usize>,
+
     /// A directory of files the plugin may read, relative to the file that names it,
     /// mounted read-only in the guest at `/data`. For reference data too big
     /// for `config`: an IP database, published address ranges, an org profile.
@@ -135,6 +150,8 @@ impl Default for PluginConfig {
             tests: Vec::new(),
             config: HashMap::default(),
             state_namespace: None,
+            state_backend: None,
+            state_max_entries: None,
             data: None,
             tables: BTreeMap::new(),
             inference: Vec::new(),
