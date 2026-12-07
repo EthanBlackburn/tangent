@@ -298,7 +298,12 @@ environment or did something rarer first, then the busiest; one program under tw
 different parents is two), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
 and `responsible`), the commands it
-ran with how often (each as the record holds it; a program whose start is in
+ran with how often (each as the record holds it, but for a build's lines to
+its compiler: when a program that did nothing but start, and is no shell,
+interpreter or JavaScript runtime, has more than 8,000 bytes of command
+lines, its lines of 400 bytes or more with the same options and words,
+differing only in paths and option values, are shown as the first of them
+with how many more there were; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
