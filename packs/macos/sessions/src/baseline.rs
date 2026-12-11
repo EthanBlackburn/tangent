@@ -19,9 +19,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// With them, whether every program in the window has one. A program
 /// cannot be known this way, and its window is judged whatever else it
 /// holds, when it has no signature of a vendor's or Apple's (an ad hoc
-/// signature is a name its author chose), is a script (its interpreter's
-/// identity is not the script's), is an interpreter or a shell however
-/// started, or was run from a scratch directory. A connection that names no
+/// signature is a name its author chose), is an interpreter or a shell
+/// started on no file (a line of code, its input, a terminal), is a script
+/// the sensor has no hash of, or was run from a scratch directory.
+///
+/// A script is its interpreter's signature, its name and the hash of the
+/// file it was started on (`process.script_sha256`, the sensor's): the
+/// interpreter's identity is not the script's, and the hash is. The same
+/// file with one line changed is another program, and so is the same
+/// script under another interpreter. The hash is of that one file: what it
+/// loads when it runs (a module, a file it sources) is not in it, and shows
+/// only in what the program then did. A connection that names no
 /// host is its address, or its network when that is one of [`OWN_NETWORKS`].
 /// Networks whose every address is their owner's own service, by AS
 /// number: Apple's two. A connection to one with no host name is the
@@ -55,8 +63,12 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
         let team = s(r, "/process/team").unwrap_or("");
         let platform = r.pointer("/process/platform") == Some(&json!(true));
         let signer = s(r, "/process/signer").filter(|_| !team.is_empty() || platform);
-        let own =
-            s(r, "/process/path").filter(|p| !runs_code(p) && s(r, "/process/name").is_none());
+        // a script: named, with the hash of its file
+        let script = s(r, "/process/name").zip(s(r, "/process/script_sha256"));
+        let own = s(r, "/process/path").filter(|p| match s(r, "/process/name") {
+            Some(_) => script.is_some(),
+            None => !runs_code(p),
+        });
         let scratch = ["scratch_program", "unsigned"]
             .iter()
             .any(|f| r.pointer(&format!("/_facts/{f}")) == Some(&json!(true)));
@@ -68,11 +80,14 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
             _ => Vec::new(),
         };
-        let who = format!(
+        let mut who = format!(
             "{team}\x1f{signer}\x1f{platform}\n{}\n{}",
             above.join("\x1f"),
             s(r, "/responsible").unwrap_or("")
         );
+        if let Some((name, hash)) = script {
+            who.push_str(&format!("\nscript\x1f{name}\x1f{hash}"));
+        }
         let did = by.entry(who).or_default();
         if event == "exec" {
             did.insert(format!(
@@ -298,10 +313,74 @@ mod tests {
         }
     }
 
-    /// A script, an interpreter, a shell, a program its author signed for
-    /// themselves or nobody signed, and one run from a scratch directory are
-    /// never known: their window is judged, and what its other programs did
-    /// still has its texts, for the verdict to be kept with.
+    /// A script whose file the sensor hashed is known by that hash: the
+    /// same file doing the same things is the same text, and the file
+    /// changed, the script under another name or under another interpreter
+    /// is another.
+    #[test]
+    fn a_script_is_known_by_the_hash_of_its_file() {
+        let hash = |c: char| c.to_string().repeat(64);
+        let script = |name: &str, signer: &str, sha: Option<String>| {
+            let mut r = did(
+                "exec",
+                json!({"exec": {"args": ["bash", "/Users/x/bin/backup.sh"], "cwd": "/"},
+                    "process": {"path": "/bin/bash", "name": name, "signer": signer}}),
+            );
+            if let Some(sha) = sha {
+                r["process"]["script_sha256"] = json!(sha);
+            }
+            r
+        };
+        let backup = "bash ~/bin/backup.sh";
+        let (once, every) = tuples(&[script(backup, "com.apple.bash", Some(hash('a')))]);
+        assert!(every);
+        assert_eq!(once.len(), 1);
+        assert!(once[0].contains(&hash('a')), "{once:?}");
+        // what it connects to, later, is the same program's
+        let mut to = script(backup, "com.apple.bash", Some(hash('a')));
+        to["event"] = json!("connect");
+        to["connect"] = json!({"host": "example.com", "port": 443});
+        let (with, every) = tuples(&[script(backup, "com.apple.bash", Some(hash('a'))), to]);
+        assert!(every);
+        assert_eq!(with.len(), 1);
+        assert_ne!(with, once);
+        for (what, other) in [
+            (
+                "the file changed",
+                script(backup, "com.apple.bash", Some(hash('b'))),
+            ),
+            (
+                "another script with the same lines",
+                script("bash ~/bin/other.sh", "com.apple.bash", Some(hash('a'))),
+            ),
+            (
+                "another interpreter",
+                script(backup, "com.apple.zsh", Some(hash('a'))),
+            ),
+        ] {
+            let (texts, every) = tuples(&[other]);
+            assert!(every, "{what}");
+            assert_ne!(texts, once, "{what}");
+        }
+        // no hash: the sensor could not read the file, or wrote none
+        let (texts, every) = tuples(&[script(backup, "com.apple.bash", None)]);
+        assert!(!every);
+        assert!(texts.is_empty());
+        // a hash is not a signature: under an interpreter no vendor signed,
+        // or from a scratch directory, the script is never known
+        let mut ad_hoc = script(backup, "bash", Some(hash('a')));
+        ad_hoc["process"]["platform"] = json!(false);
+        assert!(!tuples(&[ad_hoc]).1);
+        let mut scratch = script(backup, "com.apple.bash", Some(hash('a')));
+        scratch["_facts"] = json!({"scratch_program": true});
+        assert!(!tuples(&[scratch]).1);
+    }
+
+    /// A script the sensor has no hash of, an interpreter or a shell started
+    /// on no file, a program its author signed for themselves or nobody
+    /// signed, and one run from a scratch directory are never known: their
+    /// window is judged, and what its other programs did still has its
+    /// texts, for the verdict to be kept with.
     #[test]
     fn what_runs_code_or_has_no_vendor_is_never_known() {
         let run = json!({"exec": {"args": ["x"], "cwd": "/"}});
@@ -314,7 +393,7 @@ mod tests {
         };
         for (what, r) in [
             (
-                "a script",
+                "a script with no hash",
                 with(
                     json!({"process": {"path": "/opt/homebrew/bin/node", "name": "node ~/x/a.js", "signer": "node", "team": "HX7739G8FX"}}),
                 ),

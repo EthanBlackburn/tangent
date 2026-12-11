@@ -3563,6 +3563,9 @@
      "VAR34=value34",
      "VAR35=value35"
     ],
+    "hashes": {
+     "/Users/dev/code/x/node_modules/evil-pkg/postinstall.js": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+    },
     "fds": [
      {
       "fd": 0,
