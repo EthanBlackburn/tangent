@@ -18,7 +18,13 @@ btm_launch_item_add tcc_modify`) and writes each as one JSON line to stdout.
 The lines are in the shape of `eslogger`'s, Apple's own Endpoint Security
 tool, with its field names: they hold what the plugin reads and leave out the
 rest (the stat blocks, the code hashes), so a line is about half the size of
-eslogger's. Nothing is filtered yet: every event of the ten kinds is written.
+eslogger's. One field is not eslogger's: an `exec` of a shell or an
+interpreter has `hashes`, the SHA-256 of the file the kernel started it on
+(a `#!` file) and of the first few arguments that name a file, by path, so
+the plugin can tell a script from the same path holding other lines
+(`hash.swift`). Only a plain file of a megabyte or less is read, once for
+each state of it, and only its hash leaves the sensor. Nothing is filtered
+yet: every event of the ten kinds is written.
 A `macos` source starts it, as root through `sudo`, with the rest of the
 capture ([examples/macos](/examples/macos)).
 
