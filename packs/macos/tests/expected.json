@@ -570,7 +570,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -620,7 +621,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -670,7 +672,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -719,7 +722,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -769,7 +773,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -819,7 +824,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {

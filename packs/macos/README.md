@@ -95,7 +95,9 @@ Mac stealer's browser stores and wallets (`src/paths.rs` has the paths):
 
 Each record carries the program that acted (`process`: path, signing
 identity, Developer ID team, platform, uid, tty, the responsible app, and for
-node, Python, bun or a shell running a file the script it runs as `name`)
+node, Python, bun or a shell running a file the script it runs as `name`,
+with `script_sha256`, the SHA-256 of that file as the sensor read it just
+after the start, when it is a plain file of a megabyte or less)
 and `parents`, the programs above it nearest first, each by its name (else
 its path) and the arguments it was given after it, cut at 80 bytes, so
 the npm above a package's script says `test` or `install`, and `lineage`,
@@ -334,6 +336,25 @@ alone. The records are in the lake like any other, for the reviewer and for
 `tangent query`. What it gives up is the judge's reading of one thing: an
 Apple service launchd started, under whatever job name, that then did
 nothing the log records.
+
+Another is not judged twice: a window whose every program did exactly what
+a window the judge passed, or the reviewer called `benign`, held before.
+Exactly is each program's signature (a vendor's Developer ID or Apple's),
+the programs above it, and everything it did in full: each command line
+with its working directory, each file with what was done to it, each
+destination with its port. A program with no vendor's signature, one run
+from a scratch directory, and a shell or an interpreter started on a line of
+code or on its input are never known this way, so their windows are always
+judged. A script is: `bash` and `node` are signed by Apple and by Node.js
+whatever they are handed, so a script is known by its interpreter's
+signature, its name and `script_sha256`, and the same file with one line
+changed is judged again. A job launchd runs every hour is then read once,
+and again when its script or what it does changes. The hash is of the one
+file the interpreter was started on: what that file loads as it runs (a
+module it imports, a file it sources) is not in it, and shows only in what
+the program then did. It is read a moment after the start, so a program
+that swaps the file in between is hashed as what it left there. A script the
+sensor could not read has no hash, and is never known.
 
 Nothing is left out of a summary for the session having done a great deal,
 which a session can do on purpose: twenty-five commands run twice once hid
