@@ -987,10 +987,14 @@ fn record(
 const REVIEWED_TTL_MS: u64 = 7_200_000;
 
 /// The state key a session's review mark is kept under, which
-/// `macos_sessions` reads for the session's next summary.
+/// `macos_sessions` reads for the session's next summary. A launchd job's
+/// mark is kept under the job, so its next run is told of it too.
 fn reviewed_key(record: &Value) -> String {
     let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
-    format!("reviewed:{}:{}", at("/session/id"), at("/session/entry"))
+    match record.pointer("/session/job").and_then(Value::as_str) {
+        Some(job) => format!("reviewed:job:{job}"),
+        None => format!("reviewed:{}:{}", at("/session/id"), at("/session/entry")),
+    }
 }
 
 /// The mark a review that reached a verdict leaves on its session's memory:
@@ -1102,6 +1106,10 @@ mod tests {
             "review": {"verdict": "benign", "explanation": "The key was its own.", "check": "nothing"},
         });
         assert_eq!(reviewed_key(&record), "reviewed:501:/bin/zsh");
+        // a launchd job's mark is its next run's too, whatever pid that has
+        let mut run = record.clone();
+        run["session"]["job"] = json!("501/com.example.backup");
+        assert_eq!(reviewed_key(&run), "reviewed:job:501/com.example.backup");
         assert_eq!(
             reviewed_mark(&record).unwrap(),
             json!({"at": "2026-03-02T10:07:00Z", "verdict": "benign"})

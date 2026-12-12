@@ -226,6 +226,9 @@ struct Proc {
     /// when its parent started, where the tree saw its fork: the process
     /// that has the parent's pid at another start is not its parent
     pstart: Option<String>,
+    /// the launchd job it is a run of ([`run_of`]): the job's own program and
+    /// everything that run went on to start
+    job: Option<String>,
 }
 
 /// A time to the second, as far as `ps` knows a process's start.
@@ -255,6 +258,7 @@ fn proc_of(v: &Value) -> Option<Proc> {
         group: int_at(v, "/group_id"),
         start: str_at(v, "/start_time").and_then(second),
         pstart: None,
+        job: None,
     })
 }
 
@@ -293,7 +297,7 @@ impl Proc {
 }
 
 // The process tree, in state: `p:<pid>` holds
-// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>",
+// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>\t<job>",
 // each field with its tabs, newlines and backslashes escaped ([`esc`]): a
 // path is the program's to choose, and one with a tab in it would otherwise
 // be read back as the fields after it, its signer among them.
@@ -329,6 +333,8 @@ struct Known {
     written: Option<i64>,
     /// when its parent started, where its fork was seen
     pstart: Option<String>,
+    /// the launchd job it is a run of, as [`run_of`] names it
+    job: Option<String>,
     /// the row's fields as stored, to write it again as it is
     fields: Vec<String>,
 }
@@ -412,6 +418,7 @@ fn read_row(s: &str) -> Option<Known> {
         start: field(10),
         written: field(11).and_then(|w| w.parse().ok()),
         pstart: field(12),
+        job: field(13),
         fields,
     })
 }
@@ -483,6 +490,7 @@ fn fields_of(p: &Proc, entry: Option<&(i64, String)>, written: Option<i64>) -> V
         opt(&p.start),
         written.map(|w| w.to_string()).unwrap_or_default(),
         opt(&p.pstart),
+        opt(&p.job),
     ]
 }
 
@@ -663,6 +671,55 @@ fn entry(pid: i64) -> (i64, String) {
         }
     }
     (cur, known(cur).map(|k| k.ident).unwrap_or_default())
+}
+
+/// What launchd starts a job as: `xpcproxy <label>`, as root, which then
+/// becomes the job's program under the same pid and as the job's user.
+const XPCPROXY: &str = "/usr/libexec/xpcproxy";
+
+/// The most a job's label is read to. The tree keeps a command's first
+/// [`COMMAND_BYTES`], and a label cut short is not the job's.
+const LABEL_BYTES: usize = COMMAND_BYTES;
+
+/// Whether `label` is one a job keeps from run to run. launchd gives what
+/// it starts once a label of that one start: an app's
+/// (`application.<bundle>.<numbers>`), and a service's instance, which ends
+/// in a UUID. Those are told by pid, as before. Only letters, digits, `.`,
+/// `_` and `-` are read as a label: a job's author chooses it, and one with
+/// anything else in it is not worth the doubt.
+fn lasting(label: &str) -> bool {
+    let b = label.as_bytes();
+    let uuid = |w: &[u8]| {
+        w.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+    };
+    !b.is_empty()
+        && b.len() <= LABEL_BYTES
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        && !label.starts_with("application.")
+        && !b.windows(36).any(uuid)
+}
+
+/// The launchd job a program is a run of, when the process it took over was
+/// launchd's `xpcproxy` started with that job's label and nothing else:
+/// `<uid>/<label>`, the user the job runs as and the label launchd knows it
+/// by. launchd keeps one job loaded under a label for a user at a time, and
+/// the same label under another user is another job. The job is those two
+/// and nothing else: its label loaded again later with another program is
+/// the same job here. A service started for an app has a second argument
+/// (the app's pid) and is no job; nor is anything whose xpcproxy launchd
+/// did not start, or that is not Apple's own.
+///
+/// The pid is one run's and the job is every run's: a job that runs every
+/// two minutes is otherwise seven hundred sessions a day, each with no
+/// memory of the last.
+fn run_of(was: &Known, uid: Option<i64>) -> Option<String> {
+    let label = was.command.as_deref()?;
+    (was.path == XPCPROXY && was.platform && was.ppid <= 1 && lasting(label))
+        .then(|| uid.map(|uid| format!("{uid}/{label}")))?
 }
 
 /// The five minutes an event's time falls in, as its start
@@ -912,6 +969,10 @@ fn situate(out: &mut Map<String, Value>, pid: i64, ppid: i64, rec: &Map<String, 
                 session["window"] = json!(w);
             }
         }
+    }
+    // the job this is a run of: the pid is this run's, the job every run's
+    if let Some(job) = known(pid).and_then(|k| k.job) {
+        session["job"] = json!(job);
     }
     out.insert("session".into(), session);
 }
@@ -1239,6 +1300,11 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 }
                 child.pstart = actor.start.clone();
                 let e = inherited(&actor, &child);
+                // a job's run is its session: what a login or sshd under it
+                // starts is a session of its own, and no part of the job
+                if e.0 != child.pid {
+                    child.job = mine.as_ref().and_then(|k| k.job.clone());
+                }
                 remember(&child, Some(&e), now);
             }
             return None;
@@ -1250,6 +1316,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 gone.name = k.name;
                 gone.command = k.command;
                 gone.pstart = k.pstart;
+                gone.job = k.job;
                 store(&gone, k.entry.as_ref(), None, EXITED_TTL_MS);
             }
             return None;
@@ -1304,6 +1371,9 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             target.command = command(&args, from);
             target.ppid = first_ppid(target.ppid);
             target.pstart = mine.as_ref().and_then(|k| k.pstart.clone());
+            target.job = mine
+                .as_ref()
+                .and_then(|k| run_of(k, target.uid).or_else(|| k.job.clone()));
             // an exec keeps the process's session; an entry point that execs
             // (login's shell, a shell's `exec`) takes its new name
             let e = mine.and_then(|k| k.entry).map(|(pid, who)| {
@@ -1650,6 +1720,67 @@ mod tests {
             ("/bin/zsh", true, None)
         );
         assert!(!old.other(Some("2026-03-03T08:00:00")));
+        // and the job a process is a run of
+        assert_eq!((&k.job, &old.job), (&None, &None));
+        p.job = Some("501/com.example.backup".into());
+        let k = read_row(&row(&fields_of(&p, None, Some(5)))).unwrap();
+        assert_eq!(k.job.as_deref(), Some("501/com.example.backup"));
+    }
+
+    #[test]
+    fn a_launchd_job_is_its_user_and_label_and_a_single_start_is_none() {
+        // launchd's xpcproxy as the tree has it once it has started
+        let proxy = |path: &str, ppid: i64, platform: bool, command: &str| {
+            let mut p = proc_of(&json!({
+                "audit_token": {"pid": 812, "euid": 0},
+                "ppid": ppid,
+                "executable": {"path": path},
+                "signing_id": "com.apple.xpc.proxy",
+                "is_platform_binary": platform,
+            }))
+            .unwrap();
+            p.command = Some(command.into());
+            read_row(&row(&fields_of(&p, None, Some(5)))).unwrap()
+        };
+        let started = |command: &str| run_of(&proxy(XPCPROXY, 1, true, command), Some(501));
+        // the job's user is the one its program runs as, not xpcproxy's root
+        assert_eq!(
+            started("com.example.backup").as_deref(),
+            Some("501/com.example.backup")
+        );
+        assert_eq!(
+            run_of(&proxy(XPCPROXY, 1, true, "com.example.backup"), Some(0)).as_deref(),
+            Some("0/com.example.backup")
+        );
+        // a service started for an app comes with the app's pid
+        assert_eq!(started("com.apple.Safari.CacheDeleteExtension 83308"), None);
+        // labels of one start: an app's, and a service's instance
+        assert_eq!(
+            started("application.com.apple.mail.1152921500311886815.1152921500311886820"),
+            None
+        );
+        assert_eq!(
+            started("com.apple.mdworker.shared.0B000000-0700-0000-0000-000000000000"),
+            None
+        );
+        assert_eq!(
+            started("com.apple.MTLCompilerService.FD0CD7C7-0D51-4161-9997-9A20DAEFC304"),
+            None
+        );
+        // a label the tree cut short, or with more in it than a label has
+        assert_eq!(started(&format!("com.example.{}…", "a".repeat(68))), None);
+        assert_eq!(started("com.example/../backup"), None);
+        assert_eq!(started(""), None);
+        // not launchd's: run from a shell, another program at another path,
+        // one that is not Apple's, or a user that is not known
+        let named = "com.example.backup";
+        assert_eq!(run_of(&proxy(XPCPROXY, 700, true, named), Some(501)), None);
+        assert_eq!(
+            run_of(&proxy("/tmp/xpcproxy", 1, true, named), Some(501)),
+            None
+        );
+        assert_eq!(run_of(&proxy(XPCPROXY, 1, false, named), Some(501)), None);
+        assert_eq!(run_of(&proxy(XPCPROXY, 1, true, named), None), None);
     }
 
     #[test]

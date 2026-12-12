@@ -37,10 +37,16 @@ export!(Component);
 const TTL_MS: u64 = 7_200_000;
 
 /// The state key `macos_sessions` reads: the session's id and entry point,
-/// as its summary names them.
+/// as its summary names them; or, for a run of a launchd job, the job. A
+/// job's runs are then one story: the judge's account goes from one run to
+/// the next, and a `look` at a job that runs every two minutes is told once
+/// an hour, not thirty times.
 pub fn key(rec: &Value) -> String {
     let at = |p: &str| rec.pointer(p).and_then(Value::as_str).unwrap_or("?");
-    format!("story:{}:{}", at("/session/id"), at("/session/entry"))
+    match rec.pointer("/session/job").and_then(Value::as_str) {
+        Some(job) => format!("story:job:{job}"),
+        None => format!("story:{}:{}", at("/session/id"), at("/session/entry")),
+    }
 }
 
 /// The turn a summary is in, or for a session with no turns the hour its
@@ -290,6 +296,39 @@ mod tests {
         assert!(!tell);
         // hours later, in the same terminal tab
         let (_, tell) = told(story, &at("2026-03-02T16:00")).unwrap();
+        assert!(tell);
+    }
+
+    #[test]
+    fn a_launchd_job_s_runs_are_one_story() {
+        // two runs of a job, each a new pid, minutes apart
+        let run = |id: &str, window: &str, answer: &str| {
+            let mut r = rec(json!({"assessment": "a", "warrants_investigation": answer}));
+            r["session"]["id"] = json!(id);
+            r["session"]["entry"] = json!("bash ~/bin/backup.sh");
+            r["session"]["job"] = json!("501/com.example.backup");
+            r["session"]["window"] = json!(window);
+            r
+        };
+        let (first, second) = (
+            run("6389", "2026-03-02T09:00", "look"),
+            run("17444", "2026-03-02T09:05", "look"),
+        );
+        assert_eq!(key(&first), "story:job:501/com.example.backup");
+        assert_eq!(key(&first), key(&second));
+        // the same label under another user is another job
+        let mut root = second.clone();
+        root["session"]["job"] = json!("0/com.example.backup");
+        assert_ne!(key(&root), key(&second));
+        // the hour's first look is told, the next run's is not, a flag is,
+        // and so is the next hour's look
+        let (story, tell) = told(Value::Null, &first).unwrap();
+        assert!(tell);
+        let (story, tell) = told(story, &second).unwrap();
+        assert!(!tell);
+        let (story, tell) = told(story, &run("20001", "2026-03-02T09:10", "flag")).unwrap();
+        assert!(tell);
+        let (_, tell) = told(story, &run("31000", "2026-03-02T10:00", "look")).unwrap();
         assert!(tell);
     }
 }

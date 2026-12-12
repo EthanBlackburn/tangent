@@ -125,7 +125,14 @@ parent is launchd (a service or an app) or a login or sshd (a terminal tab, a
 remote shell), else the oldest the tree knows; a terminal tab, an agent
 started before the log, or an app, with everything it went on to run. It has
 the entry's pid (`id`), who it is (`entry`) and the five minutes the event
-falls in (`window`). `_norm.actor` is the job the
+falls in (`window`); and, on a run of a launchd job, the job (`job`,
+`<uid>/<label>`: the user it runs as and the label launchd knows it by).
+launchd starts a job as `xpcproxy <label>`, as root, which then becomes the
+job's program under the same pid and as the job's user, and the job's
+program and everything it goes on to run carry it. A label of one start is
+no job's: an app's (`application.…`), a service's instance (one that ends in
+a UUID), or a service started for an app, whose xpcproxy is given the app's
+pid as well. `_norm.actor` is the job the
 record belongs to, as Elastic's group leader and Apple's responsible process
 say: the leader of its process group, which a shell makes of a command line
 (`claude`, `npm install`) and an app of itself, so Claude Code's `git` and
@@ -360,6 +367,18 @@ flag for evidence and flagged again. `macos_verdicts` is where the repeat
 stops, since it passes on a verdict only when a person has not been told of
 it in that turn, or, in a session with no turns (a terminal tab, an app),
 in that hour.
+
+A launchd job's runs are one session to that memory. Each run is a new pid,
+so by pid a job that runs every two minutes is seven hundred sessions a day,
+each a stranger to the judge and each told of. `so_far` and the reviewer's
+mark are kept under `session.job` where a record has one, so a run's summary
+carries the judge's account of the runs before it and what a review found of
+them, and a `look` at the job is passed on once an hour, not once a run. A
+`flag` after that hour's `look` is still passed on. Every run is still
+summed up and judged. The job is its label and its user and nothing else:
+the same label loaded again with another program is the same job to this
+memory, and so is its script after someone has changed it, which is what
+the judge reads each run for.
 
 The judge pack's judge reads them as JSON lines, with `judge.md` as its
 brief and `judge.schema.json` as its answer, which `judge.yaml` names in
