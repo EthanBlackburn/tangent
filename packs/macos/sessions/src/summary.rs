@@ -868,6 +868,11 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             m.remove("turn");
         }
     }
+    // the launchd job this is a run of. Not the first record's: that is
+    // launchd's xpcproxy starting, before the job's program and its user
+    if let Some(job) = records.iter().find_map(|r| s(r, "/session/job")) {
+        rec["session"]["job"] = json!(job);
+    }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);
     }
