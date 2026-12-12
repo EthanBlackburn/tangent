@@ -289,6 +289,24 @@ fn latest(mut earlier: Vec<Value>, now: Vec<Value>) -> Vec<Value> {
     earlier.split_off(n)
 }
 
+/// Whose account a summary is joined to: the judge's running summary and
+/// the reviewer's mark (`macos_verdicts` and `macos_review` keep them under
+/// the same name). A launchd job's, across its runs, when the session is a
+/// run of one: each run is a new pid, and a job that runs every two minutes
+/// would otherwise come to the judge each time as a stranger, with what the
+/// reviewer found of its last run forgotten. Else the session's own, by its
+/// id and entry point.
+fn memory(rec: &Value) -> String {
+    match s(rec, "/session/job") {
+        Some(job) => format!("job:{job}"),
+        None => format!(
+            "{}:{}",
+            s(rec, "/session/id").unwrap_or("?"),
+            s(rec, "/session/entry").unwrap_or("?")
+        ),
+    }
+}
+
 /// The prompts a session's summary shows: this window's and the ones before
 /// them, which state keeps under the session's id and entry point (a pid
 /// comes back; its entry point's name with it, seldom).
@@ -534,7 +552,8 @@ impl Guest for Component {
                 s(&rec, "/session/id").unwrap_or("?"),
                 s(&rec, "/session/entry").unwrap_or("?")
             );
-            if let Ok(Some(Scalar::Str(v))) = state::get(&format!("story:{who}")) {
+            let memory = memory(&rec);
+            if let Ok(Some(Scalar::Str(v))) = state::get(&format!("story:{memory}")) {
                 let story: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
                 // not what it flagged: shown that, the judge took its own
                 // earlier flag for evidence and flagged again
@@ -546,7 +565,7 @@ impl Guest for Component {
             // looked into it (macos_review leaves the mark): a status on
             // the memory above, in a few words and none of the reviewer's.
             // Kept again here, so it lasts while the session goes on.
-            let reviewed_key = format!("reviewed:{who}");
+            let reviewed_key = format!("reviewed:{memory}");
             if let Ok(Some(Scalar::Str(v))) = state::get(&reviewed_key) {
                 if let Some(said) = reviewed(&v) {
                     rec["reviewed"] = json!(said);
@@ -1213,6 +1232,37 @@ mod tests {
             .flat_map(|p| p[list].as_array().into_iter().flatten())
             .map(|l| l.as_str().unwrap())
             .collect()
+    }
+
+    /// A run of a launchd job is summed up under the job, which its
+    /// program's records carry and xpcproxy's start, the first, does not;
+    /// and the job is whose memory the run is joined to.
+    #[test]
+    fn a_launchd_job_s_run_is_summed_up_under_the_job() {
+        let run = |id: &str| {
+            let mut proxy = exec(XPCPROXY, &["xpcproxy", "com.example.backup"], 0);
+            let mut program = exec("/bin/bash", &["bash", "/Users/dev/bin/backup.sh"], 1);
+            for r in [&mut proxy, &mut program] {
+                r["session"]["id"] = json!(id);
+            }
+            program["session"]["job"] = json!("501/com.example.backup");
+            summary(id, &[proxy, program])
+        };
+        let (first, second) = (run("6389"), run("17444"));
+        assert_eq!(first["session"]["job"], "501/com.example.backup");
+        assert_eq!(memory(&first), "job:501/com.example.backup");
+        assert_eq!(memory(&first), memory(&second));
+        // every part of a long summary carries it
+        assert!(parts(first)
+            .iter()
+            .all(|p| p["session"]["job"] == "501/com.example.backup"));
+        // a session that is no job's is its own, by pid and entry point
+        let tab = summary(
+            "9",
+            &[exec("/usr/bin/curl", &["curl", "https://x.example"], 0)],
+        );
+        assert!(tab["session"].get("job").is_none());
+        assert_eq!(memory(&tab), "9:/bin/zsh");
     }
 
     /// A summary that fits is one record, as it was written.

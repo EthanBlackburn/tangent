@@ -7147,5 +7147,787 @@
   },
   "time": "2026-11-03T20:00:51.000000000Z",
   "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "exec": {
+    "args": [
+     "xpcproxy",
+     "com.example.backup"
+    ],
+    "cwd": {
+     "path": "/",
+     "path_truncated": false,
+     "stat": {
+      "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+      "st_blksize": 4096,
+      "st_blocks": 8,
+      "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_dev": 16777234,
+      "st_flags": 0,
+      "st_gen": 0,
+      "st_gid": 20,
+      "st_ino": 123456,
+      "st_mode": 33188,
+      "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_nlink": 1,
+      "st_rdev": 0,
+      "st_size": 1024,
+      "st_uid": 501
+     }
+    },
+    "dyld_exec_path": "/usr/libexec/xpcproxy",
+    "env": [
+     "PATH=/usr/bin:/bin"
+    ],
+    "fds": [
+     {
+      "fd": 0,
+      "fdtype": 1
+     },
+     {
+      "fd": 1,
+      "fdtype": 1
+     },
+     {
+      "fd": 2,
+      "fdtype": 1
+     }
+    ],
+    "image_cpusubtype": 0,
+    "image_cputype": 16777228,
+    "last_fd": 2,
+    "script": null,
+    "target": {
+     "audit_token": {
+      "asid": 100005,
+      "auid": 0,
+      "egid": 0,
+      "euid": 0,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 0,
+      "ruid": 0
+     },
+     "cdhash": "0000000000000000000000000000007b9b571248",
+     "codesigning_flags": 570506001,
+     "cs_validation_category": 1,
+     "executable": {
+      "path": "/usr/libexec/xpcproxy",
+      "path_truncated": false,
+      "stat": {
+       "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+       "st_blksize": 4096,
+       "st_blocks": 8,
+       "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_dev": 16777234,
+       "st_flags": 0,
+       "st_gen": 0,
+       "st_gid": 20,
+       "st_ino": 123456,
+       "st_mode": 33188,
+       "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_nlink": 1,
+       "st_rdev": 0,
+       "st_size": 1024,
+       "st_uid": 501
+      }
+     },
+     "group_id": 900,
+     "is_es_client": false,
+     "is_platform_binary": true,
+     "original_ppid": 1,
+     "parent_audit_token": {
+      "asid": 100005,
+      "auid": 0,
+      "egid": 20,
+      "euid": 0,
+      "pid": 1,
+      "pidversion": 7,
+      "rgid": 20,
+      "ruid": 0
+     },
+     "ppid": 1,
+     "responsible_audit_token": {
+      "asid": 100005,
+      "auid": 0,
+      "egid": 20,
+      "euid": 0,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 0
+     },
+     "session_id": 900,
+     "signing_id": "com.apple.xpc.proxy",
+     "start_time": "2026-11-03T20:00:52.000000000Z",
+     "team_id": null,
+     "tty": null
+    }
+   }
+  },
+  "event_type": 9,
+  "global_seq_num": 44,
+  "mach_time": 1044000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 0,
+    "euid": 0,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 0,
+    "ruid": 0
+   },
+   "cdhash": "0000000000000000000000000000007b9b571248",
+   "codesigning_flags": 570506001,
+   "cs_validation_category": 1,
+   "executable": {
+    "path": "/sbin/launchd",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 900,
+   "is_es_client": false,
+   "is_platform_binary": true,
+   "original_ppid": 1,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 20,
+    "euid": 0,
+    "pid": 1,
+    "pidversion": 7,
+    "rgid": 20,
+    "ruid": 0
+   },
+   "ppid": 1,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 20,
+    "euid": 0,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 0
+   },
+   "session_id": 900,
+   "signing_id": "com.apple.xpc.launchd",
+   "start_time": "2026-11-03T20:00:52.000000000Z",
+   "team_id": null,
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 44,
+  "thread": {
+   "thread_id": 7002
+  },
+  "time": "2026-11-03T20:00:52.000000000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "exec": {
+    "args": [
+     "/bin/bash",
+     "/Users/dev/bin/backup.sh"
+    ],
+    "cwd": {
+     "path": "/",
+     "path_truncated": false,
+     "stat": {
+      "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+      "st_blksize": 4096,
+      "st_blocks": 8,
+      "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_dev": 16777234,
+      "st_flags": 0,
+      "st_gen": 0,
+      "st_gid": 20,
+      "st_ino": 123456,
+      "st_mode": 33188,
+      "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_nlink": 1,
+      "st_rdev": 0,
+      "st_size": 1024,
+      "st_uid": 501
+     }
+    },
+    "dyld_exec_path": "/bin/bash",
+    "env": [
+     "PATH=/usr/bin:/bin"
+    ],
+    "fds": [
+     {
+      "fd": 0,
+      "fdtype": 1
+     },
+     {
+      "fd": 1,
+      "fdtype": 1
+     },
+     {
+      "fd": 2,
+      "fdtype": 1
+     }
+    ],
+    "image_cpusubtype": 0,
+    "image_cputype": 16777228,
+    "last_fd": 2,
+    "script": null,
+    "target": {
+     "audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "cdhash": "0000000000000000000000000000007b9b571248",
+     "codesigning_flags": 570506001,
+     "cs_validation_category": 1,
+     "executable": {
+      "path": "/bin/bash",
+      "path_truncated": false,
+      "stat": {
+       "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+       "st_blksize": 4096,
+       "st_blocks": 8,
+       "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_dev": 16777234,
+       "st_flags": 0,
+       "st_gen": 0,
+       "st_gid": 20,
+       "st_ino": 123456,
+       "st_mode": 33188,
+       "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_nlink": 1,
+       "st_rdev": 0,
+       "st_size": 1024,
+       "st_uid": 501
+      }
+     },
+     "group_id": 900,
+     "is_es_client": false,
+     "is_platform_binary": true,
+     "original_ppid": 1,
+     "parent_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 1,
+      "pidversion": 7,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "ppid": 1,
+     "responsible_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "session_id": 900,
+     "signing_id": "com.apple.bash",
+     "start_time": "2026-11-03T20:00:52.000000000Z",
+     "team_id": null,
+     "tty": null
+    }
+   }
+  },
+  "event_type": 9,
+  "global_seq_num": 45,
+  "mach_time": 1045000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 0,
+    "euid": 0,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 0,
+    "ruid": 0
+   },
+   "cdhash": "0000000000000000000000000000007b9b571248",
+   "codesigning_flags": 570506001,
+   "cs_validation_category": 1,
+   "executable": {
+    "path": "/usr/libexec/xpcproxy",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 900,
+   "is_es_client": false,
+   "is_platform_binary": true,
+   "original_ppid": 1,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 20,
+    "euid": 0,
+    "pid": 1,
+    "pidversion": 7,
+    "rgid": 20,
+    "ruid": 0
+   },
+   "ppid": 1,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 0,
+    "egid": 20,
+    "euid": 0,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 0
+   },
+   "session_id": 900,
+   "signing_id": "com.apple.xpc.proxy",
+   "start_time": "2026-11-03T20:00:52.000000000Z",
+   "team_id": null,
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 45,
+  "thread": {
+   "thread_id": 7002
+  },
+  "time": "2026-11-03T20:00:52.020000000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "fork": {
+    "child": {
+     "audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 901,
+      "pidversion": 6307,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "cdhash": "0000000000000000000000000000007b9b571248",
+     "codesigning_flags": 570506001,
+     "cs_validation_category": 1,
+     "executable": {
+      "path": "/bin/bash",
+      "path_truncated": false,
+      "stat": {
+       "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+       "st_blksize": 4096,
+       "st_blocks": 8,
+       "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_dev": 16777234,
+       "st_flags": 0,
+       "st_gen": 0,
+       "st_gid": 20,
+       "st_ino": 123456,
+       "st_mode": 33188,
+       "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_nlink": 1,
+       "st_rdev": 0,
+       "st_size": 1024,
+       "st_uid": 501
+      }
+     },
+     "group_id": 900,
+     "is_es_client": false,
+     "is_platform_binary": true,
+     "original_ppid": 900,
+     "parent_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "ppid": 900,
+     "responsible_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "session_id": 900,
+     "signing_id": "com.apple.bash",
+     "start_time": "2026-11-03T20:00:53.000000000Z",
+     "team_id": null,
+     "tty": null
+    }
+   }
+  },
+  "event_type": 11,
+  "global_seq_num": 46,
+  "mach_time": 1046000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "0000000000000000000000000000007b9b571248",
+   "codesigning_flags": 570506001,
+   "cs_validation_category": 1,
+   "executable": {
+    "path": "/bin/bash",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 900,
+   "is_es_client": false,
+   "is_platform_binary": true,
+   "original_ppid": 1,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 1,
+    "pidversion": 7,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 1,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 900,
+   "signing_id": "com.apple.bash",
+   "start_time": "2026-11-03T20:00:52.000000000Z",
+   "team_id": null,
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 46,
+  "thread": {
+   "thread_id": 7001
+  },
+  "time": "2026-11-03T20:00:53.000000000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "exec": {
+    "args": [
+     "tar",
+     "-czf",
+     "/Users/dev/backup.tgz",
+     "/Users/dev/Documents"
+    ],
+    "cwd": {
+     "path": "/",
+     "path_truncated": false,
+     "stat": {
+      "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+      "st_blksize": 4096,
+      "st_blocks": 8,
+      "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_dev": 16777234,
+      "st_flags": 0,
+      "st_gen": 0,
+      "st_gid": 20,
+      "st_ino": 123456,
+      "st_mode": 33188,
+      "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+      "st_nlink": 1,
+      "st_rdev": 0,
+      "st_size": 1024,
+      "st_uid": 501
+     }
+    },
+    "dyld_exec_path": "/usr/bin/tar",
+    "env": [
+     "PATH=/usr/bin:/bin"
+    ],
+    "fds": [
+     {
+      "fd": 0,
+      "fdtype": 1
+     },
+     {
+      "fd": 1,
+      "fdtype": 1
+     },
+     {
+      "fd": 2,
+      "fdtype": 1
+     }
+    ],
+    "image_cpusubtype": 0,
+    "image_cputype": 16777228,
+    "last_fd": 2,
+    "script": null,
+    "target": {
+     "audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 901,
+      "pidversion": 6307,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "cdhash": "0000000000000000000000000000007b9b571248",
+     "codesigning_flags": 570506001,
+     "cs_validation_category": 1,
+     "executable": {
+      "path": "/usr/bin/tar",
+      "path_truncated": false,
+      "stat": {
+       "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+       "st_blksize": 4096,
+       "st_blocks": 8,
+       "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_dev": 16777234,
+       "st_flags": 0,
+       "st_gen": 0,
+       "st_gid": 20,
+       "st_ino": 123456,
+       "st_mode": 33188,
+       "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+       "st_nlink": 1,
+       "st_rdev": 0,
+       "st_size": 1024,
+       "st_uid": 501
+      }
+     },
+     "group_id": 900,
+     "is_es_client": false,
+     "is_platform_binary": true,
+     "original_ppid": 900,
+     "parent_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "ppid": 900,
+     "responsible_audit_token": {
+      "asid": 100005,
+      "auid": 501,
+      "egid": 20,
+      "euid": 501,
+      "pid": 900,
+      "pidversion": 6300,
+      "rgid": 20,
+      "ruid": 501
+     },
+     "session_id": 900,
+     "signing_id": "com.apple.bsdtar",
+     "start_time": "2026-11-03T20:00:53.000000000Z",
+     "team_id": null,
+     "tty": null
+    }
+   }
+  },
+  "event_type": 9,
+  "global_seq_num": 47,
+  "mach_time": 1047000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 901,
+    "pidversion": 6307,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "0000000000000000000000000000007b9b571248",
+   "codesigning_flags": 570506001,
+   "cs_validation_category": 1,
+   "executable": {
+    "path": "/bin/bash",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 900,
+   "is_es_client": false,
+   "is_platform_binary": true,
+   "original_ppid": 900,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 900,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 900,
+    "pidversion": 6300,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 900,
+   "signing_id": "com.apple.bash",
+   "start_time": "2026-11-03T20:00:53.000000000Z",
+   "team_id": null,
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 47,
+  "thread": {
+   "thread_id": 7002
+  },
+  "time": "2026-11-03T20:00:53.010000000Z",
+  "version": 10
  }
 ]
