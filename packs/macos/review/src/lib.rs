@@ -247,12 +247,25 @@ fn view(table: &str, until: &str, days: u64, settle: u64) -> String {
     )
 }
 
-/// The first message: what the table holds, its columns, and the alert.
-fn first_message(alert: &Value, held: &Value) -> String {
+/// The static reference shared across every review: how `read_file` works
+/// (when offered) and the `records` table's columns. Sent as a leading system
+/// message so it sits ahead of the system cache checkpoint and is reused across
+/// reviews rather than rewritten with each alert.
+fn reference(files: bool) -> String {
     let guide: Vec<String> = COLUMNS
         .iter()
         .map(|(name, _, says)| format!("- `{name}`: {says}"))
         .collect();
+    let columns = format!("The `records` table's columns:\n\n{}", guide.join("\n"));
+    if files {
+        format!("{}\n\n{columns}", FILES_BRIEF.trim_end())
+    } else {
+        columns
+    }
+}
+
+/// The first user message: what the table holds for this review, and the alert.
+fn first_message(alert: &Value, held: &Value) -> String {
     let at = |k: &str| {
         held.get(k)
             .map(Value::to_string)
@@ -267,23 +280,27 @@ fn first_message(alert: &Value, held: &Value) -> String {
          if the answer turns on them, the verdict is `unresolved`."
     };
     format!(
-        "The `records` table holds {} records, from {} to {}.{early} Its columns:\n\n{}\n\nThe alert:\n\n{alert}",
+        "The `records` table holds {} records, from {} to {}.{early}\n\nThe alert:\n\n{alert}",
         at("n"),
         at("first").trim_matches('"'),
         at("last").trim_matches('"'),
-        guide.join("\n")
     )
 }
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
+    let explanation = answer
+        .get("explanation")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if explanation.trim().is_empty() {
         return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
-        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
+        None => Some(
+            "`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved",
+        ),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
@@ -405,18 +422,19 @@ fn review(
     mut read: Option<&mut dyn FnMut(&str) -> (String, bool)>,
     mut converse: impl FnMut(&Value) -> Result<Value, String>,
 ) -> (Value, Vec<String>, Took, Vec<Value>) {
-    let mut first = first_message(alert, held);
-    if read.is_some() {
-        first = format!("{}\n\n{first}", FILES_BRIEF.trim_end());
-    }
+    let guide = reference(read.is_some());
+    let first = first_message(alert, held);
     let tools = tools(read.is_some());
     let mut messages = if alert_with_prompt {
         vec![
-            json!({"role": "system", "text": first}),
+            json!({"role": "system", "text": format!("{guide}\n\n{first}")}),
             json!({"role": "user", "text": "Review the alert."}),
         ]
     } else {
-        vec![json!({"role": "user", "text": first})]
+        vec![
+            json!({"role": "system", "text": guide}),
+            json!({"role": "user", "text": first}),
+        ]
     };
     let mut took = Took::default();
     let mut ran: Vec<String> = Vec::new();
@@ -1085,10 +1103,15 @@ mod tests {
     #[test]
     fn a_report_without_a_verdict_is_told_it_is_missing() {
         let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
-        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
+        assert!(checked(&packed)
+            .unwrap()
+            .starts_with("`verdict` is missing"));
         let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
         assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
-        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
+        assert_eq!(
+            checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})),
+            None
+        );
     }
 
     /// A review that reached a verdict leaves its verdict and time on the
@@ -1253,18 +1276,30 @@ mod tests {
                 answers(request)
             },
         );
-        let first = seen[0]["messages"][0]["text"].as_str().unwrap();
+        assert_eq!(seen[0]["messages"][0]["role"], "system");
+        let guide = seen[0]["messages"][0]["text"].as_str().unwrap();
+        assert!(guide.contains("- `parents`: a list"));
+        assert!(
+            !guide.contains("3 records"),
+            "counts stay out of the cached system prompt"
+        );
+        assert!(
+            !guide.contains("a key was read"),
+            "the alert stays out of the cached system prompt"
+        );
+        assert_eq!(seen[0]["messages"][1]["role"], "user");
+        let first = seen[0]["messages"][1]["text"].as_str().unwrap();
         assert!(first.starts_with("The `records` table holds 3 records, from 2026-03-01T00:00:00Z to 2026-03-02T10:05:00Z."));
-        assert!(first.contains("- `parents`: a list"));
+        assert!(!first.contains("- `parents`: a list"));
         assert!(first.contains("a key was read by a package script"));
         assert_eq!(seen[0]["cache"], true);
         // without the tool the model is not offered it, or told of it
         assert_eq!(seen[0]["tools"][1]["name"], "report");
-        assert!(!first.contains("read_file"));
+        assert!(!guide.contains("read_file") && !first.contains("read_file"));
         // the second request: the model's turn as it came, then the result under the call's id
         let messages = seen[1]["messages"].as_array().unwrap();
-        assert_eq!(messages[1]["role"], "assistant");
-        let result = &messages[2]["results"][0];
+        assert_eq!(messages[2]["role"], "assistant");
+        let result = &messages[3]["results"][0];
         assert_eq!(result["id"], json!({"provider": "call_1"}));
         assert_eq!(
             (result["name"].as_str(), result["error"].as_bool()),
@@ -1310,7 +1345,7 @@ mod tests {
         );
         assert_eq!(answer["verdict"], "malicious");
         assert_eq!(ran, ["SELECT 1"]);
-        let results = &seen[1]["messages"][2]["results"];
+        let results = &seen[1]["messages"][3]["results"];
         assert_eq!(results[0]["error"], false);
         assert!(results[1]["text"].as_str().unwrap().contains("on its own"));
     }
@@ -1778,17 +1813,18 @@ mod tests {
             "the third look is past the limit"
         );
         assert_eq!(took.files, [SETTINGS]);
-        // the model is offered the tool and told of it, and gets the file's text
+        // the model is offered the tool and told of it in the cached system prompt, and gets the file's text
         assert_eq!(seen[0]["tools"][1]["name"], "read_file");
+        assert_eq!(seen[0]["messages"][0]["role"], "system");
         assert!(seen[0]["messages"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with("You can also read what a file says"));
-        assert!(seen[1]["messages"][2]["results"][0]["text"]
+        assert!(seen[1]["messages"][3]["results"][0]["text"]
             .as_str()
             .unwrap()
             .starts_with(SETTINGS));
-        let last = &seen[3]["messages"][6]["results"][0];
+        let last = &seen[3]["messages"][7]["results"][0];
         assert_eq!(
             last["text"],
             "No queries are left. Call `report` with what you have."
