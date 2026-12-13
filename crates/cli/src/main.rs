@@ -14,6 +14,7 @@ mod init;
 mod local;
 mod mac;
 mod notify;
+mod replaced;
 use tangent_runtime::query;
 mod report;
 mod scaffold;
