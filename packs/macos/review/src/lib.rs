@@ -168,7 +168,7 @@ fn all_tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A large result is cut, and so is a cell over 2000 characters (read on into one with `substr`), \
+                            table. A result over 12,000 characters is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the columns you need and filter, group or limit. \
                             A list is indexed from 1 (`args[1]`), tested with `array_has(args, 'x')`, and does not cast \
                             to text: use `array_to_string`. Write a time whole, `'2026-03-02T10:05:00Z'`, and name \
@@ -277,35 +277,39 @@ fn first_message(alert: &Value, held: &Value) -> String {
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
+    let explanation = answer
+        .get("explanation")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if explanation.trim().is_empty() {
         return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
-        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
+        None => Some(
+            "`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved",
+        ),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
 
-/// A query's result as the model is shown it: cut at [`RESULT_LIMIT`].
-fn shown(mut text: String) -> String {
+/// A query's result as the model is shown it, and whether it is one: a result
+/// over [`RESULT_LIMIT`] is not shown in part, the query is an error that says
+/// how to ask for less.
+fn shown(text: String) -> (String, bool) {
     if text.trim().is_empty() {
-        return "(no rows)".into();
+        return ("(no rows)".into(), true);
     }
     let total = text.chars().count();
     if total > RESULT_LIMIT {
-        let cut = text
-            .char_indices()
-            .nth(RESULT_LIMIT)
-            .map_or(text.len(), |(i, _)| i);
-        text.truncate(cut);
-        text.push_str(&format!(
-            "\n[cut: {} more characters; select fewer columns or rows]",
-            total - RESULT_LIMIT
-        ));
+        return (
+            format!(
+                "error: the result is {total} characters and the most shown is {RESULT_LIMIT}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+            ),
+            false,
+        );
     }
-    text
+    (text, true)
 }
 
 /// `text` cut at [`STEP_LIMIT`], for a step.
@@ -920,8 +924,8 @@ fn reviewed(alert: &Value) -> Value {
                     return ("error: one SQL statement, please".to_string(), false);
                 }
                 match ask(sql, false, ROWS, CELL) {
-                    Ok(rows) => (shown(rows), true),
-                    Err(e) => (shown(format!("error: {e}")), false),
+                    Ok(rows) => shown(rows),
+                    Err(e) => (format!("error: {e}"), false),
                 }
             },
             read,
@@ -1085,10 +1089,15 @@ mod tests {
     #[test]
     fn a_report_without_a_verdict_is_told_it_is_missing() {
         let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
-        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
+        assert!(checked(&packed)
+            .unwrap()
+            .starts_with("`verdict` is missing"));
         let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
         assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
-        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
+        assert_eq!(
+            checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})),
+            None
+        );
     }
 
     /// A review that reached a verdict leaves its verdict and time on the
@@ -1442,11 +1451,23 @@ mod tests {
     }
 
     #[test]
-    fn a_long_result_is_cut_and_an_empty_one_says_so() {
-        let cut = shown("é".repeat(RESULT_LIMIT + 40));
-        assert!(cut.ends_with("[cut: 40 more characters; select fewer columns or rows]"));
-        assert_eq!(shown("  \n".into()), "(no rows)");
-        assert_eq!(shown("| n |".into()), "| n |");
+    fn a_long_result_is_an_error_and_an_empty_one_says_so() {
+        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
+        assert!(!ok);
+        assert!(
+            long.starts_with(&format!(
+                "error: the result is {} characters",
+                RESULT_LIMIT + 40
+            )),
+            "{long}"
+        );
+        assert!(!long.contains('é'));
+        assert_eq!(
+            shown("é".repeat(RESULT_LIMIT)),
+            ("é".repeat(RESULT_LIMIT), true)
+        );
+        assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
+        assert_eq!(shown("| n |".into()), ("| n |".into(), true));
     }
 
     /// A directory that stands for `/`, with these files under it; removed
