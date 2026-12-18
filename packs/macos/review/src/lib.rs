@@ -14,7 +14,8 @@
 //!   attacker put in a command line, and `lake.query` lets a statement read
 //!   the view and nothing else.
 //! - `read_file` reads a file on this Mac as it is now, when the log gives a
-//!   reason to: it was run as a script, or the pack keeps it as an agent's
+//!   reason to: it was run, as a script or as a program that is no part of
+//!   macOS, or the pack keeps it as an agent's
 //!   settings, instructions, MCP servers or extensions or as something that
 //!   runs later. What steers an agent or runs later does its work through
 //!   what it says, which the log does not hold. A file the pack keeps as
@@ -179,7 +180,8 @@ fn all_tools() -> Value {
         {
             "name": "read_file",
             "description": "Read a file on this Mac as it is now, which may not be as it was at the event: its size, when it \
-                            last changed, and its text. Only a file the log gives a reason to read: one run as a script, or \
+                            last changed, and its text. Only a file the log gives a reason to read: one that was run (a script, or a program that is \
+                            no part of macOS, of which you get the text found in it), or \
                             one the pack keeps as an agent's settings, instructions, MCP servers or extensions, or as \
                             something that runs later (a login item, a hook, a shell's rc file, a git config). Credentials \
                             and an agent's transcripts are refused.",
@@ -633,7 +635,8 @@ fn whole(path: &str, home: Option<&str>) -> String {
 
 /// Whether the log gives a reason to read `path`, and when it does not, why
 /// not: the pack keeps it as what steers an agent or runs later and the log
-/// has an event on it, or the log shows it run as a script. `rows` is this
+/// has an event on it, or the log shows it run, as a script or as a program
+/// that is no part of macOS. `rows` is this
 /// plugin's own SQL on the view, each row a JSON object.
 fn permitted(
     path: &str,
@@ -673,10 +676,24 @@ fn permitted(
             return (true, String::new());
         }
     }
+    // `/tmp/tool`: started itself, and no part of macOS
+    let ran = match rows(&format!(
+        "SELECT DISTINCT program FROM records WHERE event = 'exec' AND platform IS NOT TRUE AND strpos(program, {}) > 0",
+        literal(base)
+    )) {
+        Ok(ran) => ran,
+        Err(e) => return (false, format!("the log could not be asked about it: {e}")),
+    };
+    for row in ran {
+        let program = row.get("program").and_then(Value::as_str).unwrap_or("");
+        if spelled.contains(&normal(&whole(program, home))) {
+            return (true, String::new());
+        }
+    }
     (
         false,
-        "the log does not show it run as a script, and has no event on it as an agent's settings, \
-             instructions, MCP servers or extensions or as something that runs later"
+        "the log has no record of this file being run, as a program or as a script, and no event on it as an \
+             agent's settings, instructions, MCP servers or extensions or as something that runs later"
             .into(),
     )
 }
@@ -1713,12 +1730,20 @@ mod tests {
 
     #[test]
     fn the_log_says_which_files_may_be_read() {
-        // the log's answer to each of this plugin's two questions about a path:
-        // how many events it has on the file, and the scripts run by that name
+        // the log's answer to each of this plugin's three questions about a path:
+        // how many events it has on the file, the scripts run by that name, and
+        // the programs of that name started that are no part of macOS
         let log = |events: u64, scripts: &'static [&'static str]| {
             move |sql: &str| -> Result<Vec<Value>, String> {
                 if sql.contains("count(*) AS n") {
                     Ok(vec![json!({"n": events})])
+                } else if sql.contains("strpos(program, '") {
+                    assert!(sql.contains("platform IS NOT TRUE"), "{sql}");
+                    Ok(scripts
+                        .iter()
+                        .filter_map(|s| s.strip_prefix("program "))
+                        .map(|p| json!({"program": p}))
+                        .collect())
                 } else {
                     assert!(sql.contains("strpos(script, '"), "{sql}");
                     Ok(scripts.iter().map(|s| json!({"script": s})).collect())
@@ -1756,12 +1781,16 @@ mod tests {
         assert!(!permitted(path, home, &mut log(0, &["zsh ~/other/it's.sh"])).0);
         let (ok, why) = permitted(path, home, &mut log(0, &[]));
         assert!(
-            !ok && why.starts_with("the log does not show it run as a script"),
+            !ok && why.starts_with("the log has no record of this file being run"),
             "{why}"
         );
+        // started itself, by either of /tmp's names or from `~`; a program of the same name elsewhere is another
+        assert!(permitted("/tmp/tool", home, &mut log(0, &["program /private/tmp/tool"])).0);
+        assert!(permitted("/Users/dev/bin/tool", home, &mut log(0, &["program ~/bin/tool"])).0);
+        assert!(!permitted("/tmp/tool", home, &mut log(0, &["program /opt/tool"])).0);
         // a name with a quote in it is a string in the SQL, and a lake that cannot be asked gives no leave
         permitted(path, home, &mut |sql| {
-            assert!(sql.ends_with("strpos(script, 'it''s.sh') > 0"), "{sql}");
+            assert!(sql.ends_with("strpos(script, 'it''s.sh') > 0") || sql.ends_with("strpos(program, 'it''s.sh') > 0"), "{sql}");
             Ok(Vec::new())
         });
         assert!(!permitted(path, home, &mut |_| Err("no table".into())).0);
