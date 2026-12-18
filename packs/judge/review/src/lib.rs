@@ -72,7 +72,7 @@ fn tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A large result is cut, and so is a cell over 2000 characters (read on into one with `substr`), \
+                            table. A result over 12,000 characters is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the fields you need and filter, group or limit. Write a time whole, \
                             `'2026-03-02T10:05:00Z'`, and name each GROUP BY column. `->` and `->>` read JSON text, a \
                             key at a time: `record->'userIdentity'->>'type' = 'Root'`.",
@@ -214,24 +214,23 @@ fn checked(answer: &Value) -> Option<&'static str> {
     }
 }
 
-/// A query's result as the model is shown it: cut at [`RESULT_LIMIT`].
-fn shown(mut text: String) -> String {
+/// A query's result as the model is shown it, and whether it is one: a result
+/// over [`RESULT_LIMIT`] is not shown in part, the query is an error that says
+/// how to ask for less.
+fn shown(text: String) -> (String, bool) {
     if text.trim().is_empty() {
-        return "(no rows)".into();
+        return ("(no rows)".into(), true);
     }
     let total = text.chars().count();
     if total > RESULT_LIMIT {
-        let cut = text
-            .char_indices()
-            .nth(RESULT_LIMIT)
-            .map_or(text.len(), |(i, _)| i);
-        text.truncate(cut);
-        text.push_str(&format!(
-            "\n[cut: {} more characters; select fewer columns or rows]",
-            total - RESULT_LIMIT
-        ));
+        return (
+            format!(
+                "error: the result is {total} characters and the most shown is {RESULT_LIMIT}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+            ),
+            false,
+        );
     }
-    text
+    (text, true)
 }
 
 /// What a review took.
@@ -415,8 +414,8 @@ fn reviewed(alerts: Vec<Value>) -> Vec<Value> {
                                 return ("error: one SQL statement, please".to_string(), false);
                             }
                             match ask(sql, false, ROWS) {
-                                Ok(rows) => (shown(rows), true),
-                                Err(e) => (shown(format!("error: {e}")), false),
+                                Ok(rows) => shown(rows),
+                                Err(e) => (format!("error: {e}"), false),
                             }
                         },
                         |request| {
@@ -837,11 +836,13 @@ mod tests {
     }
 
     #[test]
-    fn a_long_result_is_cut_and_an_empty_one_says_so() {
-        assert_eq!(shown(" \n".into()), "(no rows)");
-        assert_eq!(shown("| n |".into()), "| n |");
-        let cut = shown("é".repeat(RESULT_LIMIT + 5));
-        assert!(cut.starts_with(&"é".repeat(RESULT_LIMIT)));
-        assert!(cut.ends_with("[cut: 5 more characters; select fewer columns or rows]"));
+    fn a_long_result_is_an_error_and_an_empty_one_says_so() {
+        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
+        assert!(!ok);
+        assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
+        assert!(!long.contains('é'));
+        assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
+        assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
+        assert_eq!(shown("| n |".into()), ("| n |".into(), true));
     }
 }
