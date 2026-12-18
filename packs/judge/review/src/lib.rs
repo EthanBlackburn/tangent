@@ -150,10 +150,7 @@ fn lines(alerts: &[Value]) -> (String, usize) {
     let mut size = 0;
     for alert in alerts {
         let mut a = alert.clone();
-        let shared = alert
-            .get("_baseline")
-            .filter(|b| said.contains(b))
-            .is_some();
+        let shared = alert.get("_baseline").filter(|b| said.contains(b)).is_some();
         if shared {
             a.as_object_mut().map(|o| o.remove("_baseline"));
         }
@@ -206,18 +203,13 @@ fn first_message(alerts: &[Value], held: &Value) -> String {
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let explanation = answer
-        .get("explanation")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
     if explanation.trim().is_empty() {
         return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
-        None => Some(
-            "`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved",
-        ),
+        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
@@ -320,9 +312,7 @@ fn review(
                     let (mut text, ok) = run_query(sql);
                     took.failed_queries += u64::from(!ok);
                     if ran.len() == max_queries {
-                        text.push_str(
-                            "\n\nThat was the last query. Call `report` with what you have.",
-                        );
+                        text.push_str("\n\nThat was the last query. Call `report` with what you have.");
                     }
                     (text, ok)
                 }
@@ -381,12 +371,7 @@ fn reviewed(alerts: Vec<Value>) -> Vec<Value> {
         Some(until) => {
             let views = vec![(
                 "records".to_string(),
-                view(
-                    &table,
-                    &until,
-                    setting("days", 30),
-                    setting("settle_seconds", 0),
-                ),
+                view(&table, &until, setting("days", 30), setting("settle_seconds", 0)),
             )];
             let ask = |sql: &str, json: bool, max_rows: u32| {
                 lake::query(&lake::Statement {
@@ -493,9 +478,7 @@ impl Guest for Component {
             let Ok(alert) = serde_json::from_str::<Value>(&lv.log()) else {
                 continue;
             };
-            let key = alert
-                .get("_norm")
-                .map_or(Value::Null, |n| json!([n.get("org"), n.get("actor")]));
+            let key = alert.get("_norm").map_or(Value::Null, |n| json!([n.get("org"), n.get("actor")]));
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, alerts)) => alerts.push(alert),
                 None => groups.push((key, vec![alert])),
@@ -571,15 +554,10 @@ mod tests {
     #[test]
     fn a_report_without_a_verdict_is_told_it_is_missing() {
         let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
-        assert!(checked(&packed)
-            .unwrap()
-            .starts_with("`verdict` is missing"));
+        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
         let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
         assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
-        assert_eq!(
-            checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})),
-            None
-        );
+        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
     }
 
     fn query(sql: &str) -> (&'static str, Value) {
@@ -596,12 +574,7 @@ mod tests {
             |sql| {
                 asked.push(sql.to_string());
                 (
-                    if sql.contains("nope") {
-                        "error: no column nope"
-                    } else {
-                        "| n |\n| 3 |"
-                    }
-                    .into(),
+                    if sql.contains("nope") { "error: no column nope" } else { "| n |\n| 3 |" }.into(),
                     !sql.contains("nope"),
                 )
             },
@@ -646,10 +619,7 @@ mod tests {
         assert!(first.contains("AttachUserPolicy"));
         assert_eq!(seen[0]["cache"], true);
         assert_eq!(
-            (
-                seen[0]["tools"][0]["name"].as_str(),
-                seen[0]["tools"][1]["name"].as_str()
-            ),
+            (seen[0]["tools"][0]["name"].as_str(), seen[0]["tools"][1]["name"].as_str()),
             (Some("query"), Some("report"))
         );
         // the second request: the model's turn as it came, then the result under the call's id
@@ -669,12 +639,7 @@ mod tests {
     #[test]
     fn a_burst_is_shown_from_its_first_alerts() {
         let burst: Vec<Value> = (0..400)
-            .map(|n| {
-                alert(
-                    &format!("2026-03-02T10:{:02}:{:02}Z", n / 60, n % 60),
-                    "Login",
-                )
-            })
+            .map(|n| alert(&format!("2026-03-02T10:{:02}:{:02}Z", n / 60, n % 60), "Login"))
             .collect();
         let said = first_message(&burst, &held());
         let (lines, shown) = lines(&burst);
@@ -697,10 +662,7 @@ mod tests {
         let mut all = alerts();
         all.push(other);
         let (text, _) = lines(&all);
-        let rows: Vec<Value> = text
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
+        let rows: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0]["_baseline"]["seen_days"], 120);
         assert!(rows[1].get("_baseline").is_none());
@@ -803,16 +765,10 @@ mod tests {
         assert_eq!(ran, ["SELECT 1", "SELECT 2"]);
         let last = |i: usize| {
             let m = seen[i]["messages"].as_array().unwrap();
-            m[m.len() - 1]["results"][0]["text"]
-                .as_str()
-                .unwrap()
-                .to_string()
+            m[m.len() - 1]["results"][0]["text"].as_str().unwrap().to_string()
         };
         assert!(last(2).ends_with("That was the last query. Call `report` with what you have."));
-        assert_eq!(
-            last(3),
-            "No queries are left. Call `report` with what you have."
-        );
+        assert_eq!(last(3), "No queries are left. Call `report` with what you have.");
     }
 
     #[test]
@@ -830,10 +786,7 @@ mod tests {
             },
         );
         assert_eq!(answer["verdict"], "benign");
-        assert_eq!(
-            seen[1]["messages"][2]["text"],
-            "Answer by calling `report`."
-        );
+        assert_eq!(seen[1]["messages"][2]["text"], "Answer by calling `report`.");
 
         let (answer, _, took) = review(&alerts(), &held(), 20, |_| unreachable!(), model(vec![]));
         assert_eq!(answer["error"], "the model gave no report");
@@ -856,14 +809,8 @@ mod tests {
 
     #[test]
     fn a_time_is_utc_to_the_second_or_it_is_not_one() {
-        assert_eq!(
-            sql_time("2026-03-02T10:05:00Z").as_deref(),
-            Some("2026-03-02T10:05:00+00:00")
-        );
-        assert_eq!(
-            sql_time("2026-03-02T10:05:00.250Z").as_deref(),
-            Some("2026-03-02T10:05:00+00:00")
-        );
+        assert_eq!(sql_time("2026-03-02T10:05:00Z").as_deref(), Some("2026-03-02T10:05:00+00:00"));
+        assert_eq!(sql_time("2026-03-02T10:05:00.250Z").as_deref(), Some("2026-03-02T10:05:00+00:00"));
         for not in [
             "2026-03-02T10:05:00+02:00",
             "2026-03-02T10:05:00",
@@ -892,18 +839,9 @@ mod tests {
     fn a_long_result_is_an_error_and_an_empty_one_says_so() {
         let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
         assert!(!ok);
-        assert!(
-            long.starts_with(&format!(
-                "error: the result is {} characters",
-                RESULT_LIMIT + 40
-            )),
-            "{long}"
-        );
+        assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
         assert!(!long.contains('é'));
-        assert_eq!(
-            shown("é".repeat(RESULT_LIMIT)),
-            ("é".repeat(RESULT_LIMIT), true)
-        );
+        assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
         assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
         assert_eq!(shown("| n |".into()), ("| n |".into(), true));
     }

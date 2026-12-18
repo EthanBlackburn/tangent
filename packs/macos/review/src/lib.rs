@@ -277,18 +277,13 @@ fn first_message(alert: &Value, held: &Value) -> String {
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let explanation = answer
-        .get("explanation")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
     if explanation.trim().is_empty() {
         return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
-        None => Some(
-            "`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved",
-        ),
+        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
@@ -1089,15 +1084,10 @@ mod tests {
     #[test]
     fn a_report_without_a_verdict_is_told_it_is_missing() {
         let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
-        assert!(checked(&packed)
-            .unwrap()
-            .starts_with("`verdict` is missing"));
+        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
         let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
         assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
-        assert_eq!(
-            checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})),
-            None
-        );
+        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
     }
 
     /// A review that reached a verdict leaves its verdict and time on the
@@ -1454,18 +1444,9 @@ mod tests {
     fn a_long_result_is_an_error_and_an_empty_one_says_so() {
         let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
         assert!(!ok);
-        assert!(
-            long.starts_with(&format!(
-                "error: the result is {} characters",
-                RESULT_LIMIT + 40
-            )),
-            "{long}"
-        );
+        assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
         assert!(!long.contains('é'));
-        assert_eq!(
-            shown("é".repeat(RESULT_LIMIT)),
-            ("é".repeat(RESULT_LIMIT), true)
-        );
+        assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
         assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
         assert_eq!(shown("| n |".into()), ("| n |".into(), true));
     }
