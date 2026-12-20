@@ -10,6 +10,7 @@ use std::{
 use tangent_shared::{
     dag::NodeRef,
     plugins::{built, compiled},
+    runtime::{StateBackend, StateConfig},
     sources::common::SourceConfig,
     Config,
 };
@@ -28,7 +29,7 @@ use crate::{
     router::Router,
     sinks::manager::SinkManager,
     sources, state,
-    state::StateStore,
+    state::{lru::LruStore, StateStore},
     wasm::engine::WasmEngine,
     wasm::host::Lake,
     worker::WorkerPool,
@@ -149,11 +150,13 @@ impl DagRuntime {
             let models = Arc::clone(&models);
             tokio::spawn(async move { crate::inference::check(&models).await });
         }
+        let own = own_state(&cfg)?;
         let (engines, components) = load(
             &cfg,
             &plugins,
             config_dir,
             &store,
+            &own,
             &tables,
             &models,
             &stop,
@@ -206,6 +209,7 @@ impl DagRuntime {
                 &plugins,
                 config_dir,
                 &store,
+                &own,
                 &tables,
                 &models,
                 &stop,
@@ -261,11 +265,26 @@ impl DagRuntime {
         // task holding the store (and SQLite's lock with it). Expired
         // entries in a store this pipeline only reads are its writer's. It
         // stops with the consumers; a fed DAG's stops at its shutdown.
-        let purge = (!cfg.runtime.state.read_only).then(|| {
+        // A plugin's own store is this pipeline's to purge whatever the
+        // pipeline's is.
+        let purged: Vec<Arc<dyn StateStore>> = (!cfg.runtime.state.read_only)
+            .then(|| Arc::clone(&store))
+            .into_iter()
+            .chain(own.values().cloned())
+            .collect();
+        let purge = (!purged.is_empty()).then(|| {
             let stop = consumers
                 .as_ref()
                 .map_or_else(CancellationToken::new, CancellationToken::child_token);
-            let task = state::spawn_purge(Arc::clone(&store), state::PURGE_EVERY, stop.clone());
+            let tasks: Vec<_> = purged
+                .into_iter()
+                .map(|store| state::spawn_purge(store, state::PURGE_EVERY, stop.clone()))
+                .collect();
+            let task = tokio::spawn(async move {
+                for task in tasks {
+                    let _ = task.await;
+                }
+            });
             (stop, task)
         });
         let consumer_handles = match consumers {
@@ -609,12 +628,44 @@ fn compiled_plugins(
     Ok(paths)
 }
 
+/// A store for each plugin that keeps its state in memory
+/// (`state_backend: lru`), made once: every worker's instance of the plugin
+/// has the same one.
+fn own_state(cfg: &Config) -> Result<HashMap<Arc<str>, Arc<dyn StateStore>>> {
+    let mut own: HashMap<Arc<str>, Arc<dyn StateStore>> = HashMap::default();
+    for (name, plugin) in &cfg.plugins {
+        match plugin.state_backend {
+            None => {}
+            Some(StateBackend::Lru) => {
+                let store = LruStore::new(StateConfig {
+                    backend: StateBackend::Lru,
+                    read_only: false,
+                    max_entries: plugin
+                        .state_max_entries
+                        .unwrap_or(cfg.runtime.state.max_entries),
+                    ..cfg.runtime.state.clone()
+                })
+                .with_context(|| format!("plugin {name}: state_backend: lru"))?;
+                own.insert(Arc::clone(name), Arc::new(store));
+            }
+            Some(StateBackend::Sqlite) => anyhow::bail!(
+                "plugin {name}: state_backend: sqlite is the pipeline's own store (runtime.state); leave it out"
+            ),
+        }
+        if plugin.state_max_entries.is_some() && plugin.state_backend.is_none() {
+            anyhow::bail!("plugin {name}: state_max_entries is for state_backend: lru");
+        }
+    }
+    Ok(own)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn load(
     cfg: &Config,
     plugins: &[PathBuf],
     config_dir: &Path,
     store: &Arc<dyn StateStore>,
+    own: &HashMap<Arc<str>, Arc<dyn StateStore>>,
     tables: &Arc<Tables>,
     models: &Nodes,
     stop: &Stop,
@@ -666,6 +717,9 @@ fn load(
             };
 
             engines[i].set_attempts(name, plugin_cfg.attempts);
+            if let Some(store) = own.get(name) {
+                engines[i].set_state(name, Arc::clone(store));
+            }
             components[i].push((
                 Arc::clone(name),
                 engines[i]
@@ -1265,6 +1319,7 @@ sinks:
             &plugins,
             root,
             &store,
+            &own_state(&cfg).unwrap(),
             &tables,
             &Default::default(),
             &Default::default(),
@@ -1283,6 +1338,112 @@ sinks:
             format!("{err:#}"),
             "plugin p: not compiled: none fetched from acme/packs packs-4; `tangent plugin fetch` gets it"
         );
+    }
+
+    /// A plugin with `state_backend: lru` keeps its state in a store of its
+    /// own: each worker's instance of it has the same one, no other plugin
+    /// reads it though their namespace is the same, the pipeline's SQLite
+    /// file is given none of it, and it holds `state_max_entries`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plugins_own_state_is_in_memory_and_not_in_the_pipelines_store() {
+        use crate::wasm::host::tangent::logs::state::{Host as _, Scalar};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let cfg: Config = serde_yaml::from_str(
+            "plugins:\n  \
+               tree: { module_type: rust, path: ., state_backend: lru, state_max_entries: 2 }\n  \
+               other: { module_type: rust, path: . }\n",
+        )
+        .unwrap();
+        let plugins_dir = root.join("plugins");
+        std::fs::create_dir(&plugins_dir).unwrap();
+        let cwasm = tangent_shared::wasm_engine::build()
+            .unwrap()
+            .precompile_component(
+                include_str!("../testdata/enrichment/plain.component.wat").as_bytes(),
+            )
+            .unwrap();
+        for name in ["tree", "other"] {
+            std::fs::write(plugins_dir.join(format!("{name}.cwasm")), &cwasm).unwrap();
+        }
+        let plugins = compiled_plugins(&cfg, &plugins_dir, None).unwrap();
+        let store = state::open(&cfg.runtime.state, root).unwrap();
+        let sink_manager = Arc::new(SinkManager::new(&cfg.sinks).await.unwrap());
+        let (engines, _components) = load(
+            &cfg,
+            &plugins,
+            root,
+            &store,
+            &own_state(&cfg).unwrap(),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &sink_manager,
+            2,
+        )
+        .unwrap();
+        let host = |worker: usize, plugin: &str| engines[worker].make_store(&Arc::from(plugin));
+        let (mut first, mut second) = (host(0, "tree").unwrap(), host(1, "tree").unwrap());
+        let mut other = host(0, "other").unwrap();
+        let text = |t: &str| Scalar::Str(t.to_string());
+        let said = |got: Result<Option<Scalar>, String>| match got.unwrap() {
+            Some(Scalar::Str(t)) => Some(t),
+            _ => None,
+        };
+
+        let set = first.data_mut().set("p:1".into(), text("launchd"), None);
+        set.await.unwrap();
+        let got = second.data_mut().get("p:1".into()).await;
+        assert_eq!(said(got).as_deref(), Some("launchd"), "another worker's");
+        let got = other.data_mut().get("p:1".into()).await;
+        assert_eq!(said(got), None, "another plugin's, in the same namespace");
+        let kept = store.scan(None, "", 10).await.unwrap();
+        assert!(kept.is_empty(), "in the pipeline's store: {kept:?}");
+
+        // the other plugin's is the pipeline's, as before
+        let set = other.data_mut().set("seen".into(), text("yes"), None);
+        set.await.unwrap();
+        assert_eq!(store.scan(None, "", 10).await.unwrap().len(), 1);
+        let got = first.data_mut().get("seen".into()).await;
+        assert_eq!(said(got), None);
+
+        // two entries, and the one read least lately goes for a third
+        let set = first.data_mut().set("p:2".into(), text("zsh"), None);
+        set.await.unwrap();
+        let got = first.data_mut().get("p:1".into()).await;
+        assert!(said(got).is_some());
+        let set = first.data_mut().set("p:3".into(), text("cargo"), None);
+        set.await.unwrap();
+        let got = second.data_mut().get("p:2".into()).await;
+        assert_eq!(said(got), None, "the least recently used");
+        let got = second.data_mut().get("p:1".into()).await;
+        assert_eq!(said(got).as_deref(), Some("launchd"));
+    }
+
+    /// `state_backend` names the store a plugin keeps to itself: the
+    /// pipeline's own kind is not one, and a size is the lru's.
+    #[test]
+    fn a_plugins_own_state_is_the_lru() {
+        let of = |plugin: &str| -> Config {
+            serde_yaml::from_str(&format!(
+                "plugins:\n  p: {{ module_type: rust, {plugin} }}\n"
+            ))
+            .unwrap()
+        };
+        let Err(e) = own_state(&of("state_backend: sqlite")) else {
+            panic!("sqlite was taken");
+        };
+        assert!(e.to_string().contains("runtime.state"), "{e}");
+        let Err(e) = own_state(&of("state_max_entries: 5")) else {
+            panic!("a size with no lru was taken");
+        };
+        assert!(e.to_string().contains("state_backend: lru"), "{e}");
+        let Err(e) = own_state(&of("state_backend: lru, state_max_entries: 0")) else {
+            panic!("a store of no entries was taken");
+        };
+        assert!(format!("{e:#}").contains("at least 1"), "{e:#}");
+        assert_eq!(own_state(&of("state_backend: lru")).unwrap().len(), 1);
+        assert!(own_state(&of("path: .")).unwrap().is_empty());
     }
 
     /// A plugin's query at shutdown, in a `--once` run or after a signal:
@@ -1324,6 +1485,7 @@ sinks:
             &plugins,
             root,
             &store,
+            &own_state(&cfg).unwrap(),
             &Default::default(),
             &Default::default(),
             &Default::default(),

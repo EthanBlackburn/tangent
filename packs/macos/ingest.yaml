@@ -25,6 +25,12 @@ plugins:
     module_type: rust
     path: .
     prebuilt: { repo: EthanBlackburn/tangent, workflow: .github/workflows/attest-packs.yml }   # the release's component, its build attested (tangent plugin fetch)
+    # The process tree is kept in memory, not in the pipeline's SQLite file:
+    # it is written three times for every process started, and a commit a
+    # write was gigabytes an hour on a Mac that is building. A restart
+    # begins it again from the source's list of what is running.
+    state_backend: lru
+    state_max_entries: 500000    # ten to fifteen minutes of exited processes are held: room for 500 started a second
     tests:
       - input: tests/input.json
         expected: tests/expected.json

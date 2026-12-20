@@ -106,7 +106,7 @@ snapshot, or long gone); or `…`, with more above. A record with no `parents` r
 from nowhere, and four in five programs on a Mac are launchd's own children.
 `responsible` names the process macOS holds responsible, when it is another
 (the app a helper works for, the terminal a command was typed in). All from a process
-tree the plugin keeps in state from `fork`, `exec` and `exit` (the pack
+tree the plugin keeps in memory (`state_backend: lru`) from `fork`, `exec` and `exit` (the pack
 runs the pipeline on one worker, which keeps the events in order; an entry
 lasts a day, or ten minutes once its process exits, and is written again
 every ten minutes its process is at work, with the entries above it, so a

@@ -50,6 +50,13 @@ plugins:
   detect_export: { module_type: rust, path: ./detect, state_namespace: export }
 ```
 
+A plugin whose state is written with every record, and can be built again when the pipeline starts, keeps it in memory with `state_backend: lru`: a store of its own, the same for each worker's instance of the plugin, which no other plugin reads and no file holds. It is empty when the pipeline starts, it is not what `tangent state` lists, and it holds `state_max_entries` (`runtime.state.max_entries` when unset) before the least recently used entry goes. The [macos](/packs/macos) pack keeps its process tree that way: three writes for every process started, each a commit to disk in the pipeline's store.
+
+```yaml
+plugins:
+  macos: { module_type: rust, path: ., state_backend: lru, state_max_entries: 500000 }
+```
+
 A plugin may read files too: `data: <dir>` mounts a directory, relative to the file that names it, read-only at `/data` in the guest, for reference data too big for `config`. [examples/enrich](/examples/enrich) reads MaxMind GeoLite2 and the cloud providers' ranges that way, and its `setup.sh` fetches them. Each plugin instance on each worker reads such files into its own memory; reference data that several plugins read, or that is large, belongs in an [enrichment table](#enrichment-tables), which the process loads once.
 
 A plugin can take its records a group at a time:

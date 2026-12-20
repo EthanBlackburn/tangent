@@ -24,6 +24,9 @@ pub struct WasmEngine {
     config: HashMap<Arc<str>, Arc<HashMap<String, Value>>>,
     /// Each plugin's state namespace: `PLUGIN_NS` unless configured otherwise.
     state_ns: HashMap<Arc<str>, Arc<str>>,
+    /// The store of each plugin that has one of its own
+    /// (`plugins.<name>.state_backend`): the same for every worker.
+    own_state: HashMap<Arc<str>, Arc<dyn StateStore>>,
     /// Each plugin's data directory (`plugins.<name>.data`), seen by the
     /// guest read-only at `/data`.
     data: HashMap<Arc<str>, PathBuf>,
@@ -81,6 +84,7 @@ impl WasmEngine {
             config: HashMap::new(),
             state_ns: HashMap::new(),
             data: HashMap::new(),
+            own_state: HashMap::new(),
             lake: HashMap::new(),
             models,
             plugin_models: HashMap::new(),
@@ -88,6 +92,12 @@ impl WasmEngine {
             pass_on_error: HashSet::new(),
             attempts: HashMap::new(),
         })
+    }
+
+    /// Gives plugin `name` a state store of its own, in place of the
+    /// pipeline's.
+    pub fn set_state(&mut self, name: &Arc<str>, store: Arc<dyn StateStore>) {
+        self.own_state.insert(Arc::clone(name), store);
     }
 
     pub fn load_component(&self, loc: &Path) -> Result<Component> {
@@ -170,7 +180,9 @@ impl WasmEngine {
             &self.engine,
             HostEngine::new(
                 wasi.build(),
-                self.state.clone(),
+                self.own_state
+                    .get(component_name)
+                    .map_or_else(|| self.state.clone(), Arc::clone),
                 self.state_ns
                     .get(component_name)
                     .map_or_else(|| Arc::from(PLUGIN_NS), Arc::clone),
