@@ -58,6 +58,9 @@ func loadJudged(in dir: String, since: Date, most: Int = 50_000) -> [JudgedSessi
         if date < since { continue }
         let session = obj["session"] as? [String: Any] ?? [:]
         let judge = obj["judge"] as? [String: Any] ?? [:]
+        // a verdict that is the model's error is a session no model read:
+        // not one it judged, and not one it passed
+        if judge["error"] != nil { continue }
         let sid = session["id"] as? String ?? ""
         let window = session["window"] as? String ?? ""
         let entry = session["entry"] as? String ?? ""
