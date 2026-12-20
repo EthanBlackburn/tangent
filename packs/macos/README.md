@@ -595,7 +595,7 @@ a record at a time, without its grouping). The plugin drops records, so `make fi
 refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
-model, the view's bounds, and what a long result is cut to; what `read_file`
+model, the view's bounds, and that a result too long is an error; what `read_file`
 shows and refuses (a key, a link to a file it may not read, a directory;
 a binary's text), and which files the log lets it read. tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
