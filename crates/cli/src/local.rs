@@ -1,21 +1,21 @@
 //! A model on this machine, fetched: what `tangent init cloud --local` and
 //! `tangent model fetch` download so that `tangent watch` can start Inkling 2
-//! Mini on Ollama with nothing else installed.
+//! Mini on Magnitude with nothing else installed.
 //!
 //! Both go under tangent's cache ([`tangent_shared::cache::models`]), apart
-//! from any Ollama the user has, and tangent writes nothing outside it: no
+//! from any Magnitude the user has, and tangent writes nothing outside it: no
 //! shell profile, no application, no package manager.
 //!
-//! - **Ollama**, the release named here, from GitHub: its archive's size and
+//! - **Magnitude**, the release named here, from GitHub: its archive's size and
 //!   SHA-256 are in this file, checked as it is written.
-//! - **The model**, which that Ollama pulls from its own library into a
-//!   store under the cache. Ollama checks each file against the model's
-//!   manifest, and the manifest's digest is in this file: a pull that ends
-//!   with another build is refused. The build is the one the settings init
-//!   writes were measured with.
+//! - **The model**, which that Magnitude pulls from Hugging Face into its
+//!   isolated home under the cache, configured for 32K context and no drafter.
+//!   Its GGUF file's SHA-256 is in this file: a pull that ends with another
+//!   build is refused. The build is the one the settings init writes were
+//!   measured with.
 //!
 //! A fetch that is stopped goes on where it was: a part of the archive is
-//! kept and resumed, and Ollama takes up a pull where it broke off.
+//! kept and resumed, and Magnitude takes up a pull where it broke off.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -29,26 +29,29 @@ use tokio::io::AsyncWriteExt as _;
 /// A file to fetch: its name, its size in bytes and its SHA-256.
 type File = (&'static str, u64, &'static str);
 
-/// Ollama, and its release's archive for a Mac.
-const OLLAMA: &str = "0.40.18";
+/// Magnitude, and its CLI-only release archive for an Apple Silicon Mac.
+const MAGNITUDE: &str = "0.3.50";
 const ARCHIVE: File = (
-    "ollama-darwin.tgz",
-    188_838_885,
-    "015261f434d31d7f0781f8ba6b59cc8e1f70ecb562a4e6db44dfdd5e02f7e562",
+    "magnitude-cli-only-darwin-arm64.tar.gz",
+    143_242_284,
+    "49c1f907fe5784ad6d76c3f6469e5a50a95c4331b473f8a837cf18710833435c",
 );
 
-/// The model as Ollama's library names it, which is its name in a request
-/// too: the build for Apple Silicon, by its own tag, since `latest` is
-/// whichever build the library gives the machine that asks.
-pub const MODEL: &str = "inkling-2-mini:26b-a5b-nvfp4";
-/// The digest of that build's manifest, as Ollama reports it once pulled.
-const DIGEST: &str = "d183b1321cb57f018c738d2a826d70f575656fbcb7cec67f333d15b0f6a3d178";
+/// The model as Magnitude's OpenAI API names it once pulled from Hugging Face.
+pub const MODEL: &str = "hf:ggml-org/Inkling-2-Mini-GGUF/Inkling-2-Mini-NVFP4.gguf";
+/// The Hugging Face repository and quantization passed to `magnitude models pull`.
+const PULL: &str = "ggml-org/Inkling-2-Mini-GGUF:NVFP4";
+/// The GGUF filename Magnitude stores for [`PULL`].
+const MODEL_FILE: &str = "Inkling-2-Mini-NVFP4.gguf";
+/// The SHA-256 of [`MODEL_FILE`] at the pinned commit.
+const DIGEST: &str = "d4fcaf47c7f3efbbe057bcf2e516076b7a517017308284b2032c92851edfbd37";
 /// What the model's files come to.
-const MODEL_BYTES: u64 = 20_188_097_680;
+const MODEL_BYTES: u64 = 17_627_963_488;
+/// Context size configured for the model: holds a full review conversation.
+const CONTEXT: &str = "32768";
 
-/// Where tangent's Ollama listens while it serves: a port of its own, so
-/// an Ollama the user runs is neither used nor in the way.
-pub const PORT: u16 = 11435;
+/// Where Magnitude listens while it serves its OpenAI-compatible API.
+pub const PORT: u16 = 10100;
 
 /// How much room a fetch wants beyond what it downloads.
 const SPARE: u64 = 4_000_000_000;
@@ -56,36 +59,46 @@ const SPARE: u64 = 4_000_000_000;
 const SAY_EVERY: Duration = Duration::from_secs(5);
 /// How many times a download is taken up again after it breaks off.
 const TRIES: usize = 5;
-/// How long a started Ollama has to answer.
+/// How long a started Magnitude daemon has to answer.
 const READY: Duration = Duration::from_secs(60);
+/// How often `pull` checks whether an async Magnitude download has finished.
+const POLL: Duration = Duration::from_secs(2);
 
 /// Where everything is kept.
 pub fn root() -> Result<PathBuf> {
     tangent_shared::cache::models()
 }
 
-/// Ollama's own directory under `root`, with the program in it.
-fn engine(root: &Path) -> PathBuf {
-    root.join(format!("ollama-{OLLAMA}"))
+/// Isolated `HOME` directory for tangent's Magnitude under `root`.
+fn home(root: &Path) -> PathBuf {
+    root.join("magnitude-home")
 }
 
-/// Where tangent's Ollama keeps its models under `root`.
+/// Magnitude's versioned CLI directory under [`home`].
+fn engine(root: &Path) -> PathBuf {
+    home(root)
+        .join(".magnitude")
+        .join("cli")
+        .join(MAGNITUDE)
+}
+
+/// Where tangent's Magnitude stores pulled models under [`home`].
 fn store(root: &Path) -> PathBuf {
-    root.join("ollama-models")
+    home(root).join(".magnitude").join("models")
 }
 
 /// The two paths the config names, under the cache as the config writes it
-/// (`${HOME}/.cache`, say): the program that serves, and the directory its
-/// models are in.
+/// (`${HOME}/.cache`, say): the program that serves, and the isolated `HOME`
+/// directory it runs with.
 pub fn paths(cache: &str) -> (String, String) {
     let root = format!("{cache}/tangent/models");
     (
-        format!("{root}/ollama-{OLLAMA}/ollama"),
-        format!("{root}/ollama-models"),
+        format!("{root}/magnitude-home/.magnitude/cli/{MAGNITUDE}/magnitude"),
+        format!("{root}/magnitude-home"),
     )
 }
 
-/// Written last into Ollama's directory, so one that is there is whole.
+/// Written last into Magnitude's directory, so one that is there is whole.
 fn installed(root: &Path) -> PathBuf {
     engine(root).join(".tangent-installed")
 }
@@ -122,20 +135,49 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// What of Ollama and the model is not under `root` yet. The model counts
+/// Sums the sizes of all regular files under `dir`.
+fn tree_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            total += tree_bytes(&entry.path());
+        } else if meta.is_file() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+/// Finds a file named `name` anywhere under `dir`.
+fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file(&path, name) {
+                return Some(found);
+            }
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(name) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// What of Magnitude and the model is not under `root` yet. The model counts
 /// once its digest has been checked; until then, what a pull that was
 /// stopped has left in the store counts for what it holds.
 pub fn missing(root: &Path) -> Missing {
     let model = if pulled(root).is_file() {
         0
     } else {
-        let have: u64 = std::fs::read_dir(store(root).join("blobs"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| entry.metadata().ok())
-            .map(|m| m.len())
-            .sum();
+        let have = tree_bytes(&store(root));
         // never nothing: the pull has still to end and be checked
         MODEL_BYTES.saturating_sub(have).max(1)
     };
@@ -145,7 +187,7 @@ pub fn missing(root: &Path) -> Missing {
     }
 }
 
-/// Fetches what is missing under `root`: Ollama, then the model.
+/// Fetches what is missing under `root`: Magnitude, then the model.
 pub async fn fetch(root: &Path) -> Result<()> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         bail!(
@@ -156,7 +198,7 @@ pub async fn fetch(root: &Path) -> Result<()> {
     let missing = missing(root);
     if missing.nothing() {
         println!(
-            "Ollama {OLLAMA} and Inkling 2 Mini are already in {}.",
+            "Magnitude {MAGNITUDE} and Inkling 2 Mini are already in {}.",
             root.display()
         );
         return Ok(());
@@ -183,17 +225,17 @@ pub async fn fetch(root: &Path) -> Result<()> {
         pull(root, &http).await?;
     }
     println!(
-        "Ollama {OLLAMA} and Inkling 2 Mini are in {}.",
+        "Magnitude {MAGNITUDE} and Inkling 2 Mini are in {}.",
         root.display()
     );
     Ok(())
 }
 
-/// Ollama's archive, checked and unpacked into a directory of its own.
+/// Magnitude's archive, checked and unpacked into its isolated home layout.
 async fn install(root: &Path, http: &reqwest::Client) -> Result<()> {
     let archive = root.join(ARCHIVE.0);
     let url = format!(
-        "https://github.com/ollama/ollama/releases/download/v{OLLAMA}/{}",
+        "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%40{MAGNITUDE}/{}",
         ARCHIVE.0
     );
     download(http, &url, &archive, ARCHIVE).await?;
@@ -203,61 +245,75 @@ async fn install(root: &Path, http: &reqwest::Client) -> Result<()> {
         std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    println!("Unpacking Ollama {OLLAMA} into {}", dir.display());
+    println!("Unpacking Magnitude {MAGNITUDE} into {}", dir.display());
     run(
         tokio::process::Command::new("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
             .arg(&dir),
-        "unpacking Ollama",
+        "unpacking Magnitude",
     )
     .await?;
     std::fs::remove_file(&archive).ok();
-    if !dir.join("ollama").is_file() {
-        bail!("Ollama's archive did not hold ollama");
+    if !dir.join("magnitude").is_file() {
+        bail!("Magnitude's archive did not hold magnitude");
     }
-    std::fs::write(installed(root), format!("ollama {OLLAMA}\n"))?;
+    // Magnitude expects `<home>/.magnitude/cli/current` and `bin/magnitude`.
+    #[cfg(unix)]
+    {
+        let cli_dir = home(root).join(".magnitude").join("cli");
+        let current = cli_dir.join("current");
+        let _ = std::fs::remove_file(&current);
+        std::os::unix::fs::symlink(MAGNITUDE, &current)
+            .with_context(|| format!("linking {}", current.display()))?;
+        let bin_dir = home(root).join(".magnitude").join("bin");
+        std::fs::create_dir_all(&bin_dir)
+            .with_context(|| format!("creating {}", bin_dir.display()))?;
+        let link = bin_dir.join("magnitude");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("../cli/current/magnitude", &link)
+            .with_context(|| format!("linking {}", link.display()))?;
+    }
+    std::fs::write(installed(root), format!("magnitude {MAGNITUDE}\n"))?;
     Ok(())
 }
 
-/// The model, pulled by tangent's Ollama into its store, and its digest
-/// checked. An Ollama is started for the pull, on a port of its own, and
-/// stopped after it.
+/// The model, pulled by tangent's Magnitude into its isolated home, and its
+/// GGUF SHA-256 checked. Magnitude is started for the pull and stopped after.
 async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
-    let program = engine(root).join("ollama");
+    let program = engine(root).join("magnitude");
+    let mag_home = home(root);
     let store = store(root);
     std::fs::create_dir_all(&store).with_context(|| format!("creating {}", store.display()))?;
-    let port = std::net::TcpListener::bind("127.0.0.1:0")?
-        .local_addr()?
-        .port();
-    let host = format!("127.0.0.1:{port}");
-    // its own address and store, and none of Ollama's hosted features
-    let env = [
-        ("OLLAMA_HOST", host.as_str()),
-        ("OLLAMA_MODELS", &*store.to_string_lossy()),
-        ("OLLAMA_NO_CLOUD", "1"),
-    ];
-    let mut server = tokio::process::Command::new(&program)
-        .arg("serve")
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("starting {}", program.display()))?;
-    let version = format!("http://{host}/api/version");
-    let began = Instant::now();
-    while !matches!(http.get(&version).send().await, Ok(r) if r.status().is_success()) {
-        if let Some(status) = server.try_wait()? {
-            bail!("Ollama stopped before it answered ({status})");
+    let env = [("HOME", mag_home.as_os_str())];
+
+    let models_url = format!("http://127.0.0.1:{PORT}/inference/v1/models");
+    let already_up = matches!(http.get(&models_url).send().await, Ok(r) if !r.status().is_server_error());
+    let mut server = if already_up {
+        None
+    } else {
+        let mut child = tokio::process::Command::new(&program)
+            .arg("serve")
+            .envs(env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("starting {}", program.display()))?;
+        let began = Instant::now();
+        while !matches!(http.get(&models_url).send().await, Ok(r) if !r.status().is_server_error()) {
+            if let Some(status) = child.try_wait()? {
+                bail!("Magnitude stopped before it answered ({status})");
+            }
+            if began.elapsed() > READY {
+                bail!("Magnitude did not answer at 127.0.0.1:{PORT} within a minute");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        if began.elapsed() > READY {
-            bail!("Ollama did not answer at {host} within a minute");
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+        Some(child)
+    };
 
     println!(
         "Downloading Inkling 2 Mini ({}) into {}",
@@ -266,34 +322,75 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
     );
     run(
         tokio::process::Command::new(&program)
-            .args(["pull", MODEL])
+            .args([
+                "models",
+                "pull",
+                PULL,
+                "--context",
+                CONTEXT,
+                "--drafter",
+                "none",
+            ])
             .envs(env),
         "downloading the model",
     )
     .await?;
 
-    let tags: serde_json::Value = http
-        .get(format!("http://{host}/api/tags"))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await
-        .context("reading what Ollama pulled")?;
-    let digest = tags["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| m["name"] == MODEL)
-        .and_then(|m| m["digest"].as_str())
-        .with_context(|| format!("Ollama pulled {MODEL} and does not list it"))?;
+    // Magnitude's pull returns asynchronously; poll `models list --json` until Installed.
+    loop {
+        let out = tokio::process::Command::new(&program)
+            .args(["models", "list", "--json"])
+            .envs(env)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .context("reading what Magnitude pulled")?;
+        if !out.status.success() {
+            bail!("`magnitude models list --json` failed ({})", out.status);
+        }
+        let listed: serde_json::Value =
+            serde_json::from_slice(&out.stdout).context("parsing `magnitude models list --json`")?;
+        let entry = listed["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["modelId"] == MODEL);
+        match entry.and_then(|m| m["acquisitionState"]["_tag"].as_str()) {
+            Some("Installed") => break,
+            Some("Failed") => {
+                let why = entry
+                    .and_then(|m| m["acquisitionState"]["error"].as_str())
+                    .unwrap_or("unknown error");
+                bail!("Magnitude failed to download {MODEL}: {why}");
+            }
+            _ => tokio::time::sleep(POLL).await,
+        }
+    }
+
+    let gguf = find_file(&store, MODEL_FILE).with_context(|| {
+        format!(
+            "Magnitude pulled {MODEL}, and {MODEL_FILE} was not found under {}",
+            store.display()
+        )
+    })?;
+    let digest = tokio::task::spawn_blocking(move || -> Result<String> {
+        let mut f = std::fs::File::open(&gguf)
+            .with_context(|| format!("opening {} to verify SHA-256", gguf.display()))?;
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut f, &mut hasher)?;
+        Ok(hex::encode(hasher.finalize()))
+    })
+    .await??;
     if digest != DIGEST {
         bail!(
-            "Ollama's library now gives another build of {MODEL} than the one tangent's settings were measured with (digest {digest}, not {DIGEST}); a newer tangent names the build it gives"
+            "Hugging Face now gives another build of {MODEL} than the one tangent's settings were measured with (SHA-256 {digest}, not {DIGEST}); a newer tangent names the build it gives"
         );
     }
+
     std::fs::write(pulled(root), format!("{MODEL} {DIGEST}\n"))?;
-    server.kill().await.ok();
+    if let Some(mut child) = server.take() {
+        child.kill().await.ok();
+    }
     Ok(())
 }
 
@@ -437,18 +534,18 @@ mod tests {
             assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
         }
         assert!(ARCHIVE.1 > 0);
-        // a tag of its own, and not whichever build `latest` is
-        assert!(MODEL.starts_with("inkling-2-mini:") && !MODEL.ends_with(":latest"));
+        // a pinned GGUF under a specific repo, not a floating latest tag
+        assert!(MODEL.starts_with("hf:") && MODEL.ends_with(".gguf"));
     }
 
-    /// The config's two paths are where the fetch puts Ollama and its
-    /// models.
+    /// The config's two paths are where the fetch puts Magnitude and its
+    /// isolated home.
     #[test]
     fn the_config_names_what_the_fetch_writes() {
         let root = Path::new("/c/tangent/models");
-        let (program, models) = paths("/c");
-        assert_eq!(Path::new(&program), engine(root).join("ollama"));
-        assert_eq!(Path::new(&models), store(root));
+        let (program, mag_home) = paths("/c");
+        assert_eq!(Path::new(&program), engine(root).join("magnitude"));
+        assert_eq!(Path::new(&mag_home), home(root));
     }
 
     /// Nothing fetched is everything missing; what a stopped pull left
@@ -463,9 +560,9 @@ mod tests {
         assert_eq!(none.bytes(), MODEL_BYTES + ARCHIVE.1);
         assert!(!none.nothing());
 
-        let blobs = store(tmp.path()).join("blobs");
-        std::fs::create_dir_all(&blobs).unwrap();
-        std::fs::write(blobs.join("sha256-00"), [0u8; 10]).unwrap();
+        let hub = store(tmp.path()).join("hub");
+        std::fs::create_dir_all(&hub).unwrap();
+        std::fs::write(hub.join("part.gguf"), [0u8; 10]).unwrap();
         assert_eq!(missing(tmp.path()).model, MODEL_BYTES - 10);
         std::fs::write(pulled(tmp.path()), "").unwrap();
         assert_eq!(missing(tmp.path()).model, 0);

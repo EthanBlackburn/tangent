@@ -127,7 +127,7 @@ impl Mac {
     pub fn new(provider: Option<Provider>) -> Self {
         let server = match provider {
             Some(provider) => Server::Hosted(provider),
-            None => Server::Ollama,
+            None => Server::Magnitude,
         };
         Self {
             server,
@@ -200,8 +200,8 @@ impl Mac {
                 }
             }
             // a Mac has no server of its own to name: Inkling, which tangent starts
-            Server::Ollama | Server::Yours => Models {
-                label: "Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Ollama)".to_string(),
+            Server::Magnitude | Server::Yours => Models {
+                label: "Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Magnitude)".to_string(),
                 entries: init::placed(&format!("  inkling:\n{INKLING}"), &init::cache()),
                 names: ("inkling", "inkling"),
                 judge: r#"    max_tokens: 1200             # an answer: what the session did, why it is marked, and its account so far
@@ -350,7 +350,7 @@ pub fn runs_here_as(mac: &Mac, command: &str) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("this watches a Mac, with macOS's Endpoint Security, and this machine is not one");
     }
-    if mac.server == Server::Ollama {
+    if mac.server == Server::Magnitude {
         if let Some(why) = init::no_inkling() {
             bail!("{}", pick(&why, command, init::set));
         }
@@ -402,7 +402,7 @@ pub async fn run(
 
     // The model and what serves it, when it is to run here and is not here.
     let mut fetched = Ok(());
-    if mac.server == Server::Ollama {
+    if mac.server == Server::Magnitude {
         let root = local::root()?;
         let missing = local::missing(&root);
         if !missing.nothing() && init::ask_to_fetch(&missing, &root) {

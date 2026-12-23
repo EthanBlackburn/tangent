@@ -119,7 +119,7 @@ sudo ln -sf /Applications/Tangent.app/Contents/MacOS/tangent /usr/local/bin/tang
 **Details:**
 
 - Tangent.app is signed with a Developer ID and notarized by Apple. Its sensor runs as root from inside the app. macOS starts it, and only after you switch Tangent on under Login Items.
-- The local model runs on Tangent's own SHA-256-verified copy of Ollama, stored with the model in `~/.cache/tangent/models`. Tangent starts and stops it along with the watch.
+- The local model runs on Tangent's own SHA-256-verified copy of Magnitude, stored with the model in `~/.cache/tangent/models`. Tangent starts and stops it along with the watch.
 - `tangent up --headless` runs without the menu bar icon. It has no window, so when a model has to be chosen it stops and prints the command for each provider, and whether that provider's key is already in your environment. The Login Items switch still has to be turned on once, on the Mac's own screen.
 
 Want to edit the prompts, route alerts to Slack, or change the pipeline? `tangent init mac` writes a standalone `tangent.yaml` and its prompt files into your current directory. See [docs/try-it.md](/docs/try-it.md#this-mac-tangent-up) for details.

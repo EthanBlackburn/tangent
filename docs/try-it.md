@@ -66,7 +66,7 @@ tangent init cloud --sources okta --local --model glm-4.7-flash   # a model serv
 
 | `--local` | the model | measured | it needs |
 |---|---|---|---|
-| alone | Inkling 2 Mini, open weights, judges and reviews, on Ollama. `tangent watch` starts the server, waits until it answers and stops it after | not on the corpus above | a Mac with an M5 or later and 64 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). An Ollama of tangent's own and the model (20 GB) are downloaded into tangent's cache, each checked, apart from any Ollama of yours: init offers to, and `tangent model fetch` does it later |
+| alone | Inkling 2 Mini, open weights, judges and reviews, on Magnitude. `tangent watch` starts the server, waits until it answers and stops it after | not on the corpus above | a Mac with an M5 or later and 64 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). A Magnitude of tangent's own and the model (17.6 GB) are downloaded into tangent's cache, each checked, apart from any Magnitude of yours: init offers to, and `tangent model fetch` does it later |
 | with `--model` | the model a server you run gives at `http://localhost:8080/v1` (llama-server, mlx_lm.server, Ollama, vLLM), by the name it gives it | not measured | the server running before tangent |
 
 The corpus is one made-up company, and 36 of its attacks are cases the judge's brief was written against: it says nothing of how much a model flags on your logs.

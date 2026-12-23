@@ -392,7 +392,7 @@ pub async fn up(
     let config = dir.join("tangent.yaml");
     fetch::missing(&config).await?;
 
-    if mac.server() == Server::Ollama {
+    if mac.server() == Server::Magnitude {
         let root = local::root()?;
         let missing = local::missing(&root);
         if !missing.nothing() {

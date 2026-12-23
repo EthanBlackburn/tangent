@@ -246,9 +246,9 @@ pub enum Server {
     /// A server of your own on this machine, at http://localhost:8080/v1,
     /// with the model you name: `--local` with `--model`.
     Yours,
-    /// Ollama on this Mac, which tangent starts, with Inkling 2 Mini:
+    /// Magnitude on this Mac, which tangent starts, with Inkling 2 Mini:
     /// `--local`.
-    Ollama,
+    Magnitude,
 }
 
 impl Server {
@@ -260,7 +260,7 @@ impl Server {
         Server::Hosted(Provider::Openrouter),
         Server::Hosted(Provider::Openai),
         Server::Yours,
-        Server::Ollama,
+        Server::Magnitude,
     ];
 }
 
@@ -304,28 +304,24 @@ const REVIEWER_LIMITS: &str =
     retries: 2                   # three tries, then the review is an error and the alerts stand
 ";
 
-/// Inkling 2 Mini's entry under `models`, whole: where Ollama serves it,
+/// Inkling 2 Mini's entry under `models`, whole: where Magnitude serves it,
 /// how hard it may be asked, and how tangent starts it. One model on one
 /// server, asked three requests at once as any model is unless its entry
-/// says otherwise, so a review's turn does not hold up the judge: Ollama is
-/// told to serve as many.
-pub const INKLING: &str = r#"    type: openai                 # Ollama serves the OpenAI API
-    url: http://127.0.0.1:{{port}}/v1
-    model: "{{model}}"   # Ollama's build of it for Apple Silicon
+/// says otherwise, so a review's turn does not hold up the judge.
+pub const INKLING: &str = r#"    type: openai                 # Magnitude serves the OpenAI API
+    url: http://127.0.0.1:{{port}}/inference/v1
+    api_key: local
+    model: "{{model}}"
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
     # `tangent watch` starts this server, waits until it answers and stops it
     # after; one already answering at `url` is used and left running.
     serve:
-      # tangent's own Ollama, where `tangent model fetch` keeps it
-      command: ["{{ollama}}", serve]
+      # tangent's own Magnitude, where `tangent model fetch` keeps it
+      command: ["{{magnitude}}", serve]
       env:
-        # a port and a store of its own: an Ollama of yours is neither used nor in the way
-        OLLAMA_HOST: "127.0.0.1:{{port}}"
-        OLLAMA_MODELS: "{{models}}"
-        OLLAMA_NO_CLOUD: "1"             # none of Ollama's hosted models or web search
-        OLLAMA_CONTEXT_LENGTH: "32768"   # what one request may hold: a review's whole conversation
-        OLLAMA_NUM_PARALLEL: "3"         # as many requests at once as tangent sends it (a model's `concurrency`)
+        # a home of its own: a Magnitude of yours is neither used nor in the way
+        HOME: "{{home}}"
 "#;
 
 /// The judge's `batch_bytes` where a request may be large.
@@ -452,8 +448,8 @@ impl Server {
                 batch: BATCH,
                 needs: &[],
             },
-            Server::Ollama => Pair {
-                label: "Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Ollama)",
+            Server::Magnitude => Pair {
+                label: "Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Magnitude)",
                 host: "this Mac",
                 entry: Some("inkling"),
                 judge_model: INKLING,
@@ -554,7 +550,7 @@ impl Choices {
     /// hosted model is sent every one.
     pub fn records(&self) -> String {
         match self.server {
-            Server::Yours | Server::Ollama => {
+            Server::Yours | Server::Magnitude => {
                 "stay on this machine: the model that judges them runs here".to_string()
             }
             hosted => format!(
@@ -846,7 +842,7 @@ pub fn served(
     let named = model.map(models).transpose()?;
     match (local, provider) {
         (true, _) if named.is_some() => Ok((Server::Yours, named)),
-        (true, _) => Ok((Server::Ollama, None)),
+        (true, _) => Ok((Server::Magnitude, None)),
         (false, Some(provider)) => Ok((Server::Hosted(provider), named)),
         (false, None) if named.is_some() => bail!(
             "--model names a hosted model with --provider, or with --local a model server of your own"
@@ -948,13 +944,12 @@ pub fn cache() -> String {
     .to_string()
 }
 
-/// `text` with what the fetch fixes in its places: Ollama's program and
-/// the directory of its models under `cache`, the port it serves on and the
-/// model's name.
+/// `text` with what the fetch fixes in its places: Magnitude's program and
+/// its isolated home under `cache`, the port it serves on and the model's name.
 pub fn placed(text: &str, cache: &str) -> String {
-    let (ollama, models) = local::paths(cache);
-    text.replace("{{ollama}}", &ollama)
-        .replace("{{models}}", &models)
+    let (magnitude, home) = local::paths(cache);
+    text.replace("{{magnitude}}", &magnitude)
+        .replace("{{home}}", &home)
         .replace("{{port}}", &local::PORT.to_string())
         .replace("{{model}}", local::MODEL)
 }
@@ -964,10 +959,10 @@ pub fn placed(text: &str, cache: &str) -> String {
 pub fn ask_to_fetch(missing: &local::Missing, root: &Path) -> bool {
     use std::io::IsTerminal as _;
     println!(
-        "\nInkling 2 Mini runs on Ollama, one of tangent's own, and {}: {} to download, into {}.",
+        "\nInkling 2 Mini runs on Magnitude, one of tangent's own, and {}: {} to download, into {}.",
         match (missing.engine, missing.model > 0) {
             (true, true) => "neither is on this Mac yet",
-            (true, false) => "that Ollama is not on this Mac yet",
+            (true, false) => "that Magnitude is not on this Mac yet",
             _ => "the model is not all on this Mac yet",
         },
         local::size(missing.bytes()),
@@ -1026,7 +1021,7 @@ pub fn inkling_needs() -> String {
 pub fn local_needs(server: Server) -> Vec<String> {
     match server {
         Server::Yours => vec!["Start your model's server first.".to_string()],
-        Server::Ollama => {
+        Server::Magnitude => {
             let mut lines = vec![
                 "`tangent watch` starts the model, waits until it answers and stops it after."
                     .to_string(),
@@ -1074,7 +1069,7 @@ fn unfit(chip: Option<u32>, memory: Option<u64>) -> Option<String> {
 /// Whether this machine can serve the models as `server` would. It is
 /// asked before anything is written or downloaded.
 pub fn runs_here(server: Server) -> Result<()> {
-    if server == Server::Ollama {
+    if server == Server::Magnitude {
         if let Some(why) = no_inkling() {
             bail!(
                 "{why}. `--local --model <name>` is a model server of your own, and `--provider` names who serves a hosted one"
@@ -1103,7 +1098,7 @@ pub async fn run(
 
     // The model and what serves it, when it is to run here and is not here.
     let mut fetched = Ok(());
-    if choices.server == Server::Ollama {
+    if choices.server == Server::Magnitude {
         let root = local::root()?;
         let missing = local::missing(&root);
         if !missing.nothing() && ask_to_fetch(&missing, &root) {
@@ -1395,11 +1390,11 @@ pub(crate) mod tests {
                     "glm-4.7-flash",
                     "glm-4.7-flash",
                 ),
-                Server::Ollama => (
+                Server::Magnitude => (
                     ModelKind::Openai,
-                    Some("http://127.0.0.1:11435/v1"),
-                    "inkling-2-mini:26b-a5b-nvfp4",
-                    "inkling-2-mini:26b-a5b-nvfp4",
+                    Some("http://127.0.0.1:10100/inference/v1"),
+                    local::MODEL,
+                    local::MODEL,
                 ),
             };
             let models = [judge, reviewer].map(|node| &cfg.models[&node.model]);
@@ -1426,7 +1421,7 @@ pub(crate) mod tests {
         for server in &Server::ALL {
             let (_dir, cfg) = written(&[Source::Cloudtrail], *server);
             let judge = &cfg.inference["judge"];
-            let local = matches!(server, Server::Yours | Server::Ollama);
+            let local = matches!(server, Server::Yours | Server::Magnitude);
             assert_eq!(
                 judge.extra.contains_key("chat_template_kwargs"),
                 *server == Server::Yours,
@@ -1434,7 +1429,7 @@ pub(crate) mod tests {
             );
             assert_eq!(
                 judge.extra.contains_key("reasoning_effort"),
-                *server == Server::Ollama,
+                *server == Server::Magnitude,
                 "{server:?}"
             );
             let sampled = local || *server == Server::Hosted(Provider::Openrouter);
@@ -1462,7 +1457,7 @@ pub(crate) mod tests {
     /// many, with the command that starts it.
     #[test]
     fn inkling_is_one_model_tangent_starts() {
-        let (_dir, cfg) = written(&[Source::Github], Server::Ollama);
+        let (_dir, cfg) = written(&[Source::Github], Server::Magnitude);
         cfg.validate().unwrap();
         assert_eq!(
             cfg.models.keys().map(|k| &**k).collect::<Vec<_>>(),
@@ -1475,25 +1470,22 @@ pub(crate) mod tests {
         assert_eq!(model.concurrency, 3);
         assert_eq!(model.timeout_ms, 600_000);
         let serve = model.serve.as_ref().expect("tangent starts it");
-        assert_eq!(serve.env["OLLAMA_NUM_PARALLEL"], model.concurrency.to_string());
-        // tangent's own Ollama and its models, under the cache
-        let (ollama, models) = local::paths(&cache());
+        // tangent's own Magnitude and its isolated home, under the cache
+        let (magnitude, home) = local::paths(&cache());
         let expand = |text: &str| {
             let home = std::env::var("HOME").unwrap_or_default();
             let xdg = std::env::var("XDG_CACHE_HOME").unwrap_or_default();
             text.replace("${HOME}", &home)
                 .replace("${XDG_CACHE_HOME}", &xdg)
         };
-        assert_eq!(serve.command, [expand(&ollama), "serve".to_string()]);
-        assert_eq!(serve.env["OLLAMA_MODELS"], expand(&models));
+        assert_eq!(serve.command, [expand(&magnitude), "serve".to_string()]);
+        assert_eq!(serve.env["HOME"], expand(&home));
         assert_eq!(
             model.url.as_deref().unwrap(),
-            format!("http://{}/v1", serve.env["OLLAMA_HOST"]),
+            "http://127.0.0.1:10100/inference/v1",
             "the server listens where the model is asked"
         );
-        assert_eq!(serve.env["OLLAMA_HOST"], "127.0.0.1:11435");
         assert_eq!(&*model.model, local::MODEL, "the model the fetch pulls");
-        assert_eq!(serve.env["OLLAMA_NO_CLOUD"], "1");
         assert_eq!(cfg.inference["judge"].batch_bytes, 32_000);
         // every other pair's judge may be sent an actor's forty records at once
         let (_dir, hosted) = written(&[Source::Github], Server::Hosted(Provider::Anthropic));
@@ -1566,7 +1558,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             served(ran, true, None, None).unwrap(),
-            (Server::Ollama, None)
+            (Server::Magnitude, None)
         );
         assert_eq!(
             served(ran, true, None, Some("glm-4.7-flash")).unwrap(),
@@ -1627,7 +1619,7 @@ pub(crate) mod tests {
             let choices = Choices::new(vec![Source::Okta], *server, None);
             let line = format!("#   records  {}\n", choices.records());
             assert!(choices.header().contains(&line), "{server:?}");
-            let local = matches!(server, Server::Yours | Server::Ollama);
+            let local = matches!(server, Server::Yours | Server::Magnitude);
             assert_eq!(line.contains("stay on this machine"), local, "{server:?}");
             assert_eq!(
                 line.contains(&format!("are sent to {}", server.pair().host)),
