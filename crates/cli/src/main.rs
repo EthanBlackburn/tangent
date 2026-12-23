@@ -46,10 +46,10 @@ struct Cloud {
     /// it init writes the pipeline with no source yet
     #[arg(long, value_enum, value_delimiter = ',')]
     sources: Vec<init::Source>,
-    /// A model on this machine, so no record leaves it: Inkling 2 Mini
-    /// judges and reviews, on a server
-    /// tangent starts with the pipeline (a Mac with an M5 or later and
-    /// 64 GB of memory). With --model, a model server of your own at
+    /// A model on this machine, so no record leaves it: Tangent Qwen3.6
+    /// REAP judges and reviews, on a server
+    /// tangent starts with the pipeline (a Mac with an M1 or later and
+    /// 16 GB of memory). With --model, a model server of your own at
     /// http://localhost:8080/v1 instead, which tangent does not start
     #[arg(long)]
     local: bool,
@@ -99,8 +99,8 @@ enum Written {
     /// you ask Claude Code
     ///
     /// A model on this Mac judges it, so nothing the sensor reads leaves
-    /// the machine: Inkling 2 Mini, on a server tangent starts with the
-    /// pipeline (a Mac with an M5 or later and 64 GB of memory).
+    /// the machine: Tangent Qwen3.6 REAP, on a server tangent starts with
+    /// the pipeline (a Mac with an M1 or later and 16 GB of memory).
     /// --provider has a hosted pair judge it instead.
     Mac(Mac),
 }
@@ -125,7 +125,7 @@ enum Watch {
 /// What `tangent model` does with the model that runs on this machine.
 #[derive(Subcommand, Debug)]
 enum ModelCommand {
-    /// Download Magnitude and Inkling 2 Mini (17.6 GB) into tangent's cache
+    /// Download Magnitude and Tangent Qwen3.6 REAP (6.5 GB) into tangent's cache
     ///
     /// What `tangent init cloud --local` offers to do. A Magnitude of
     /// tangent's own and the model it pulls go under ~/.cache/tangent/models,
@@ -246,7 +246,7 @@ enum Commands {
     /// with no daily sudo prompts.
     ///
     /// The first one, on a Mac the model on it is not started on (one
-    /// before the M5, or with under 64 GB of memory) and with no model
+    /// Intel, or with under 16 GB of memory) and with no model
     /// chosen, installs Tangent and opens its window on Models &
     /// Keys: choose a model there, with a provider's key, and watching
     /// starts then. With --headless it lists the commands instead.
@@ -257,8 +257,8 @@ enum Commands {
         /// alone starts what the last one named.
         #[arg(long, value_enum, conflicts_with = "local")]
         provider: Option<init::Provider>,
-        /// Inkling 2 Mini on this Mac, so no record leaves it (an M5 or
-        /// later, with 64 GB of memory). `tangent up` alone starts it on
+        /// Tangent Qwen3.6 REAP on this Mac, so no record leaves it (an M1 or
+        /// later, with 16 GB of memory). `tangent up` alone starts it on
         /// such a Mac. The choice is remembered
         #[arg(long)]
         local: bool,
