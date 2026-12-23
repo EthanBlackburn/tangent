@@ -175,7 +175,7 @@ pub async fn cloud(
     said.push(format!("{}.", choices.models()));
     said.push(format!("Your records {}.", choices.records()));
     let mode = match server {
-        Server::Ollama | Server::Yours => "local",
+        Server::Magnitude | Server::Yours => "local",
         Server::Hosted(_) => "hosted",
     };
     start(Pipeline {
@@ -684,7 +684,7 @@ async fn start(pipeline: Pipeline) -> Result<()> {
     }
     // what the enrichment tables read: an address's country and owner
     crate::tables::fetch(&dir.join("data")).await;
-    if pipeline.server == Server::Ollama {
+    if pipeline.server == Server::Magnitude {
         let root = local::root()?;
         let missing = local::missing(&root);
         if !missing.nothing() {

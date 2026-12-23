@@ -418,35 +418,32 @@ The judge's lines, under `inference:`:
 
 The reviewer has no lines of its own under `inference:`: take out the ones that were there.
 
-### Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Ollama)
+### Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Magnitude)
 
-`--local` writes this. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac with 32 GB of memory or more.
+`--local` writes this. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac with 64 GB of memory or more.
 
-Ollama and the model are tangent's own copies, under its cache: an Ollama of yours, and its models, are neither used nor changed, and tangent's listens on a port of its own. Init offers to download them, and `tangent model fetch` does it at any time: Ollama 0.40.18, its release's archive checked against its SHA-256, and the model (20 GB), which that Ollama pulls from its library and tangent checks against the digest of the build it was measured with. A fetch that was stopped goes on where it was. Ollama keeps a key of its own in `~/.ollama`, as any Ollama does.
+Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (17.6 GB), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
 
-The settings are the ones measured with Ollama 0.40.18 on an M4 Max with 36 GB. Nothing leaves the machine: Ollama is started with its hosted models and web search off.
+Nothing leaves the machine: all inference runs locally through Magnitude's Metal engine.
 
 The whole of `models:`:
 
 ```yaml
   inkling:
-    type: openai                 # Ollama serves the OpenAI API
-    url: http://127.0.0.1:11435/v1
-    model: "inkling-2-mini:26b-a5b-nvfp4"   # Ollama's build of it for Apple Silicon
+    type: openai                 # Magnitude serves the OpenAI API
+    url: http://127.0.0.1:10100/inference/v1
+    api_key: local
+    model: "hf:ggml-org/Inkling-2-Mini-GGUF/Inkling-2-Mini-NVFP4.gguf"
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
     # `tangent watch` starts this server, waits until it answers and stops it
     # after; one already answering at `url` is used and left running.
     serve:
-      # tangent's own Ollama, where `tangent model fetch` keeps it
-      command: ["${HOME}/.cache/tangent/models/ollama-0.40.18/ollama", serve]
+      # tangent's own Magnitude, where `tangent model fetch` keeps it
+      command: ["${HOME}/.cache/tangent/models/magnitude-home/.magnitude/cli/0.3.50/magnitude", serve]
       env:
-        # a port and a store of its own: an Ollama of yours is neither used nor in the way
-        OLLAMA_HOST: "127.0.0.1:11435"
-        OLLAMA_MODELS: "${HOME}/.cache/tangent/models/ollama-models"
-        OLLAMA_NO_CLOUD: "1"             # none of Ollama's hosted models or web search
-        OLLAMA_CONTEXT_LENGTH: "32768"   # what one request may hold: a review's whole conversation
-        OLLAMA_NUM_PARALLEL: "3"         # as many requests at once as tangent sends it (a model's `concurrency`)
+        # a home of its own: a Magnitude of yours is neither used nor in the way
+        HOME: "${HOME}/.cache/tangent/models/magnitude-home"
 ```
 
 The judge's lines, under `inference:`, and its `batch_bytes` there is `32000`:
