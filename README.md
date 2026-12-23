@@ -48,7 +48,7 @@ Tangent is a Mac app that watches it. A fast model reads your activity and flags
 
 **You choose where the models run:**
 
-- **On your Mac.** A local model does all of it, and nothing leaves the machine. It needs a Mac with an M5 or later and 64 GB of memory.
+- **On your Mac.** A local model does all of it, and nothing leaves the machine. It needs an Apple Silicon Mac (M1 or later) with 16 GB of memory.
 - **At a hosted provider.** Anthropic, Amazon Bedrock, OpenAI or OpenRouter, with your own API key. This works on any Mac.
 
 Tangent never switches from a local model to a hosted one on its own.
@@ -77,7 +77,7 @@ The same page asks whether Tangent may send notifications. Allow them: a confirm
 
 | Your Mac | Your choices |
 |---|---|
-| An M5 or later, with 64 GB or more | A local model (Inkling 2 Mini, ~20 GB) that runs on your Mac, so nothing leaves the machine. Or a hosted provider. |
+| Apple Silicon (M1 or later), with 16 GB or more | A local model (Tangent Qwen3.6 REAP, 6.5 GB) that runs on your Mac, so nothing leaves the machine. Or a hosted provider. |
 | Any other Mac | A hosted provider. |
 
 The hosted providers are Anthropic, Amazon Bedrock, OpenAI and OpenRouter. Your choice is remembered, and you can change it in the app at any time.

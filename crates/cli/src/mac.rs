@@ -199,9 +199,9 @@ impl Mac {
                     needs: pair.needs,
                 }
             }
-            // a Mac has no server of its own to name: Inkling, which tangent starts
+            // a Mac has no server of its own to name: Tangent Qwen3.6 REAP, which tangent starts
             Server::Magnitude | Server::Yours => Models {
-                label: "Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Magnitude)".to_string(),
+                label: "Tangent Qwen3.6 REAP judges and reviews on this Mac, on a server tangent starts (Magnitude)".to_string(),
                 entries: init::placed(&format!("  inkling:\n{INKLING}"), &init::cache()),
                 names: ("inkling", "inkling"),
                 judge: r#"    max_tokens: 1200             # an answer: what the session did, why it is marked, and its account so far
@@ -307,7 +307,7 @@ impl Mac {
 /// bar and `tangent status`. Who serves the models, and the models.
 pub fn brief(provider: Option<Provider>) -> (&'static str, &'static str) {
     match provider {
-        None => ("This Mac", "Inkling 2 Mini"),
+        None => ("This Mac", "Tangent Qwen3.6 REAP"),
         Some(Provider::Anthropic) => ("Anthropic", "Claude Haiku 5.5 + Sonnet 5"),
         Some(Provider::Bedrock) => ("Bedrock", "Claude Haiku 5.5 + Sonnet 5"),
         Some(Provider::Openrouter) => ("OpenRouter", "DeepSeek V4 Flash"),
@@ -608,11 +608,11 @@ mod tests {
 
     #[test]
     fn a_mac_too_small_for_inkling_is_given_each_provider_s_command() {
-        let why = "this Mac has 36 GB of memory, and Inkling 2 Mini needs 64";
+        let why = "this Mac has 8 GB of memory, and Tangent Qwen3.6 REAP needs 16";
         let said = pick(why, "tangent up", |var| var == "AWS_PROFILE");
         assert!(
             said.starts_with(
-                "this Mac has 36 GB of memory, and Inkling 2 Mini needs 64.\n\
+                "this Mac has 8 GB of memory, and Tangent Qwen3.6 REAP needs 16.\n\
                  Pick a hosted provider to watch this Mac:\n\n\
                  \x20 tangent up --provider bedrock      (AWS_PROFILE is set)\n\
                  \x20 tangent up --provider anthropic    (needs ANTHROPIC_API_KEY)\n"

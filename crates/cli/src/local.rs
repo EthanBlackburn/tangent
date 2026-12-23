@@ -1,6 +1,6 @@
 //! A model on this machine, fetched: what `tangent init cloud --local` and
-//! `tangent model fetch` download so that `tangent watch` can start Inkling 2
-//! Mini on Magnitude with nothing else installed.
+//! `tangent model fetch` download so that `tangent watch` can start Tangent
+//! Qwen3.6 REAP on Magnitude with nothing else installed.
 //!
 //! Both go under tangent's cache ([`tangent_shared::cache::models`]), apart
 //! from any Magnitude the user has, and tangent writes nothing outside it: no
@@ -37,16 +37,17 @@ const ARCHIVE: File = (
     "49c1f907fe5784ad6d76c3f6469e5a50a95c4331b473f8a837cf18710833435c",
 );
 
-/// The model as Magnitude's OpenAI API names it once pulled from Hugging Face.
-pub const MODEL: &str = "hf:ggml-org/Inkling-2-Mini-GGUF/Inkling-2-Mini-NVFP4.gguf";
-/// The Hugging Face repository and quantization passed to `magnitude models pull`.
-const PULL: &str = "ggml-org/Inkling-2-Mini-GGUF:NVFP4";
+/// The model as Magnitude's OpenAI API names it once pulled from Hugging Face:
+/// Tangent's REAP-pruned + multi-task LoRA-healed Qwen3.6-35B-A3B (`K=64`, Q4_K_M).
+pub const MODEL: &str = "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf";
+/// The model ID passed to `magnitude models pull`.
+const PULL: &str = "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf";
 /// The GGUF filename Magnitude stores for [`PULL`].
-const MODEL_FILE: &str = "Inkling-2-Mini-NVFP4.gguf";
+const MODEL_FILE: &str = "qwen36-k64-mt-Q4_K_M.gguf";
 /// The SHA-256 of [`MODEL_FILE`] at the pinned commit.
-const DIGEST: &str = "d4fcaf47c7f3efbbe057bcf2e516076b7a517017308284b2032c92851edfbd37";
+const DIGEST: &str = "824345af1b5f6f02bdc11a874674eb1013cdc43235202f312421d17fcc775aae";
 /// What the model's files come to.
-const MODEL_BYTES: u64 = 17_627_963_488;
+const MODEL_BYTES: u64 = 6_506_494_080;
 /// Context size configured for the model: holds a full review conversation.
 const CONTEXT: &str = "32768";
 
@@ -191,14 +192,14 @@ pub fn missing(root: &Path) -> Missing {
 pub async fn fetch(root: &Path) -> Result<()> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         bail!(
-            "tangent starts Inkling 2 Mini on Apple Silicon Macs only, so there is nothing to fetch for this machine"
+            "tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs only, so there is nothing to fetch for this machine"
         );
     }
     std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
     let missing = missing(root);
     if missing.nothing() {
         println!(
-            "Magnitude {MAGNITUDE} and Inkling 2 Mini are already in {}.",
+            "Magnitude {MAGNITUDE} and Tangent Qwen3.6 REAP are already in {}.",
             root.display()
         );
         return Ok(());
@@ -225,7 +226,7 @@ pub async fn fetch(root: &Path) -> Result<()> {
         pull(root, &http).await?;
     }
     println!(
-        "Magnitude {MAGNITUDE} and Inkling 2 Mini are in {}.",
+        "Magnitude {MAGNITUDE} and Tangent Qwen3.6 REAP are in {}.",
         root.display()
     );
     Ok(())
@@ -316,7 +317,7 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
     };
 
     println!(
-        "Downloading Inkling 2 Mini ({}) into {}",
+        "Downloading Tangent Qwen3.6 REAP ({}) into {}",
         size(MODEL_BYTES),
         store.display()
     );

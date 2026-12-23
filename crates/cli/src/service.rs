@@ -333,7 +333,7 @@ pub async fn up(
         (None, _, _) => None,
     };
 
-    // Validate host eligibility (an M5 or later with 64 GB, for local).
+    // Validate host eligibility (an M1 or later with 16 GB, for local).
     let mac = Mac::new(provider).naming(named.clone())?.watched();
     mac::runs_here_as(&mac, "tangent up")?;
 
@@ -1478,7 +1478,7 @@ mod tests {
         assert_eq!(said[0]["args"], json!(["up", "--local"]));
         assert_eq!(said[0]["ready"], false);
         assert_eq!(said[0]["name"], "This Mac");
-        assert_eq!(said[0]["note"], "Needs a Mac with an M5 or later and 64 GB of memory");
+        assert_eq!(said[0]["note"], "Needs a Mac with an M1 or later and 16 GB of memory");
         let by = |name: &str| {
             said.iter()
                 .find(|c| c["args"] == json!(["up", "--provider", name]))

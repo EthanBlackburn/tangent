@@ -38,7 +38,7 @@ Error: say who judges your records. A hosted provider is sent every one:
   tangent init cloud --sources okta --provider anthropic    (needs ANTHROPIC_API_KEY)
   tangent init cloud --sources okta --provider bedrock      (AWS_PROFILE is not set: your AWS profile `default`)
   tangent init cloud --sources okta --provider openrouter   (needs OPENROUTER_API_KEY)
-  tangent init cloud --sources okta --local                 (Inkling 2 Mini on this Mac: no record leaves it)
+  tangent init cloud --sources okta --local                 (Tangent Qwen3.6 REAP on this Mac: no record leaves it)
 ```
 
 `--provider` alone is the pair measured with that provider, in the table below. `--model` with it names other models, each by the exact name the provider takes. One name judges and reviews, and two with a comma are the judge's, then the reviewer's:
@@ -60,13 +60,13 @@ Each provider's settings were measured with the models below, over the logs [tan
 `--local` is a model on this machine, and no record leaves it:
 
 ```bash
-tangent init cloud --sources okta --local                         # Inkling 2 Mini, on a server tangent starts
+tangent init cloud --sources okta --local                         # Tangent Qwen3.6 REAP, on a server tangent starts
 tangent init cloud --sources okta --local --model glm-4.7-flash   # a model server of your own
 ```
 
 | `--local` | the model | measured | it needs |
 |---|---|---|---|
-| alone | Inkling 2 Mini, open weights, judges and reviews, on Magnitude. `tangent watch` starts the server, waits until it answers and stops it after | not on the corpus above | a Mac with an M5 or later and 64 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). A Magnitude of tangent's own and the model (17.6 GB) are downloaded into tangent's cache, each checked, apart from any Magnitude of yours: init offers to, and `tangent model fetch` does it later |
+| alone | Tangent Qwen3.6 REAP, open weights, judges and reviews, on Magnitude. `tangent watch` starts the server, waits until it answers and stops it after | not on the cloud corpus above; measured on macOS recordings | a Mac with an M1 or later and 16 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). A Magnitude of tangent's own and the model (6.5 GB) are downloaded into tangent's cache, each checked, apart from any Magnitude of yours: init offers to, and `tangent model fetch` does it later |
 | with `--model` | the model a server you run gives at `http://localhost:8080/v1` (llama-server, mlx_lm.server, Ollama, vLLM), by the name it gives it | not measured | the server running before tangent |
 
 The corpus is one made-up company, and 36 of its attacks are cases the judge's brief was written against: it says nothing of how much a model flags on your logs.
@@ -136,13 +136,13 @@ It watches the Mac it runs on, in the background: what each program runs, opens 
 
 | | judges and reviews | where your records go | it needs |
 |---|---|---|---|
-| alone, or `--local` | Inkling 2 Mini, on a server tangent starts | nowhere: the model runs on this Mac | a Mac with an M5 or later and 64 GB of memory. The model (20 GB) is downloaded first, after asking. On another Mac the first `tangent up` starts Tangent's sensor and menu bar icon and opens its window on Models & Keys, with the providers in it, for you to choose one, and remembers the choice (with `--headless` it lists the commands instead): it does not send your records to a hosted model unasked |
+| alone, or `--local` | Tangent Qwen3.6 REAP, on a server tangent starts | nowhere: the model runs on this Mac | a Mac with an M1 or later and 16 GB of memory. The model (6.5 GB) is downloaded first, after asking. On another Mac the first `tangent up` starts Tangent's sensor and menu bar icon and opens its window on Models & Keys, with the providers in it, for you to choose one, and remembers the choice (with `--headless` it lists the commands instead): it does not send your records to a hosted model unasked |
 | `--provider anthropic` | Claude Haiku 5.5 judges, Claude Sonnet 5 reviews, through Anthropic's API | each session's summary is sent there, with its command lines, its paths and your prompts; a review sends the records it queries and the files it reads | `ANTHROPIC_API_KEY` |
 | `--provider bedrock` | the same two on Amazon Bedrock | the same, to Bedrock | an AWS profile with Bedrock access to both models in the US regions (`AWS_PROFILE`, or `default`) |
 | `--provider openai` | GPT-6 Luna judges, GPT-6.1 Terra reviews, through OpenAI's API. Not measured on the recorded Mac attacks | the same, to OpenAI | `OPENAI_API_KEY` |
 | `--provider openrouter` | DeepSeek V4 Flash, open weights, judges and reviews, through OpenRouter. Not measured on the recorded Mac attacks | the same, to OpenRouter | `OPENROUTER_API_KEY` |
 
-Inkling's settings here are the ones measured on cloud logs, with room for the longer answer a session takes. Its results on the recorded Mac attacks in [tangent-eval](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos) are not published yet. Claude Haiku 5.5 with Claude Sonnet 5.5 is the pair measured there; Sonnet 5 reviews now. OpenAI's and OpenRouter's models are each provider's cloud pair, asked with the room a session's verdict takes, and have not been run on those attacks.
+Tangent Qwen3.6 REAP is a REAP-pruned (`256 -> 64` experts/layer) and multi-task LoRA-healed `Qwen3.6-35B-A3B` (`Q4_K_M`, 6.5 GB) trained on real macOS Endpoint Security recordings for both JSON judging and multi-turn DataFusion SQL review. Claude Haiku 5.5 with Claude Sonnet 5.5 is the hosted pair measured on [tangent-eval](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos); Sonnet 5 reviews now. OpenAI's and OpenRouter's models are each provider's cloud pair, asked with the room a session's verdict takes, and have not been run on those attacks.
 
 Two things are yours to do, once:
 

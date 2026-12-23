@@ -7,7 +7,7 @@ tangent init cloud --provider anthropic           # the pipeline, with no source
 tangent init cloud --sources cloudtrail,github --provider anthropic   # with those two watched
 tangent init cloud --sources okta --provider bedrock                  # the provider's pair, as measured
 tangent init cloud --sources okta --provider openai --model gpt-6-luna,gpt-6.1-terra   # its models by name
-tangent init cloud --sources okta --local         # Inkling 2 Mini on this Mac, started by tangent
+tangent init cloud --sources okta --local         # Tangent Qwen3.6 REAP on this Mac, started by tangent
 tangent init cloud --sources okta --local --model glm-4.7-flash   # a model server of your own
 ```
 
@@ -16,8 +16,8 @@ tangent init cloud --sources okta --local --model glm-4.7-flash   # a model serv
 | `--sources` | what to watch, one or more of `cloudtrail`, `github`, `okta`, `google_workspace`, `supabase` | the pipeline has no source yet |
 | `--provider` | who serves the models (`anthropic`, `bedrock`, `openrouter`, `openai`), and is sent every record: the pair measured with that provider, a model that judges and one that reviews | with no `--local` either, init writes nothing: it lists the command for each and says which has its key in the environment already |
 | `--model`, with `--provider` | other models than the provider's pair, each by the exact name the provider takes: one name judges and reviews, and two with a comma are the judge's, then the reviewer's | the provider's pair |
-| `--local` | a model on this machine, so no record leaves it: Inkling 2 Mini judges and reviews, on a server tangent starts with `tangent watch` (a Mac with an M5 or later and 64 GB of memory) | the models are a provider's |
-| `--model`, with `--local` | the model a server of your own gives at `http://localhost:8080/v1`, which tangent does not start | `--local` is Inkling 2 Mini |
+| `--local` | a model on this machine, so no record leaves it: Tangent Qwen3.6 REAP judges and reviews, on a server tangent starts with `tangent watch` (a Mac with an M1 or later and 16 GB of memory) | the models are a provider's |
+| `--model`, with `--local` | the model a server of your own gives at `http://localhost:8080/v1`, which tangent does not start | `--local` is Tangent Qwen3.6 REAP |
 
 Init writes over nothing, so the flags are for a new file. This page is how to change one already written: to add or take out a source, and to change who serves the models.
 
@@ -418,11 +418,11 @@ The judge's lines, under `inference:`:
 
 The reviewer has no lines of its own under `inference:`: take out the ones that were there.
 
-### Inkling 2 Mini judges and reviews on this Mac, on a server tangent starts (Magnitude)
+### Tangent Qwen3.6 REAP judges and reviews on this Mac, on a server tangent starts (Magnitude)
 
-`--local` writes this. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac with 64 GB of memory or more.
+`--local` writes this. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac (M1 or later) with 16 GB of memory or more.
 
-Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (17.6 GB), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
+Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (6.5 GB, REAP-pruned Qwen3.6-35B-A3B `K=64` Q4_K_M), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
 
 Nothing leaves the machine: all inference runs locally through Magnitude's Metal engine.
 
@@ -433,7 +433,7 @@ The whole of `models:`:
     type: openai                 # Magnitude serves the OpenAI API
     url: http://127.0.0.1:10100/inference/v1
     api_key: local
-    model: "hf:ggml-org/Inkling-2-Mini-GGUF/Inkling-2-Mini-NVFP4.gguf"
+    model: "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf"
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
     # `tangent watch` starts this server, waits until it answers and stops it
