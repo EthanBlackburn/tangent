@@ -60,11 +60,11 @@ Tangent needs macOS 14 or later, on an Apple Silicon Mac (M1 or later) with 16 G
 
 Open Tangent from Applications. The first time, its window walks you through three things, a page at a time:
 
-1. **The model.** The page says whether your Mac can run it. It is a 6.5 GB download the first time Tangent starts.
+1. **The model.** The page says whether your Mac can run it. It is a 6.6 GB download, which starts as you go on and continues while you do the rest: a bar under each page says how far it is.
 2. **Let Tangent run in the background.** Click Turn On. System Settings opens at Login Items & Extensions: turn Tangent on there, and enter your password when macOS asks.
 3. **Grant Full Disk Access.** Click Grant, turn Tangent on in the list System Settings shows, and enter your password again. If Tangent is not in the list, drag its icon from Tangent's window into it.
 
-Watching starts a few seconds later. From then on Tangent runs in the background with an icon in your menu bar: with its window closed, while the Mac sleeps, and after a restart.
+Watching starts a few seconds later, or as soon as the model has finished downloading. From then on Tangent runs in the background with an icon in your menu bar: with its window closed, while the Mac sleeps, and after a restart.
 
 The same page asks whether Tangent may send notifications. Allow them: a confirmed alert reaches you as a notification.
 

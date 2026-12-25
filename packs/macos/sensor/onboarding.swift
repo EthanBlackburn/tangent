@@ -7,10 +7,16 @@
 // why Tangent asks, and a button that does it or opens System Settings where
 // it is done.
 //
-// Nothing is done here that was not done before. A model is still started by
-// `tangent up` (menubar.swift's runTangentCLI), which has the app register its
-// jobs (service.swift) and waits at Login Items for its switch; the pages read
-// back what the window's store already knew, and say it where it is looked for.
+// The watch is still started by `tangent up` (menubar.swift's runTangentCLI),
+// which has the app register its jobs (service.swift) and waits at Login
+// Items for its switch; the pages read back what the window's store already
+// knew, and say it where it is looked for.
+//
+// The model is the one thing fetched, 6.6 GB with its engine, and it is not waited
+// for: its install is started as the first page is left (the store's
+// `onInstallModel`, which is `tangent model fetch`), and goes on under the
+// pages that follow, as a bar that says how far it is (`InstallBar`). The
+// watch that the last page starts waits for it.
 //
 //   TANGENT_ONBOARDING=welcome|how|model|permissions|done   opens at that page, whatever this Mac has: to look at one
 
@@ -219,17 +225,39 @@ struct OnboardingView: View {
                     }
                 }
                 .padding(.top, 6)
-                .padding(.bottom, 24)
+                .padding(.bottom, installShown == nil ? 24 : 16)
+                // the model's install, under every page it goes on under
+                if let install = installShown {
+                    InstallBar(install: install) { store.onInstallModel?(true) }
+                        .frame(maxWidth: 420)
+                        .padding(.bottom, 18)
+                        .transition(.opacity)
+                }
             }
             .id(page)
             .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.16), value: page)
+        .animation(.easeInOut(duration: 0.2), value: installShown?.state)
+        // a first run taken up past its first page, by this Tangent or by
+        // the one that took over from it, goes on with the install too
+        .onAppear { if page != .welcome { store.onInstallModel?(false) } }
+    }
+
+    /// The install to show under this page: one that is under way or has
+    /// stopped. The first page has not started it, and the last is shown
+    /// once Tangent watches, which it does with the model.
+    private var installShown: ModelInstall? {
+        guard page != .welcome, page != .done, let install = store.install,
+              install.state == .fetching || install.state == .failed
+        else { return nil }
+        return install
     }
 
     private func go(_ to: OnboardingPage) {
         store.lastErrorMessage = nil
         store.onboarding = to
+        if to != .welcome { store.onInstallModel?(false) }
     }
 
     // MARK: welcome
@@ -265,13 +293,13 @@ struct OnboardingView: View {
             SymbolTile(name: "sparkles")
             Heading(
                 title: "The model",
-                detail: "A model on this Mac reads what each program did and flags what looks wrong. It is a 6.5 GB download the first time Tangent starts."
+                detail: "A model on this Mac reads what each program did and flags what looks wrong. It is a 6.6 GB download, which goes on while you set Tangent up."
             )
             .padding(.top, 14)
 
             Card {
                 if let model = store.model {
-                    ModelRow(model: model)
+                    ModelRow(model: model, here: store.install?.state == .ready)
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -419,7 +447,8 @@ struct OnboardingView: View {
             } else if starting {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.small)
-                    Text("Starting to watch…")
+                    // the watch is started, and waits for its model
+                    Text(store.install?.state == .fetching ? "Tangent watches as soon as its model is downloaded…" : "Starting to watch…")
                         .font(.system(size: 12.5))
                         .foregroundColor(Theme.inkSecondary)
                 }
@@ -781,9 +810,77 @@ private struct AppToDrag: NSViewRepresentable {
     }
 }
 
+/// How far the model's install is, as a line and a bar, or that it stopped
+/// and why, with the way to take it up: under the first run's pages, and in
+/// the window's sidebar on a Mac whose first run was put off.
+struct InstallBar: View {
+    let install: ModelInstall
+    let retry: () -> Void
+
+    /// A size as tangent says it: in decimal units.
+    private static func size(_ bytes: Int64) -> String {
+        bytes >= 1_000_000_000
+            ? String(format: "%.1f GB", Double(bytes) / 1e9)
+            : "\(Int((Double(bytes) / 1e6).rounded(.up))) MB"
+    }
+
+    var body: some View {
+        if install.state == .failed {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.crimson)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("The model's download stopped")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.ink)
+                    if let why = install.error {
+                        Text(why)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Theme.inkSecondary)
+                            .lineLimit(4)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                Grant(title: "Try Again", action: retry)
+            }
+        } else {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("Downloading \(install.fetching ?? "the model")")
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("\(Self.size(install.have)) of \(Self.size(install.total))")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 11.5))
+                .foregroundColor(Theme.inkSecondary)
+                GeometryReader { room in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.hairlineStrong)
+                        Capsule()
+                            .fill(Theme.ink)
+                            .frame(width: max(4, room.size.width * install.fraction))
+                    }
+                }
+                .frame(height: 4)
+                .animation(.linear(duration: 0.8), value: install.fraction)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Downloading the model")
+            .accessibilityValue("\(Int(install.fraction * 100)) percent")
+        }
+    }
+}
+
 /// The model that judges this Mac, and whether this Mac can run it.
 private struct ModelRow: View {
     let model: LocalModel
+    /// Whether it is on this Mac already, and not only able to run here.
+    let here: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -802,7 +899,7 @@ private struct ModelRow: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 11))
                         .foregroundColor(Theme.emerald)
-                    Text("Ready")
+                    Text(here ? "Ready" : "Runs on this Mac")
                         .font(.system(size: 12))
                         .foregroundColor(Theme.inkSecondary)
                 }

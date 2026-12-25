@@ -1,6 +1,15 @@
-//! A model on this machine, fetched: what `tangent init cloud` and
-//! `tangent model fetch` download so that `tangent watch` can start Tangent
-//! Qwen3.6 REAP on Magnitude with nothing else installed.
+//! A model on this machine, installed: Magnitude, and Tangent Qwen3.6 REAP
+//! pulled by it, so that `tangent watch` can start the model with nothing
+//! else installed.
+//!
+//! Installing them is one thing, done in one place: [`ensure`]. Whoever
+//! needs the model calls it (`tangent model fetch`, `tangent init`, the watch
+//! of a Mac that launchd runs), and none of them downloads anything itself.
+//! One install runs on a machine at a time, under a lock in the cache: a
+//! second caller waits for the first and takes it up if it ends unfinished.
+//! Where it stands is data, [`Standing`], written to the cache as it goes
+//! and read by [`standing`]: the terminal's line, `tangent model status`,
+//! `tangent status --json` and the app's bar all say that one thing.
 //!
 //! Both go under tangent's cache ([`tangent_shared::cache::models`]), apart
 //! from any Magnitude the user has, and tangent writes nothing outside it: no
@@ -14,7 +23,7 @@
 //!   build is refused. The build is the one the settings init writes were
 //!   measured with.
 //!
-//! A fetch that is stopped goes on where it was: a part of the archive is
+//! An install that is stopped goes on where it was: a part of the archive is
 //! kept and resumed, and Magnitude takes up a pull where it broke off.
 
 use std::io::Write as _;
@@ -23,6 +32,8 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use fs2::FileExt as _;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt as _;
 
@@ -56,14 +67,20 @@ pub const PORT: u16 = 10100;
 
 /// How much room a fetch wants beyond what it downloads.
 const SPARE: u64 = 4_000_000_000;
-/// How often a download says how far it is.
-const SAY_EVERY: Duration = Duration::from_secs(5);
+/// How often an install writes how far it is, and a terminal says it.
+const SAY_EVERY: Duration = Duration::from_secs(1);
 /// How many times a download is taken up again after it breaks off.
 const TRIES: usize = 5;
 /// How long a started Magnitude daemon has to answer.
 const READY: Duration = Duration::from_secs(60);
-/// How often `pull` checks whether an async Magnitude download has finished.
-const POLL: Duration = Duration::from_secs(2);
+/// How often `pull` asks Magnitude how far its download is, and a caller
+/// that waits for another's install looks again.
+const POLL: Duration = Duration::from_secs(1);
+/// What an install comes to: Magnitude's archive and the model.
+const TOTAL: u64 = ARCHIVE.1 + MODEL_BYTES;
+/// The two things installed, as they are named to a person.
+const ENGINE_NAME: &str = "Magnitude";
+pub const MODEL_NAME: &str = "Tangent Qwen3.6 REAP";
 
 /// Where everything is kept.
 pub fn root() -> Result<PathBuf> {
@@ -188,22 +205,218 @@ pub fn missing(root: &Path) -> Missing {
     }
 }
 
-/// Fetches what is missing under `root`: Magnitude, then the model.
-pub async fn fetch(root: &Path) -> Result<()> {
+/// Where an install is: not begun, under way, done, or stopped on an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Absent,
+    Fetching,
+    Ready,
+    Failed,
+}
+
+/// Where the install of Magnitude and the model stands, for anything that
+/// shows it: how much of both is here, which is being fetched, and what the
+/// last install said if it failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    pub state: State,
+    /// What is being fetched, while something is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetching: Option<String>,
+    /// The bytes of both that are here, of how many.
+    pub have: u64,
+    pub total: u64,
+    /// Why the last install stopped, where it failed and none has run since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Standing {
+    /// A line for a terminal or a log.
+    pub fn line(&self) -> String {
+        match self.state {
+            State::Ready => format!("Magnitude {MAGNITUDE} and {MODEL_NAME} are on this machine."),
+            State::Fetching => format!(
+                "Downloading {}: {} of {}.",
+                self.fetching.as_deref().unwrap_or(MODEL_NAME),
+                size(self.have),
+                size(self.total)
+            ),
+            State::Absent => format!(
+                "Magnitude {MAGNITUDE} and {MODEL_NAME} are not all on this machine: `tangent model fetch` downloads what is missing ({}).",
+                size(self.total.saturating_sub(self.have))
+            ),
+            State::Failed => format!(
+                "The last download stopped: {}\n`tangent model fetch` goes on where it stopped.",
+                self.error.as_deref().unwrap_or("it did not say why")
+            ),
+        }
+    }
+}
+
+/// Held by the one install that runs, for as long as it does.
+fn lock(root: &Path) -> PathBuf {
+    root.join("install.lock")
+}
+
+/// Where the install that runs writes how far it is, and the one that
+/// failed why.
+fn kept(root: &Path) -> PathBuf {
+    root.join("install.json")
+}
+
+/// Whether an install is running under `root`, in any process: its lock is
+/// held.
+fn held(root: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(lock(root)) else {
+        return false;
+    };
+    match file.try_lock_exclusive() {
+        Ok(()) => {
+            let _ = fs2::FileExt::unlock(&file);
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+/// Writes where the install stands, whole or not at all.
+fn keep(root: &Path, standing: &Standing) {
+    let to = kept(root);
+    let part = partial(&to);
+    let written = serde_json::to_vec(standing)
+        .ok()
+        .and_then(|json| std::fs::write(&part, json).ok());
+    if written.is_some() {
+        let _ = std::fs::rename(&part, &to);
+    }
+}
+
+/// The install that runs says how far it is.
+fn say(root: &Path, fetching: &str, have: u64, total: u64) {
+    keep(
+        root,
+        &Standing {
+            state: State::Fetching,
+            fetching: Some(fetching.to_string()),
+            have: have.min(total),
+            total,
+            error: None,
+        },
+    );
+}
+
+/// Where the install under `root` stands. What is on the disk is believed
+/// first: both there and checked is ready, whatever was written. An install
+/// is under way only while its lock is held, so one that was killed is not
+/// shown as running for ever.
+pub fn standing(root: &Path) -> Standing {
+    let missing = missing(root);
+    if missing.nothing() {
+        return Standing {
+            state: State::Ready,
+            fetching: None,
+            have: TOTAL,
+            total: TOTAL,
+            error: None,
+        };
+    }
+    let was: Option<Standing> = std::fs::read(kept(root))
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok());
+    let here = Standing {
+        state: State::Absent,
+        fetching: None,
+        have: TOTAL.saturating_sub(missing.bytes()),
+        total: TOTAL,
+        error: None,
+    };
+    if held(root) {
+        return was.filter(|w| w.state == State::Fetching).unwrap_or(Standing {
+            state: State::Fetching,
+            ..here
+        });
+    }
+    match was {
+        Some(w) if w.state == State::Failed => Standing {
+            state: State::Failed,
+            error: w.error,
+            ..here
+        },
+        _ => here,
+    }
+}
+
+/// Has Magnitude and the model under `root`, installing what is missing: the
+/// one place either is downloaded. Another install that is under way is
+/// waited for, and taken up if it ends with something still missing. It
+/// says nothing itself: [`standing`] is where it is, for whoever shows it.
+pub async fn ensure(root: &Path) -> Result<()> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         bail!(
-            "tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs only, so there is nothing to fetch for this machine"
+            "tangent starts {MODEL_NAME} on Apple Silicon Macs only, so there is nothing to fetch for this machine"
         );
     }
     std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
-    let missing = missing(root);
-    if missing.nothing() {
-        println!(
-            "Magnitude {MAGNITUDE} and Tangent Qwen3.6 REAP are already in {}.",
-            root.display()
-        );
+    if missing(root).nothing() {
         return Ok(());
     }
+    let lock_path = lock(root);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("opening {}", lock_path.display()))?;
+    loop {
+        match lock.try_lock_exclusive() {
+            Ok(()) => break,
+            Err(e) if e.kind() == fs2::lock_contended_error().kind() => {
+                tokio::time::sleep(POLL).await;
+                if missing(root).nothing() {
+                    return Ok(());
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("locking {}", lock_path.display())),
+        }
+    }
+    // The lock is this install's from here until `lock` is dropped.
+    let missing = missing(root);
+    if missing.nothing() {
+        return Ok(());
+    }
+    keep(
+        root,
+        &Standing {
+            state: State::Fetching,
+            fetching: None,
+            have: TOTAL.saturating_sub(missing.bytes()),
+            total: TOTAL,
+            error: None,
+        },
+    );
+    let done = install_missing(root, &missing).await;
+    match &done {
+        Ok(()) => {
+            let _ = std::fs::remove_file(kept(root));
+        }
+        Err(e) => keep(
+            root,
+            &Standing {
+                state: State::Failed,
+                fetching: None,
+                have: TOTAL.saturating_sub(self::missing(root).bytes()),
+                total: TOTAL,
+                error: Some(format!("{e:#}")),
+            },
+        ),
+    }
+    done
+}
+
+/// What [`ensure`] does once the install is its own.
+async fn install_missing(root: &Path, missing: &Missing) -> Result<()> {
     let free = fs2::available_space(root)
         .with_context(|| format!("reading the free space of {}", root.display()))?;
     if free < missing.bytes() + SPARE {
@@ -225,8 +438,58 @@ pub async fn fetch(root: &Path) -> Result<()> {
     if missing.model > 0 {
         pull(root, &http).await?;
     }
+    Ok(())
+}
+
+/// [`ensure`], said at a terminal as it goes: `tangent model fetch`, and
+/// what `tangent init` and `tangent up` do when they are told yes. The line
+/// is [`standing`]'s, as anything else that shows the install reads it.
+pub async fn fetch(root: &Path) -> Result<()> {
+    use std::io::IsTerminal as _;
+    if standing(root).state == State::Ready {
+        println!(
+            "Magnitude {MAGNITUDE} and {MODEL_NAME} are already in {}.",
+            root.display()
+        );
+        return Ok(());
+    }
     println!(
-        "Magnitude {MAGNITUDE} and Tangent Qwen3.6 REAP are in {}.",
+        "Downloading Magnitude {MAGNITUDE} and {MODEL_NAME} into {}",
+        root.display()
+    );
+    let line = std::io::stdout().is_terminal();
+    let install = ensure(root);
+    tokio::pin!(install);
+    let mut tick = tokio::time::interval(SAY_EVERY);
+    let mut said: Option<Standing> = None;
+    let mut ticks = 0u32;
+    let done = loop {
+        tokio::select! {
+            done = &mut install => break done,
+            _ = tick.tick() => {
+                let now = standing(root);
+                if now.state != State::Fetching || said.as_ref() == Some(&now) {
+                    continue;
+                }
+                let what = now.fetching.as_deref().unwrap_or(MODEL_NAME);
+                if line {
+                    print!("\r  {what}: {} of {}        ", size(now.have), size(now.total));
+                    std::io::stdout().flush().ok();
+                } else if ticks % 10 == 0 {
+                    // a log is not a line that is written over
+                    println!("  {what}: {} of {}", size(now.have), size(now.total));
+                }
+                ticks += 1;
+                said = Some(now);
+            }
+        }
+    };
+    if line && said.is_some() {
+        println!();
+    }
+    done?;
+    println!(
+        "Magnitude {MAGNITUDE} and {MODEL_NAME} are in {}.",
         root.display()
     );
     Ok(())
@@ -239,14 +502,18 @@ async fn install(root: &Path, http: &reqwest::Client) -> Result<()> {
         "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%40{MAGNITUDE}/{}",
         ARCHIVE.0
     );
-    download(http, &url, &archive, ARCHIVE).await?;
+    // The model's bytes, where it is here already and only Magnitude is not.
+    let before = TOTAL.saturating_sub(ARCHIVE.1 + missing(root).model);
+    download(http, &url, &archive, ARCHIVE, &|have| {
+        say(root, ENGINE_NAME, before + have, TOTAL)
+    })
+    .await?;
     // A directory left by an install that did not finish is made again.
     let dir = engine(root);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    println!("Unpacking Magnitude {MAGNITUDE} into {}", dir.display());
     run(
         tokio::process::Command::new("tar")
             .arg("-xzf")
@@ -316,55 +583,76 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
         Some(child)
     };
 
-    println!(
-        "Downloading Tangent Qwen3.6 REAP ({}) into {}",
-        size(MODEL_BYTES),
-        store.display()
-    );
-    run(
-        tokio::process::Command::new(&program)
-            .args([
-                "models",
-                "pull",
-                PULL,
-                "--context",
-                CONTEXT,
-                "--drafter",
-                "none",
-            ])
-            .envs(env),
-        "downloading the model",
-    )
-    .await?;
+    // What answers there is tangent's own, or the pull below is asked of
+    // nobody: Magnitude serves once on a computer, at one port, and its
+    // command only speaks to the service of its own home.
+    listed(&program, &mag_home).await?;
 
-    // Magnitude's pull returns asynchronously; poll `models list --json` until Installed.
+    // The pull is asked for and how far it is asked after, both at once:
+    // whether Magnitude's command comes back as soon as its service has
+    // the pull or only once it is done, the install says how far it is.
+    let mut asking = tokio::process::Command::new(&program);
+    asking
+        .args([
+            "models",
+            "pull",
+            PULL,
+            "--context",
+            CONTEXT,
+            "--drafter",
+            "none",
+            "--json",
+        ])
+        .envs(env)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let mut asked = Some(tokio::spawn(async move { asking.output().await }));
+
+    let before = TOTAL - MODEL_BYTES;
     loop {
-        let out = tokio::process::Command::new(&program)
-            .args(["models", "list", "--json"])
-            .envs(env)
-            .stdin(Stdio::null())
-            .output()
-            .await
-            .context("reading what Magnitude pulled")?;
-        if !out.status.success() {
-            bail!("`magnitude models list --json` failed ({})", out.status);
+        if asked.as_ref().is_some_and(|a| a.is_finished()) {
+            let out = asked
+                .take()
+                .expect("it was just there")
+                .await
+                .context("asking Magnitude for the model")?
+                .with_context(|| format!("downloading the model: starting {}", program.display()))?;
+            if !out.status.success() {
+                bail!(
+                    "Magnitude would not download {MODEL} ({}): {}",
+                    out.status,
+                    said(&out)
+                );
+            }
         }
-        let listed: serde_json::Value =
-            serde_json::from_slice(&out.stdout).context("parsing `magnitude models list --json`")?;
+        let listed = listed(&program, &mag_home).await?;
         let entry = listed["models"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|m| m["modelId"] == MODEL);
-        match entry.and_then(|m| m["acquisitionState"]["_tag"].as_str()) {
-            Some("Installed") => break,
+        let state = entry.map(|m| &m["acquisitionState"]);
+        match state.and_then(|s| s["_tag"].as_str()) {
+            // installed, and the command that asked has said so
+            Some("Installed") if asked.is_none() => break,
             Some("Failed") => {
-                let why = entry
-                    .and_then(|m| m["acquisitionState"]["error"].as_str())
+                let why = state
+                    .and_then(|s| s["error"].as_str())
                     .unwrap_or("unknown error");
                 bail!("Magnitude failed to download {MODEL}: {why}");
             }
-            _ => tokio::time::sleep(POLL).await,
+            tag => {
+                // Its own count, which has what it fetches to run the
+                // model in it besides the model.
+                let progress = state.map(|s| &s["progress"]);
+                let of = |name: &str| progress.and_then(|p| p[name].as_u64());
+                if let (Some("Installing"), Some(have), Some(total)) =
+                    (tag, of("completedBytes"), of("totalBytes"))
+                {
+                    say(root, MODEL_NAME, before + have, before + total);
+                }
+                tokio::time::sleep(POLL).await;
+            }
         }
     }
 
@@ -395,15 +683,59 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
     Ok(())
 }
 
-/// Runs `command` with tangent's own output, and fails when it does.
-async fn run(command: &mut tokio::process::Command, doing: &str) -> Result<()> {
-    let status = command
+/// What tangent's Magnitude lists (`magnitude models list --json`), asked of
+/// the service of its own home. Where there is none and the port still
+/// answers, another Magnitude has it, and that is said as what it is.
+async fn listed(program: &Path, mag_home: &Path) -> Result<serde_json::Value> {
+    let out = tokio::process::Command::new(program)
+        .args(["models", "list", "--json"])
+        .env("HOME", mag_home)
         .stdin(Stdio::null())
-        .status()
+        .output()
+        .await
+        .context("asking Magnitude what it has")?;
+    let listed: Option<serde_json::Value> = serde_json::from_slice(&out.stdout).ok();
+    if listed.as_ref().is_some_and(|l| l["error"]["code"] == "no_service_running") {
+        bail!(
+            "another Magnitude, not tangent's own, is serving at 127.0.0.1:{PORT}, and Magnitude serves once on a computer: quit that one, and tangent's is started in its place"
+        );
+    }
+    match listed {
+        Some(listed) if out.status.success() => Ok(listed),
+        _ => bail!(
+            "`magnitude models list --json` failed ({}): {}",
+            out.status,
+            said(&out)
+        ),
+    }
+}
+
+/// What a command said as it failed: the message of the JSON it printed,
+/// or the end of what it wrote.
+fn said(out: &std::process::Output) -> String {
+    let json: Option<serde_json::Value> = serde_json::from_slice(&out.stdout).ok();
+    if let Some(message) = json.as_ref().and_then(|j| j["error"]["message"].as_str()) {
+        return message.to_string();
+    }
+    let text = [&out.stderr[..], &out.stdout[..]]
+        .iter()
+        .map(|b| String::from_utf8_lossy(b).trim().to_string())
+        .find(|t| !t.is_empty())
+        .unwrap_or_else(|| "it said nothing".to_string());
+    let from = text.len().saturating_sub(400);
+    let from = (from..text.len()).find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+    text[from..].to_string()
+}
+
+/// Runs `command`, saying nothing, and fails when it does.
+async fn run(command: &mut tokio::process::Command, doing: &str) -> Result<()> {
+    let out = command
+        .stdin(Stdio::null())
+        .output()
         .await
         .with_context(|| format!("{doing}: starting {:?}", command.as_std().get_program()))?;
-    if !status.success() {
-        bail!("{doing} failed ({status})");
+    if !out.status.success() {
+        bail!("{doing} failed ({}): {}", out.status, said(&out));
     }
     Ok(())
 }
@@ -419,7 +751,13 @@ fn partial(to: &Path) -> PathBuf {
 /// written beside `to` and renamed once it has passed; what a download that
 /// broke off left there is kept and added to, and one that does not pass
 /// is removed.
-async fn download(http: &reqwest::Client, url: &str, to: &Path, file: File) -> Result<()> {
+async fn download(
+    http: &reqwest::Client,
+    url: &str,
+    to: &Path,
+    file: File,
+    progress: &(dyn Fn(u64) + Sync),
+) -> Result<()> {
     let (name, size, sha256) = file;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -427,7 +765,7 @@ async fn download(http: &reqwest::Client, url: &str, to: &Path, file: File) -> R
     let part = partial(to);
     let mut last = None;
     for attempt in 1..=TRIES {
-        match resume(http, url, &part, name, size).await {
+        match resume(http, url, &part, size, progress).await {
             Ok(digest) if digest == sha256 => {
                 std::fs::rename(&part, to).with_context(|| format!("naming {}", to.display()))?;
                 return Ok(());
@@ -437,8 +775,9 @@ async fn download(http: &reqwest::Client, url: &str, to: &Path, file: File) -> R
                 bail!("{name}: what was downloaded is not the file expected (SHA-256 {digest}, not {sha256}); it is removed");
             }
             Err(e) => {
-                eprintln!("  {name}: {e:#}; trying again ({attempt} of {TRIES})");
-                last = Some(e);
+                // said once it has been tried enough: an install says
+                // nothing as it goes
+                last = Some(e.context(format!("after {attempt} tries")));
                 tokio::time::sleep(Duration::from_secs(2 * attempt as u64)).await;
             }
         }
@@ -454,8 +793,8 @@ async fn resume(
     http: &reqwest::Client,
     url: &str,
     part: &Path,
-    name: &str,
     size: u64,
+    progress: &(dyn Fn(u64) + Sync),
 ) -> Result<String> {
     let mut have = std::fs::metadata(part).map_or(0, |m| m.len());
     if have > size {
@@ -495,24 +834,13 @@ async fn resume(
             if have > size {
                 bail!("more was sent than the file's {size} bytes");
             }
-            if size > 64 << 20 && said.elapsed() >= SAY_EVERY {
+            if said.elapsed() >= SAY_EVERY {
                 said = Instant::now();
-                print!(
-                    "\r  {name}: {} of {}   ",
-                    self::size(have),
-                    self::size(size)
-                );
-                std::io::stdout().flush().ok();
+                progress(have);
             }
         }
         out.flush().await?;
-        if size > 64 << 20 {
-            println!(
-                "\r  {name}: {} of {}   ",
-                self::size(have),
-                self::size(size)
-            );
-        }
+        progress(have);
     }
     if have != size {
         bail!("{} of {size} bytes arrived", have);
@@ -574,6 +902,91 @@ mod tests {
         assert!(missing(tmp.path()).nothing());
     }
 
+    /// Where an install stands is what is on the disk first, then whether
+    /// one runs, which is its lock and not what it last wrote: one that was
+    /// killed is not under way, and one that failed says why until the next.
+    #[test]
+    fn an_install_stands_where_its_lock_and_the_disk_say() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let stands = standing(root);
+        assert_eq!(stands.state, State::Absent);
+        assert_eq!((stands.have, stands.total), (0, TOTAL));
+
+        // one that runs: its lock is held, and what it says is shown
+        let running = std::fs::File::create(lock(root)).unwrap();
+        running.lock_exclusive().unwrap();
+        assert_eq!(standing(root).state, State::Fetching, "before it has said anything");
+        say(root, ENGINE_NAME, 10, TOTAL);
+        let stands = standing(root);
+        assert_eq!(stands.state, State::Fetching);
+        assert_eq!(stands.fetching.as_deref(), Some(ENGINE_NAME));
+        assert_eq!(stands.have, 10);
+
+        // killed: what it wrote is still there, and nothing runs
+        drop(running);
+        assert_eq!(standing(root).state, State::Absent);
+
+        // failed: said until another runs
+        keep(
+            root,
+            &Standing {
+                state: State::Failed,
+                fetching: None,
+                have: 0,
+                total: TOTAL,
+                error: Some("no network".to_string()),
+            },
+        );
+        let stands = standing(root);
+        assert_eq!(stands.state, State::Failed);
+        assert_eq!(stands.error.as_deref(), Some("no network"));
+        assert!(stands.line().contains("no network"));
+
+        // both there and checked is ready, whatever was written
+        std::fs::create_dir_all(engine(root)).unwrap();
+        std::fs::write(installed(root), "").unwrap();
+        std::fs::create_dir_all(store(root)).unwrap();
+        std::fs::write(pulled(root), "").unwrap();
+        let stands = standing(root);
+        assert_eq!(stands.state, State::Ready);
+        assert_eq!(stands.have, stands.total);
+    }
+
+    /// What `tangent model status --json` prints is what the app reads.
+    #[test]
+    fn where_an_install_stands_is_written_as_the_app_reads_it() {
+        let stands = Standing {
+            state: State::Fetching,
+            fetching: Some(MODEL_NAME.to_string()),
+            have: 5,
+            total: 9,
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&stands).unwrap(),
+            serde_json::json!({"state": "fetching", "fetching": MODEL_NAME, "have": 5, "total": 9})
+        );
+    }
+
+    /// A Magnitude that answers at the port and is not tangent's own is
+    /// said as that, not as a download that failed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_magnitude_at_the_port_is_named() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let program = tmp.path().join("magnitude");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho '{\"error\":{\"message\":\"No Magnitude service is running.\",\"code\":\"no_service_running\"}}'\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = listed(&program, tmp.path()).await.unwrap_err();
+        assert!(format!("{e:#}").contains("another Magnitude, not tangent's own"), "{e:#}");
+    }
+
     /// A server of one file, which sends the rest of it when asked for a
     /// range, and `broken` times stops half way through what it was asked.
     async fn serves(body: Vec<u8>, broken: usize) -> (String, Arc<AtomicUsize>) {
@@ -629,7 +1042,7 @@ mod tests {
         let to = tmp.path().join("dir").join("file");
         let file = ("file", body.len() as u64, digest(&body));
 
-        download(&reqwest::Client::new(), &url, &to, file)
+        download(&reqwest::Client::new(), &url, &to, file, &|_| {})
             .await
             .unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), body);
@@ -651,7 +1064,7 @@ mod tests {
         let to = tmp.path().join("file");
         let file = ("file", body.len() as u64, digest(b"the file"));
 
-        let e = download(&reqwest::Client::new(), &url, &to, file)
+        let e = download(&reqwest::Client::new(), &url, &to, file, &|_| {})
             .await
             .unwrap_err();
         assert!(format!("{e:#}").contains("not the file expected"), "{e:#}");
