@@ -695,7 +695,7 @@ async fn listed(program: &Path, mag_home: &Path) -> Result<serde_json::Value> {
         .await
         .context("asking Magnitude what it has")?;
     let listed: Option<serde_json::Value> = serde_json::from_slice(&out.stdout).ok();
-    if listed.as_ref().is_some_and(|l| l["error"]["code"] == "no_service_running") {
+    if failure(&out).is_some_and(|f| f["code"] == "no_service_running") {
         bail!(
             "another Magnitude, not tangent's own, is serving at 127.0.0.1:{PORT}, and Magnitude serves once on a computer: quit that one, and tangent's is started in its place"
         );
@@ -710,11 +710,20 @@ async fn listed(program: &Path, mag_home: &Path) -> Result<serde_json::Value> {
     }
 }
 
+/// The `error` of the JSON a Magnitude command printed as it failed, which
+/// it prints where errors go and not where its answer would have.
+fn failure(out: &std::process::Output) -> Option<serde_json::Value> {
+    [&out.stderr, &out.stdout]
+        .into_iter()
+        .filter_map(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        .map(|json| json["error"].clone())
+        .find(|error| error.is_object())
+}
+
 /// What a command said as it failed: the message of the JSON it printed,
 /// or the end of what it wrote.
 fn said(out: &std::process::Output) -> String {
-    let json: Option<serde_json::Value> = serde_json::from_slice(&out.stdout).ok();
-    if let Some(message) = json.as_ref().and_then(|j| j["error"]["message"].as_str()) {
+    if let Some(message) = failure(out).as_ref().and_then(|f| f["message"].as_str()) {
         return message.to_string();
     }
     let text = [&out.stderr[..], &out.stdout[..]]
@@ -979,7 +988,7 @@ mod tests {
         let program = tmp.path().join("magnitude");
         std::fs::write(
             &program,
-            "#!/bin/sh\necho '{\"error\":{\"message\":\"No Magnitude service is running.\",\"code\":\"no_service_running\"}}'\nexit 1\n",
+            "#!/bin/sh\necho '{\"error\":{\"message\":\"No Magnitude service is running.\",\"code\":\"no_service_running\"}}' >&2\nexit 1\n",
         )
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
