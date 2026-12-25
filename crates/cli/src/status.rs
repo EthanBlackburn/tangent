@@ -147,7 +147,6 @@ pub struct Snapshot {
     pub pid: Option<u32>,
     pub started_at: Option<String>,
     pub updated_at: String,
-    pub mode: String,
     pub models: String,
     pub checked: u64,
     pub flagged: u64,
@@ -156,14 +155,13 @@ pub struct Snapshot {
     pub recent_alerts: Vec<AlertSummary>,
     pub error: Option<String>,
     pub needs_fda: bool,
-    pub auth_error: Option<String>,
     /// How long the models take in this run, in seconds, each the median
     /// and the 95th percentile, None until there is one: the judge a
     /// request, and an alert from flagged to its review's verdict, its wait
     /// for a reviewer included.
     pub judge_seconds: Option<(f64, f64)>,
     pub review_seconds: Option<(f64, f64)>,
-    /// This run's tokens, what they cost and how fast sessions are checked
+    /// This run's tokens and how fast sessions are checked
     /// ([`usage`]), None until a model has answered.
     pub usage: Option<Value>,
     /// The sessions not yet judged ([`underway`]): still being gathered, or
@@ -192,7 +190,6 @@ impl Snapshot {
             "pid": self.pid,
             "started_at": self.started_at,
             "updated_at": self.updated_at,
-            "mode": self.mode,
             "models": self.models,
             "checked": self.checked,
             "flagged": self.flagged,
@@ -201,7 +198,6 @@ impl Snapshot {
             "recent_alerts": recent,
             "error": self.error,
             "needs_fda": self.needs_fda,
-            "auth_error": self.auth_error,
             "judge_seconds": self.judge_seconds.map(|(p50, p95)| json!({"p50": p50, "p95": p95})),
             "review_seconds": self.review_seconds.map(|(p50, p95)| json!({"p50": p50, "p95": p95})),
             "usage": self.usage,
@@ -228,7 +224,6 @@ impl Snapshot {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             updated_at: s("updated_at"),
-            mode: s("mode"),
             models: s("models"),
             checked: u("checked"),
             flagged: u("flagged"),
@@ -237,10 +232,6 @@ impl Snapshot {
             recent_alerts,
             error: v.get("error").and_then(Value::as_str).map(str::to_string),
             needs_fda: v.get("needs_fda").and_then(Value::as_bool).unwrap_or(false),
-            auth_error: v
-                .get("auth_error")
-                .and_then(Value::as_str)
-                .map(str::to_string),
             judge_seconds: spread(v.get("judge_seconds")),
             review_seconds: spread(v.get("review_seconds")),
             usage: v.get("usage").filter(|u| u.is_object()).cloned(),
@@ -283,13 +274,6 @@ pub struct Tracker {
 struct TrackerInner {
     dir: PathBuf,
     snapshot: Snapshot,
-    /// What the judge's and the reviewer's answers last said of their
-    /// credentials, from `Follow`.
-    answered: Option<String>,
-    /// What a request that is being tried again was refused for. A judge
-    /// that is refused tries for minutes before it answers at all, and until
-    /// then there is no answer to read it from.
-    refused: Option<String>,
     /// When `usage` was last written for its own sake: it changes with
     /// every request, and is written at most every [`USAGE_EVERY`].
     usage_written: Option<std::time::Instant>,
@@ -556,8 +540,8 @@ pub fn flow(
 
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What the models were asked and what it cost, an hour at a time, kept in
-/// the watch's directory so that a day's cost is what was measured and not
+/// What the models were asked, an hour at a time, kept in the watch's
+/// directory so that a day's figures are what was measured and not
 /// the first minutes of a run stretched to a day. An hour is the hours
 /// since 1970, and has only the time a watch was running in it.
 pub struct Ledger {
@@ -568,18 +552,16 @@ pub struct Ledger {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Hour {
-    cost: f64,
     tokens: f64,
     checked: f64,
     /// The seconds of the hour a watch was running.
     seconds: f64,
 }
 
-/// The last day as the ledger has it: what was spent and checked over the
+/// The last day as the ledger has it: what was asked and checked over the
 /// `hours` a watch was running in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Day {
-    pub cost: f64,
     pub tokens: f64,
     pub checked: f64,
     pub hours: f64,
@@ -608,7 +590,6 @@ impl Ledger {
                 hours.insert(
                     hour,
                     Hour {
-                        cost: n("cost"),
                         tokens: n("tokens"),
                         checked: n("checked"),
                         seconds: n("seconds"),
@@ -623,11 +604,10 @@ impl Ledger {
         }
     }
 
-    /// Adds what was spent and checked in the `seconds` just gone to hour
+    /// Adds what was asked and checked in the `seconds` just gone to hour
     /// `hour`, and writes the ledger every [`LEDGER_EVERY`].
-    pub fn add(&mut self, hour: u64, cost: f64, tokens: f64, checked: f64, seconds: f64) {
+    pub fn add(&mut self, hour: u64, tokens: f64, checked: f64, seconds: f64) {
         let of = self.hours.entry(hour).or_default();
-        of.cost += cost;
         of.tokens += tokens;
         of.checked += checked;
         of.seconds += seconds;
@@ -640,7 +620,7 @@ impl Ledger {
                 .map(|(h, of)| {
                     (
                         h.to_string(),
-                        json!({"cost": of.cost, "tokens": of.tokens, "checked": of.checked, "seconds": of.seconds}),
+                        json!({"tokens": of.tokens, "checked": of.checked, "seconds": of.seconds}),
                     )
                 })
                 .collect();
@@ -659,7 +639,6 @@ impl Ledger {
             .range(hour.saturating_sub(23)..=hour)
             .map(|(_, of)| of)
         {
-            day.cost += of.cost;
             day.tokens += of.tokens;
             day.checked += of.checked;
             day.hours += of.seconds / 3600.0;
@@ -678,7 +657,7 @@ pub fn hour_now() -> u64 {
 /// The shortest time a day's figures are worked out from.
 const MEASURED_LEAST: f64 = 5.0 / 60.0;
 
-/// The tokens, cost and rate `status.json` has. `nodes` is each inference
+/// The tokens and rate `status.json` has. `nodes` is each inference
 /// node's name and this run's totals; `day` the last 24 hours as the
 /// [`Ledger`] measured them, restarts included.
 ///
@@ -688,11 +667,8 @@ const MEASURED_LEAST: f64 = 5.0 / 60.0;
 /// - `measured_hours`: how much of the last 24 hours a watch was running,
 ///   which the rest are worked out from once it is five minutes; until
 ///   then they are left out and `measuring_seconds_left` says how long.
-/// - `tokens_per_activity`, `cost_per_activity`: over the sessions checked,
-///   the judge's requests and the reviews together.
-/// - `cost_per_day`: USD at the providers' listed prices, what was spent
-///   in the measured hours brought to 24. `priced` is false when a model
-///   has no listed price, and then the costs are left out.
+/// - `tokens_per_activity`: over the sessions checked, the judge's
+///   requests and the reviews together.
 /// - `activities_per_second`, `activities_per_day`: sessions checked, at
 ///   the measured hours' rate.
 pub fn usage(nodes: &[(&str, tangent_runtime::InferenceTotals)], day: &Day) -> Option<Value> {
@@ -701,7 +677,6 @@ pub fn usage(nodes: &[(&str, tangent_runtime::InferenceTotals)], day: &Day) -> O
         return None;
     }
     let tokens: u64 = nodes.iter().map(|(_, t)| t.tokens.all()).sum();
-    let priced = nodes.iter().all(|(_, t)| t.unpriced == 0);
     let measured = day.hours >= MEASURED_LEAST;
     let per = |n: f64| (measured && day.checked > 0.0).then(|| n / day.checked);
     let a_day = |n: f64| measured.then(|| n / day.hours * 24.0);
@@ -717,9 +692,6 @@ pub fn usage(nodes: &[(&str, tangent_runtime::InferenceTotals)], day: &Day) -> O
         // how long until there is enough to work a day out from
         "measuring_seconds_left": (!measured).then(|| ((MEASURED_LEAST - day.hours) * 3600.0).ceil()),
         "tokens_per_activity": per(day.tokens),
-        "priced": priced,
-        "cost_per_day": a_day(day.cost).filter(|_| priced),
-        "cost_per_activity": per(day.cost).filter(|_| priced),
         "activities_per_second": a_day(day.checked).map(|n| n / 86400.0),
         "activities_per_day": a_day(day.checked),
     }))
@@ -728,7 +700,7 @@ pub fn usage(nodes: &[(&str, tangent_runtime::InferenceTotals)], day: &Day) -> O
 impl Tracker {
     /// Creates a new status tracker in `dir` with `state = "starting"`,
     /// seeding recent alerts from any existing `reviews.ndjson`.
-    pub fn start(dir: &Path, mode: &str, models: &str) -> Self {
+    pub fn start(dir: &Path, models: &str) -> Self {
         let now = now_rfc3339();
         let seeded = seed_recent(dir);
         // A watch that ended on an error is started again by launchd every
@@ -744,7 +716,6 @@ impl Tracker {
             pid: Some(std::process::id()),
             started_at: Some(now.clone()),
             updated_at: now,
-            mode: mode.to_string(),
             models: models.to_string(),
             checked: 0,
             flagged: 0,
@@ -753,7 +724,6 @@ impl Tracker {
             recent_alerts: seeded,
             error,
             needs_fda,
-            auth_error: None,
             judge_seconds: None,
             review_seconds: None,
             usage: None,
@@ -766,8 +736,6 @@ impl Tracker {
             inner: Arc::new(Mutex::new(TrackerInner {
                 dir: dir.to_path_buf(),
                 snapshot,
-                answered: None,
-                refused: None,
                 usage_written: None,
                 underway_written: None,
                 flow_written: None,
@@ -783,38 +751,6 @@ impl Tracker {
         g.snapshot.state = "watching".to_string();
         g.snapshot.error = None;
         g.snapshot.needs_fda = false;
-        g.snapshot.auth_error = None;
-        g.answered = None;
-        g.refused = None;
-        g.snapshot.updated_at = now_rfc3339();
-        write_atomic(&g.dir, &g.snapshot);
-    }
-
-    /// Updates or clears the current provider authentication/billing error
-    /// (401/403, invalid API key, expired AWS SSO token) observed on live
-    /// judge or review calls.
-    pub fn set_auth_error(&self, err: Option<String>) {
-        let mut g = self.inner.lock().unwrap();
-        g.answered = err;
-        Self::say_auth(&mut g);
-    }
-
-    /// What the judge's request, which is being tried again, was refused
-    /// for, or `None` once the judge has answered.
-    pub fn set_refused(&self, err: Option<String>) {
-        let mut g = self.inner.lock().unwrap();
-        g.refused = err;
-        Self::say_auth(&mut g);
-    }
-
-    /// `auth_error` is what an answer said, or else what a request still
-    /// being tried was refused for. It is written when it changes.
-    fn say_auth(g: &mut TrackerInner) {
-        let err = g.answered.clone().or_else(|| g.refused.clone());
-        if g.snapshot.auth_error == err {
-            return;
-        }
-        g.snapshot.auth_error = err;
         g.snapshot.updated_at = now_rfc3339();
         write_atomic(&g.dir, &g.snapshot);
     }
@@ -832,7 +768,7 @@ impl Tracker {
         write_atomic(&g.dir, &g.snapshot);
     }
 
-    /// This run's tokens, cost and rate ([`usage`]): written with whatever
+    /// This run's tokens and rate ([`usage`]): written with whatever
     /// is written next, and for its own sake every [`USAGE_EVERY`].
     pub fn set_usage(&self, usage: Option<Value>) {
         let mut g = self.inner.lock().unwrap();
@@ -939,9 +875,6 @@ impl Tracker {
         // is what `tangent up` and the menu bar would take for today's.
         g.snapshot.error = None;
         g.snapshot.needs_fda = false;
-        g.snapshot.auth_error = None;
-        g.answered = None;
-        g.refused = None;
         g.snapshot.updated_at = now_rfc3339();
         write_atomic(&g.dir, &g.snapshot);
     }
@@ -987,35 +920,6 @@ pub fn read(dir: &Path) -> Option<Snapshot> {
 /// or a socket as much as of this.
 pub fn looks_like_fda(err: &str) -> bool {
     err.to_ascii_lowercase().contains("full disk access")
-}
-
-/// Whether a judge or review error indicates rejected, expired, or missing
-/// provider credentials (e.g. HTTP 401/403, revoked API key, expired AWS SSO).
-pub fn looks_like_auth_error(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    [
-        "401",
-        "403",
-        "unauthorized",
-        "authentication_error",
-        "authentication error",
-        "invalid x-api-key",
-        "invalid_api_key",
-        "incorrect api key",
-        "api key not valid",
-        "expiredtoken",
-        "sso token has expired",
-        "token has expired",
-        "no credentials",
-        "unrecognizedclient",
-        "invalidclienttokenid",
-        "accessdenied",
-        "credit balance is too low",
-        "insufficient_quota",
-        "invalid_payment_instrument",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
 }
 
 /// Seeds up to [`MAX_RECENT`] upheld alerts from the tail of `reviews.ndjson`.
@@ -1217,7 +1121,7 @@ mod tests {
 
     #[test]
     fn usage_is_what_the_ledger_measured_brought_to_a_day() {
-        use tangent_runtime::inference::price::Tokens;
+        use tangent_runtime::inference::Tokens;
         use tangent_runtime::InferenceTotals;
         let judge = InferenceTotals {
             requests: 10,
@@ -1227,16 +1131,14 @@ mod tests {
                 output: 1000,
                 ..Tokens::default()
             },
-            cost: 0.01,
-            unpriced: 0,
         };
         let dir = tempfile::tempdir().unwrap();
         let mut ledger = Ledger::open(dir.path());
         // six hours of a watch in the last day, in two runs, and an hour
         // from two days ago that is no part of it
-        ledger.add(1000 - 30, 9.0, 9e6, 900.0, 3600.0);
-        ledger.add(1000 - 5, 0.20, 40_000.0, 10.0, 3.0 * 3600.0);
-        ledger.add(1000, 0.30, 60_000.0, 10.0, 3.0 * 3600.0);
+        ledger.add(1000 - 30, 9e6, 900.0, 3600.0);
+        ledger.add(1000 - 5, 40_000.0, 10.0, 3.0 * 3600.0);
+        ledger.add(1000, 60_000.0, 10.0, 3.0 * 3600.0);
         let day = ledger.day(1000);
         assert_eq!(day.hours, 6.0);
         assert_eq!(usage(&[("judge", InferenceTotals::default())], &day), None);
@@ -1248,31 +1150,17 @@ mod tests {
         near("/output_tokens_per_second/judge", 50.0);
         near("/measured_hours", 6.0);
         near("/tokens_per_activity", 5000.0);
-        near("/cost_per_day", 2.0);
         assert_eq!(u["measuring_seconds_left"], Value::Null);
-        near("/cost_per_activity", 0.025);
         near("/activities_per_day", 80.0);
         near("/activities_per_second", 80.0 / 86400.0);
-        // a model with no listed price: no cost is said
-        let unknown = InferenceTotals {
-            unpriced: 1,
-            ..judge
-        };
-        let u = usage(&[("judge", unknown)], &day).unwrap();
-        assert_eq!(
-            (&u["priced"], &u["cost_per_day"]),
-            (&json!(false), &Value::Null)
-        );
-        assert_eq!(u["cost_per_activity"], Value::Null);
         // a first minute is not a day
         let young = Day {
-            cost: 0.19,
             tokens: 5e5,
             checked: 76.0,
             hours: 0.06,
         };
         let u = usage(&[("judge", judge)], &young).unwrap();
-        assert_eq!(u["cost_per_day"], Value::Null);
+        assert_eq!(u["tokens_per_activity"], Value::Null);
         assert_eq!(u["measuring_seconds_left"], 84.0);
     }
 
@@ -1281,12 +1169,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut ledger = Ledger::open(dir.path());
         ledger.saved = std::time::Instant::now() - LEDGER_EVERY;
-        ledger.add(500, 0.5, 1000.0, 4.0, 1800.0);
+        ledger.add(500, 1000.0, 4.0, 1800.0);
         let again = Ledger::open(dir.path());
         assert_eq!(
             again.day(500),
             Day {
-                cost: 0.5,
                 tokens: 1000.0,
                 checked: 4.0,
                 hours: 0.5
@@ -1377,7 +1264,7 @@ mod tests {
     #[test]
     fn falling_behind_and_a_model_down_are_written_at_once() {
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "local", "Inkling 2 Mini");
+        let tracker = Tracker::start(dir.path(), "Inkling 2 Mini");
         let flow = |waiting: u64, behind: bool| json!({"waiting": waiting, "behind": behind});
         tracker.set_flow(flow(1, false));
         tracker.set_flow(flow(2, false));
@@ -1424,7 +1311,7 @@ mod tests {
         });
         fs::write(dir.path().join("reviews.ndjson"), format!("{existing}\n")).unwrap();
 
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
+        let tracker = Tracker::start(dir.path(), "Tangent Qwen3.6 REAP · This Mac");
         let snap = read(dir.path()).unwrap();
         assert_eq!(snap.state, "starting");
         assert_eq!(snap.pid, Some(std::process::id()));
@@ -1470,7 +1357,7 @@ mod tests {
             Some("source mac: not permitted: grant Tangent Full Disk Access")
         );
         // the next start, which launchd makes, still says what is lacking
-        let next = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
+        let next = Tracker::start(dir.path(), "Tangent Qwen3.6 REAP · This Mac");
         let snap = read(dir.path()).unwrap();
         assert_eq!(snap.state, "starting");
         assert!(snap.needs_fda);
@@ -1499,46 +1386,4 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_request_still_being_tried_says_what_it_was_refused_for() {
-        let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
-        tracker.set_watching();
-        let said = || read(dir.path()).unwrap().auth_error;
-        tracker.set_refused(Some("AWS sign-in has expired".to_string()));
-        // `Follow` has read no answer, and says so each second
-        tracker.set_auth_error(None);
-        assert_eq!(said().as_deref(), Some("AWS sign-in has expired"));
-        // an answer's own word is the one shown
-        tracker.set_auth_error(Some("403 Forbidden".to_string()));
-        assert_eq!(said().as_deref(), Some("403 Forbidden"));
-        tracker.set_auth_error(None);
-        tracker.set_refused(None);
-        assert_eq!(said(), None);
-    }
-
-    #[test]
-    fn auth_error_detects_provider_rejections_and_tracks_clear() {
-        assert!(looks_like_auth_error(
-            "HTTP 401 Unauthorized: invalid x-api-key"
-        ));
-        assert!(looks_like_auth_error(
-            "ExpiredTokenException: The SSO token has expired"
-        ));
-        assert!(looks_like_auth_error(
-            "403 Forbidden: INVALID_PAYMENT_INSTRUMENT"
-        ));
-        assert!(!looks_like_auth_error("request timed out after 90s"));
-
-        let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
-        tracker.set_watching();
-        tracker.set_auth_error(Some("401 Unauthorized: invalid x-api-key".to_string()));
-        assert_eq!(
-            read(dir.path()).unwrap().auth_error.as_deref(),
-            Some("401 Unauthorized: invalid x-api-key")
-        );
-        tracker.set_auth_error(None);
-        assert_eq!(read(dir.path()).unwrap().auth_error, None);
-    }
 }

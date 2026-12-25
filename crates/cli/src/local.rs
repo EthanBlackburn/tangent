@@ -1,4 +1,4 @@
-//! A model on this machine, fetched: what `tangent init cloud --local` and
+//! A model on this machine, fetched: what `tangent init cloud` and
 //! `tangent model fetch` download so that `tangent watch` can start Tangent
 //! Qwen3.6 REAP on Magnitude with nothing else installed.
 //!
