@@ -1610,8 +1610,8 @@ plugins:
     module_type: rust
     group_by: [id]
 models:
-  judge: { type: openai, url: "http://127.0.0.1:1/v1", model: m, concurrency: 16 }
-  small: { type: openai, url: "http://127.0.0.1:1/v1", model: m, concurrency: 3 }
+  judge: { url: "http://127.0.0.1:1/v1", model: m, concurrency: 16 }
+  small: { url: "http://127.0.0.1:1/v1", model: m, concurrency: 3 }
 inference:
   judge: { inputs: [sessions], model: judge, prompt_file: judge.md }
   second: { inputs: [sessions], model: small, prompt_file: judge.md }

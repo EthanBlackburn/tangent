@@ -61,7 +61,6 @@ sources:
     since: 3600
 models:
   local:
-    type: openai
     url: ${TANGENT_TEST_UNSET_URL}
     model:
 inference:
@@ -116,7 +115,7 @@ fn merged_text_keeps_the_scalars_lenient() {
         ),
         (
             "judge.yaml",
-            "models:\n  m: { type: openai, model: 4, url: 8080 }\n\
+            "models:\n  m: { model: 4, url: 8080 }\n\
              inference:\n  judge: { model: m, prompt_file: 7.md, temperature: 1 }\n",
         ),
         (
@@ -144,7 +143,7 @@ fn merged_text_keeps_the_scalars_lenient() {
 fn a_scalar_reads_as_its_file_wrote_it() {
     for written in ["1.10", "0x1F", "True", "+12", "1e3", "0o17", ".inf", "007"] {
         let judge = format!(
-            "models:\n  m: {{ type: openai, model: {written}, url: {written} }}\n\
+            "models:\n  m: {{ model: {written}, url: {written} }}\n\
              inference:\n  judge: {{ model: m, prompt_file: judge.md, temperature: 1.50 }}\n"
         );
         let dir = tree(&[
@@ -173,8 +172,8 @@ fn a_scalar_reads_as_its_file_wrote_it() {
 #[test]
 fn siblings_agree_on_a_scalar_as_written() {
     let dir = tree(&[
-        ("a.yaml", "models:\n  m: { type: openai, model: 1.10 }\n"),
-        ("b.yaml", "models:\n  m: { type: openai, model: 1.1 }\n"),
+        ("a.yaml", "models:\n  m: { model: 1.10 }\n"),
+        ("b.yaml", "models:\n  m: { model: 1.1 }\n"),
         ("c.yaml", "models:\n  m: { model: 1.10 }\n"),
         ("disagree.yaml", "include: [a.yaml, b.yaml]\n"),
         ("agree.yaml", "include: [a.yaml, c.yaml]\n"),
@@ -474,7 +473,6 @@ fn a_null_in_an_included_file_is_not_set() {
             "
 models:
   m:
-    type: openai
     url: ${TANGENT_TEST_UNSET_JUDGE_URL}
     model: m
 inference:
@@ -745,7 +743,6 @@ include:
   - ${TANGENT_TEST_UNSET_DIR:-packs}/okta.yaml
 models:
   m:
-    type: openai
     model: ${TANGENT_TEST_EMPTY:-glm-4.7-flash}
     url: ${TANGENT_TEST_PACKS:-unused}
 ",
@@ -766,7 +763,7 @@ models:
 fn an_unset_model_with_a_default_loads_without_include_too() {
     let dir = tree(&[(
         "judge.yaml",
-        "models:\n  m: { type: openai, model: \"${TANGENT_TEST_UNSET_MODEL:-glm-4.7-flash}\" }\n",
+        "models:\n  m: { model: \"${TANGENT_TEST_UNSET_MODEL:-glm-4.7-flash}\" }\n",
     )]);
     let cfg = load(&dir, "judge.yaml").unwrap().config;
     assert_eq!(cfg.models["m"].model, "glm-4.7-flash");
@@ -892,7 +889,7 @@ fn an_unknown_key_in_a_block_is_an_error() {
             "url",
         ),
         (
-            "models:\n  m: { type: openai, model: m, timeout: 30000 }\n",
+            "models:\n  m: { model: m, timeout: 30000 }\n",
             "timeout",
         ),
         ("runtime: { worker: 2 }\n", "worker"),
@@ -1246,7 +1243,6 @@ fn every_path_field_is_rebased() {
         temperature: _,
         extra: _,
         unreached: _,
-        cache: _,
     } = judge;
     let TableConfig {
         kind: _,
@@ -1326,7 +1322,7 @@ fn a_pack_name_includes_the_copy_built_in() {
     let dir = tree(&[(
         "tangent.yaml",
         "
-include: [pack:enrich-ip, pack:judge/hosted, pack:cloudtrail]
+include: [pack:enrich-ip, pack:judge, pack:cloudtrail]
 sources:
   aws_audit: { type: cloudtrail, region: us-east-1 }
 plugins:
@@ -1347,10 +1343,6 @@ plugins:
         .unwrap();
     let judge = &loaded.config.inference["judge"];
     assert_eq!(judge.prompt_file, packs.join("judge/judge.md"));
-    assert_eq!(
-        judge.temperature, None,
-        "hosted.yaml's, over judge's ingest.yaml's"
-    );
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
     assert_eq!(
         fs::read_to_string(&judge.prompt_file).unwrap(),
@@ -1360,7 +1352,6 @@ plugins:
         "enrich-ip/ingest.yaml",
         "behavior-baseline/ingest.yaml",
         "judge/ingest.yaml",
-        "judge/hosted.yaml",
         "cloudtrail/ingest.yaml",
     ] {
         let path = packs.join(f);
@@ -1369,64 +1360,37 @@ plugins:
     }
 }
 
-/// A provider's pack is the judge and the reviewer with its two models and
-/// nothing of another's: no local sampling settings on the judge, none of
-/// Claude on Bedrock's on the reviewer, and the lake and reviews the
-/// reviewer needs.
+/// The reviewed judge is the judge and the reviewer, each with a model on a
+/// server of yours, and the lake and reviews the reviewer needs.
 #[test]
-fn a_provider_s_pack_names_the_judge_and_the_reviewer() {
-    let config = |pack: &str| {
-        let dir = tree(&[(
-            "tangent.yaml",
-            &format!(
-                "
-include: [pack:judge/{pack}, pack:cloudtrail]
+fn the_reviewed_pack_names_the_judge_and_the_reviewer() {
+    let dir = tree(&[(
+        "tangent.yaml",
+        "
+include: [pack:judge/reviewed, pack:cloudtrail]
 sources:
-  aws_audit: {{ type: cloudtrail, region: us-east-1 }}
+  aws_audit: { type: cloudtrail, region: us-east-1 }
 plugins:
-  cloudtrail: {{ inputs: [aws_audit] }}
-  baseline_builder: {{ inputs: [cloudtrail] }}
-  baseline_renderer: {{ inputs: [cloudtrail] }}
+  cloudtrail: { inputs: [aws_audit] }
+  baseline_builder: { inputs: [cloudtrail] }
+  baseline_renderer: { inputs: [cloudtrail] }
 sinks:
-  lake: {{ inputs: [cloudtrail] }}
-"
-            ),
-        )]);
-        let loaded = load(&dir, "tangent.yaml").unwrap();
-        loaded.config.validate().unwrap();
-        loaded.config
-    };
-    let keys = |node: &InferenceConfig| node.extra.keys().cloned().collect::<Vec<_>>();
+  lake: { inputs: [cloudtrail] }
+",
+    )]);
+    let loaded = load(&dir, "tangent.yaml").unwrap();
+    loaded.config.validate().unwrap();
+    let cfg = loaded.config;
     // the entry under `models` a node names
     fn model<'a>(cfg: &'a Config, node: &str) -> &'a ModelConfig {
         &cfg.models[&cfg.inference[node].model]
     }
-
-    let claude = config("anthropic");
-    let judge = &claude.inference["judge"];
-    assert_eq!(model(&claude, "judge").model, "claude-haiku-5-5");
-    assert_eq!(
-        (judge.temperature, keys(judge)),
-        (None, vec!["thinking".to_string()])
-    );
-    assert_eq!(model(&claude, "reviewer").model, "claude-sonnet-5");
-    assert_eq!(
-        model(&claude, "reviewer").aws.region,
-        None,
-        "Bedrock's, gone"
-    );
-    assert!(claude.sinks.contains_key("lake") && claude.sinks.contains_key("reviews"));
-    assert_eq!(claude.plugins["review"].tables["lake"], "lake");
-
-    let open = config("openrouter");
-    let (judge, reviewer) = (model(&open, "judge"), model(&open, "reviewer"));
-    assert_eq!(judge.model, reviewer.model);
+    let (judge, reviewer) = (model(&cfg, "judge"), model(&cfg, "reviewer"));
+    assert_eq!(judge.url.as_deref(), Some("http://localhost:8080/v1"));
     assert_eq!(judge.url, reviewer.url);
-    assert_eq!(
-        keys(&open.inference["reviewer"]),
-        ["reasoning"],
-        "none of Claude's settings"
-    );
+    assert!(cfg.inference["reviewer"].extra.is_empty());
+    assert!(cfg.sinks.contains_key("lake") && cfg.sinks.contains_key("reviews"));
+    assert_eq!(cfg.plugins["review"].tables["lake"], "lake");
 }
 
 /// A pack built in names no plugin source or fixtures, which tangent does

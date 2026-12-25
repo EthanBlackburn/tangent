@@ -16,10 +16,9 @@
 
 use ahash::HashMap;
 use anyhow::{anyhow, bail, Context, Result};
-use rig_core::completion::message::CallId;
 use rig_core::completion::message::StopReason;
 use rig_core::completion::request::{CompletionRequest, ToolDefinition};
-use rig_core::completion::{AssistantContent, CachePoint, CacheRetention, Message, OnUnsupported};
+use rig_core::completion::{AssistantContent, Message};
 use rig_core::schemars;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -28,10 +27,10 @@ use std::sync::Arc;
 use std::time::Instant;
 use tangent_compact as compact;
 use tangent_shared::inference::{Encoding, InferenceConfig};
-use tangent_shared::models::{ModelConfig, ModelKind};
+use tangent_shared::models::ModelConfig;
 
 pub(crate) mod model;
-pub mod price;
+pub use model::Tokens;
 pub mod serve;
 pub use model::Model;
 
@@ -49,9 +48,6 @@ pub struct InferenceNode {
     /// holds nothing in a run without (a replay), where what is held would
     /// be lost.
     keeps: std::sync::atomic::AtomicBool,
-    /// Whether the provider has refused a conversation its cache
-    /// checkpoint: its turns are then asked without one.
-    uncached: std::sync::atomic::AtomicBool,
 }
 
 fn resolve(config_dir: &Path, file: &Path) -> PathBuf {
@@ -60,55 +56,6 @@ fn resolve(config_dir: &Path, file: &Path) -> PathBuf {
     } else {
         config_dir.join(file)
     }
-}
-
-/// A single-turn request with only its brief kept by the provider: what comes
-/// after the brief is one batch's records and is never asked again, so a
-/// checkpoint at the end of the request pays the provider's cache-write rate
-/// for records that are never read back.
-/// - Anthropic: `CachePoint::System` alone marks the system block without
-///   setting top-level automatic caching over the user message.
-/// - Bedrock: `CachePoint::System` with `CacheRetention::Short` tells
-///   `vendor/rig-bedrock` to put a checkpoint on `system` only.
-/// - OpenAI / Responses: prefix caching has no write surcharge.
-fn kept_brief(mut request: CompletionRequest, kind: ModelKind) -> CompletionRequest {
-    match kind {
-        ModelKind::Anthropic => {
-            request.cache_points.push(CachePoint::System);
-            request
-        }
-        ModelKind::Bedrock => {
-            request.cache_points.push(CachePoint::System);
-            request
-                .cache(CacheRetention::Short)
-                .on_unsupported(OnUnsupported::Ignore)
-        }
-        ModelKind::Openai | ModelKind::Responses => request
-            .cache(CacheRetention::Short)
-            .on_unsupported(OnUnsupported::Ignore),
-    }
-}
-
-/// A multi-turn conversation with both its brief (reused across conversations)
-/// and its turns so far (reused by the next turn) kept by the provider.
-fn kept_conversation(mut request: CompletionRequest, kind: ModelKind) -> CompletionRequest {
-    if kind == ModelKind::Anthropic {
-        request.cache_points.push(CachePoint::System);
-    }
-    request
-        .cache(CacheRetention::Short)
-        .on_unsupported(OnUnsupported::Ignore)
-}
-
-/// Whether a provider's error is its refusal of a cache checkpoint, which
-/// the same request without one would not get.
-fn refuses_the_cache(error: &str) -> bool {
-    let e = error.to_ascii_lowercase();
-    (e.contains("cachepoint")
-        || e.contains("cache_control")
-        || e.contains("cache point")
-        || e.contains("cache checkpoint"))
-        && (e.contains("400") || e.contains("validation") || e.contains("invalid"))
 }
 
 /// The log target a traced conversation's turns are told at
@@ -165,7 +112,6 @@ impl InferenceNode {
             schema,
             model,
             keeps: std::sync::atomic::AtomicBool::new(false),
-            uncached: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -274,17 +220,6 @@ impl InferenceNode {
         if !self.cfg.extra.is_empty() {
             turn = turn.additional_params(Value::Object(self.cfg.extra.clone()));
         }
-        // The conversation so far is kept by the provider for the next turn
-        // where it can be: the client leaves the checkpoint out where it
-        // knows the provider has none, and a provider that refuses the one
-        // it is sent is asked again without, from then on.
-        let uncached = &self.uncached;
-        let plain = turn.clone();
-        let mut cached = request.get("cache").and_then(Value::as_bool) == Some(true)
-            && !uncached.load(std::sync::atomic::Ordering::Relaxed);
-        if cached {
-            turn = kept_conversation(turn, self.model.cfg.kind);
-        }
         // A turn with neither text nor a call (a model that thought and
         // stopped, a server that dropped what it wrote) is asked for again as
         // one that never came is, `retries` times: the same request does not
@@ -300,27 +235,9 @@ impl InferenceNode {
                 if self.model.stop().finishing() {
                     bail!("tangent is stopping: the turn was not sent");
                 }
-                match self.model.send(&self.name, turn.clone()).await {
-                    Err(e) if cached && refuses_the_cache(&format!("{e:#}")) => {
-                        tracing::warn!(
-                            node = %self.name,
-                            "the provider refused the conversation's cache checkpoint, asking without it: {e:#}"
-                        );
-                        uncached.store(true, std::sync::atomic::Ordering::Relaxed);
-                        cached = false;
-                        turn = plain.clone();
-                        self.model.send(&self.name, turn.clone()).await?
-                    }
-                    reply => reply?,
-                }
+                self.model.send(&self.name, turn.clone()).await?
             };
-            // A call the client kept as an item it does not understand is the
-            // call it is ([`tool_call`]); the turn then goes back with it so.
-            let content: Vec<AssistantContent> = reply
-                .choice
-                .iter()
-                .map(|block| tool_call(block).unwrap_or_else(|| block.clone()))
-                .collect();
+            let content: Vec<AssistantContent> = reply.choice.iter().cloned().collect();
             let calls: Vec<Value> = content
                 .iter()
                 .filter_map(|block| match block {
@@ -371,11 +288,7 @@ impl InferenceNode {
                 _ => None,
             })
             .collect();
-        let message = if content == reply.choice {
-            reply.message()
-        } else {
-            Some(Message::Assistant(reply.continued(content)))
-        };
+        let message = reply.message();
         tracing::debug!(node = %self.name, stop, calls = calls.len(), "chat turn");
         Ok(json!({
             "message": message,
@@ -696,16 +609,14 @@ impl InferenceNode {
             request = request.temperature(t);
         }
         let mut params = Map::new();
-        match (&self.schema, self.model.cfg.kind) {
-            (Some(schema), _) => {
+        match &self.schema {
+            Some(schema) => {
                 request = request.output_schema(answers_schema(schema));
             }
-            // JSON mode: any object. Messages and Converse have no such
-            // mode without a schema.
-            (None, ModelKind::Openai) => {
+            // JSON mode: any object.
+            None => {
                 params.insert("response_format".into(), json!({"type": "json_object"}));
             }
-            (None, ModelKind::Anthropic | ModelKind::Bedrock | ModelKind::Responses) => {}
         }
         for (k, v) in &self.cfg.extra {
             params.insert(k.clone(), v.clone());
@@ -719,24 +630,7 @@ impl InferenceNode {
     /// The reply as a JSON object.
     async fn ask(&self, user: String, n: usize) -> Result<Value> {
         let request = self.request(user, n);
-        let uncached = &self.uncached;
-        let cached = self.cfg.cache && !uncached.load(std::sync::atomic::Ordering::Relaxed);
-        let reply = if cached {
-            let kept = kept_brief(request.clone(), self.model.cfg.kind);
-            match self.model.send(&self.name, kept).await {
-                Err(e) if refuses_the_cache(&format!("{e:#}")) => {
-                    tracing::warn!(
-                        node = %self.name,
-                        "the provider refused the prompt's cache checkpoint, asking without it: {e:#}"
-                    );
-                    uncached.store(true, std::sync::atomic::Ordering::Relaxed);
-                    self.model.send(&self.name, request).await?
-                }
-                reply => reply?,
-            }
-        } else {
-            self.model.send(&self.name, request).await?
-        };
+        let reply = self.model.send(&self.name, request).await?;
         // Reasoning comes back as its own block, so the text is the answer.
         let text = reply.text();
         if text.trim().is_empty() {
@@ -752,27 +646,6 @@ impl InferenceNode {
         }
         Ok(value)
     }
-}
-
-/// A tool call Bedrock marks `"type": "tool_use"`, as Claude 5 does on
-/// Converse, which rig-bedrock 0.45 reads as a hosted tool's use and keeps
-/// as an item with no meaning: the call it is. None for any other block.
-fn tool_call(block: &AssistantContent) -> Option<AssistantContent> {
-    let AssistantContent::Opaque(_) = block else {
-        return None;
-    };
-    let block = serde_json::to_value(block).ok()?;
-    let call = block.get("item")?.get("toolUse")?;
-    if call.get("type").and_then(Value::as_str) != Some("tool_use") {
-        return None;
-    }
-    let id = CallId::from_wire(call.get("toolUseId")?.as_str()?);
-    serde_json::from_value(json!({
-        "type": "toolcall",
-        "id": id,
-        "function": {"name": call.get("name")?, "arguments": call.get("input")?},
-    }))
-    .ok()
 }
 
 /// A message of a plugin's conversation as the model's client holds it: the
@@ -889,8 +762,7 @@ fn answers_schema(item: &schemars::Schema) -> schemars::Schema {
         "type": "object",
         "properties": {
             // At least one: a list closed empty is whole JSON with no answer
-            // in it. Not the count, which providers refuse (Anthropic's and
-            // Bedrock's take 0 or 1 here).
+            // in it.
             "answers": {"type": "array", "minItems": 1, "items": item}
         },
         "required": ["answers"],
@@ -1282,11 +1154,9 @@ pub(crate) mod stub {
         );
         Asked {
             model: tangent_shared::models::ModelConfig {
-                kind: tangent_shared::models::ModelKind::Openai,
                 url: Some(url.to_string()),
                 api_key: None,
                 model: "stub".into(),
-                aws: Default::default(),
                 concurrency: 2,
                 timeout_ms: 5_000,
                 retries: 0,
@@ -1306,7 +1176,6 @@ pub(crate) mod stub {
                 temperature: None,
                 extra,
                 unreached: Default::default(),
-                cache: false,
             },
         }
     }
@@ -1336,194 +1205,12 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// One request to a stand-in for Anthropic's Messages API: answers it
-    /// with a flag on record 0, and gives back the request as it came, head
-    /// and body.
-    async fn messages_api() -> (String, tokio::task::JoinHandle<(String, Value)>) {
-        one_request(json!({
-            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
-            "content": [{"type": "text", "text": FLAGGED}],
-            "stop_reason": "end_turn", "stop_sequence": null,
-            "usage": {"input_tokens": 7, "output_tokens": 3}
-        }))
-        .await
-    }
-
-    /// The same for OpenAI's Responses API.
-    async fn responses_api() -> (String, tokio::task::JoinHandle<(String, Value)>) {
-        one_request(json!({
-            "id": "resp_1", "object": "response", "created_at": 0, "status": "completed",
-            "model": "gpt-6-luna",
-            "output": [{"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
-                "content": [{"type": "output_text", "text": FLAGGED, "annotations": []}]}],
-            "usage": {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
-        }))
-        .await
-    }
-
-    /// A reply's text: a flag on record 0.
-    const FLAGGED: &str =
-        "{\"answers\": [{\"i\": 0, \"flag\": true, \"one_line\": \"bad thing\"}]}";
-
-    /// A server for one request: answers it with `reply`, and gives back
-    /// the request as it came, head and body.
-    async fn one_request(reply: Value) -> (String, tokio::task::JoinHandle<(String, Value)>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let served = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
-            let (head, body) = loop {
-                let n = sock.read(&mut tmp).await.unwrap();
-                assert!(n > 0, "the request ended early");
-                buf.extend_from_slice(&tmp[..n]);
-                let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    continue;
-                };
-                let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-                let len: usize = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .map_or(0, |v| v.trim().parse().unwrap());
-                if buf.len() >= end + 4 + len {
-                    break (head, serde_json::from_slice(&buf[end + 4..]).unwrap());
-                }
-            };
-            let reply = reply.to_string();
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                reply.len()
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
-            let _ = sock.shutdown().await;
-            (head, body)
-        });
-        (url, served)
-    }
-
-    /// `type: anthropic` asks Anthropic's Messages API: the key as
-    /// `x-api-key`, the prompt as `system`, `extra` in the body, and the
-    /// schema as the format the reply must take. The reply's text is read as
-    /// any other type's.
-    #[tokio::test]
-    async fn an_anthropic_model_is_asked_through_the_messages_api() {
-        let (url, served) = messages_api().await;
-        let dir = stub::dir("anthropic");
-        std::fs::write(
-            dir.join("verdict.json"),
-            r#"{"type": "object", "properties": {"flag": {"type": "boolean"}, "one_line": {"type": "string"}},
-                "required": ["flag", "one_line"], "additionalProperties": false}"#,
-        )
-        .unwrap();
-        let mut cfg = stub::config(&url);
-        cfg.model.kind = ModelKind::Anthropic;
-        cfg.model.api_key = Some("sk-test".to_string().into());
-        cfg.model.model = "claude-haiku-5-5".into();
-        cfg.node.schema_file = Some("verdict.json".into());
-        cfg.node.extra = serde_json::from_value(json!({"thinking": {"type": "disabled"}})).unwrap();
-        let node = cfg.node("judge", &dir).unwrap();
-        let outs = node
-            .annotate_all(vec![json!({"id": 1, "msg": "bad login"})])
-            .await;
-        assert_eq!(
-            outs[0]["judge"],
-            json!({"flag": true, "one_line": "bad thing"}),
-            "{outs:?}"
-        );
-
-        let (head, body) = served.await.unwrap();
-        assert!(head.starts_with("post /v1/messages "), "{head}");
-        assert!(head.contains("x-api-key: sk-test"), "{head}");
-        assert_eq!(body["model"], "claude-haiku-5-5");
-        assert_eq!(body["max_tokens"], 50);
-        assert_eq!(body["thinking"], json!({"type": "disabled"}));
-        assert!(
-            body["system"].to_string().contains("You are a test judge."),
-            "{body}"
-        );
-        assert!(
-            body["messages"][0].to_string().contains("bad login"),
-            "{body}"
-        );
-        assert_eq!(
-            body["output_config"]["format"]["schema"]["properties"]["answers"]["type"], "array",
-            "{body}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// `type: responses` asks OpenAI's Responses API: the key as a
-    /// bearer token, the prompt as `instructions`, `extra` in the body, and
-    /// the schema as the format the reply's text must take.
-    #[tokio::test]
-    async fn a_responses_model_is_asked_through_the_responses_api() {
-        let (url, served) = responses_api().await;
-        let dir = stub::dir("responses");
-        std::fs::write(
-            dir.join("verdict.json"),
-            r#"{"type": "object", "properties": {"flag": {"type": "boolean"}, "one_line": {"type": "string"}},
-                "required": ["flag", "one_line"], "additionalProperties": false}"#,
-        )
-        .unwrap();
-        let mut cfg = stub::config(&url);
-        cfg.model.kind = ModelKind::Responses;
-        cfg.model.api_key = Some("sk-test".to_string().into());
-        cfg.model.model = "gpt-6-luna".into();
-        cfg.node.schema_file = Some("verdict.json".into());
-        cfg.node.extra = serde_json::from_value(json!({"reasoning": {"effort": "low"}})).unwrap();
-        let node = cfg.node("judge", &dir).unwrap();
-        let outs = node
-            .annotate_all(vec![json!({"id": 1, "msg": "bad login"})])
-            .await;
-        assert_eq!(
-            outs[0]["judge"],
-            json!({"flag": true, "one_line": "bad thing"}),
-            "{outs:?}"
-        );
-
-        let (head, body) = served.await.unwrap();
-        assert!(head.starts_with("post /responses "), "{head}");
-        assert!(head.contains("authorization: bearer sk-test"), "{head}");
-        assert_eq!(body["model"], "gpt-6-luna");
-        assert_eq!(body["max_output_tokens"], 50);
-        assert_eq!(body["reasoning"], json!({"effort": "low"}));
-        assert!(body.to_string().contains("You are a test judge."), "{body}");
-        assert!(body["input"].to_string().contains("bad login"), "{body}");
-        assert_eq!(
-            body["text"]["format"]["schema"]["properties"]["answers"]["type"], "array",
-            "{body}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// An `anthropic` or `responses` model with no key, or one from a
-    /// variable that is not set, is refused when the pipeline is built,
-    /// naming what it needs.
-    #[test]
-    fn a_type_that_needs_a_key_says_so() {
-        let dir = stub::dir("needs-key");
-        for (kind, var) in [
-            (ModelKind::Anthropic, "ANTHROPIC_API_KEY"),
-            (ModelKind::Responses, "OPENAI_API_KEY"),
-        ] {
-            for key in [None, Some(String::new())] {
-                let mut cfg = stub::config("http://127.0.0.1:9");
-                cfg.model.kind = kind;
-                cfg.model.api_key = key.map(Into::into);
-                let err = cfg.node("judge", &dir).err().unwrap();
-                assert!(format!("{err:#}").contains(var), "{err:#}");
-            }
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// An `openai` model whose key comes from a variable that is not set is
+    /// A model whose key comes from a variable that is not set is
     /// refused when the pipeline is built; one with no `api_key` at all is a
     /// local server's, and is built.
     #[test]
-    fn an_openai_model_refuses_an_empty_key() {
-        let dir = stub::dir("openai-key");
+    fn a_model_refuses_an_empty_key() {
+        let dir = stub::dir("empty-key");
         let mut cfg = stub::config("http://127.0.0.1:9");
         for key in ["", "  "] {
             cfg.model.api_key = Some(key.to_string().into());
@@ -1591,23 +1278,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A plugin's conversation (`model.chat`): the model calls a tool, the
-    /// plugin sends the reply's message back with the call's result, and the
-    /// model answers.
-    #[test]
-    fn a_refused_cache_checkpoint_is_told_from_other_errors() {
-        assert!(refuses_the_cache(
-            "ProviderResponseError: status 400 Bad Request: ValidationException: cachePoint is not allowed after reasoningContent"
-        ));
-        assert!(refuses_the_cache(
-            "HTTP 400: invalid_request_error: cache_control cannot be set here"
-        ));
-        assert!(!refuses_the_cache(
-            "status 403 Forbidden: Model access is denied"
-        ));
-        assert!(!refuses_the_cache("status 429: too many requests"));
-    }
-
     #[tokio::test]
     async fn a_conversation_calls_a_tool_and_takes_its_result() {
         let (url, seen) = stub::model().await;
@@ -1663,34 +1333,6 @@ mod tests {
         let traced: Value = serde_json::from_str(&traced).unwrap();
         assert_eq!(traced["calls"][0]["name"], "query");
         assert!(!seen.lock().await.last().unwrap().contains("501|w"));
-    }
-
-    /// Bedrock's `"type": "tool_use"` on a call, which the client keeps as
-    /// an item it does not understand, is read as the call.
-    #[test]
-    fn a_typed_tool_use_is_a_tool_call() {
-        let kept: AssistantContent = serde_json::from_value(json!({
-            "type": "opaque", "replay": true,
-            "item": {"toolUse": {"type": "tool_use", "toolUseId": "tooluse_1", "name": "query",
-                                 "input": {"sql": "SELECT 1"}}},
-        }))
-        .unwrap();
-        let AssistantContent::ToolCall(call) = tool_call(&kept).unwrap() else {
-            panic!("not a call");
-        };
-        assert_eq!(call.function.name, "query");
-        assert_eq!(call.function.arguments["sql"], "SELECT 1");
-        assert_eq!(call.id.wire(), "tooluse_1");
-        // a hosted tool's use, and any other block, stay as they are
-        let hosted: AssistantContent = serde_json::from_value(json!({
-            "type": "opaque", "replay": true,
-            "item": {"toolUse": {"type": "server_tool_use", "toolUseId": "srv_1", "name": "web_search", "input": {}}},
-        }))
-        .unwrap();
-        assert!(tool_call(&hosted).is_none());
-        let text: AssistantContent =
-            serde_json::from_value(json!({"type": "text", "text": "hello"})).unwrap();
-        assert!(tool_call(&text).is_none());
     }
 
     fn reviewer(url: &str, tag: &str) -> InferenceNode {
@@ -1817,125 +1459,6 @@ mod tests {
         let e = node.chat(&request("say nothing")).await.unwrap_err();
         assert!(format!("{e:#}").contains("no text and no call"), "{e:#}");
         assert_eq!(seen.lock().await.len(), 6, "three tries, each silent");
-    }
-
-    #[tokio::test]
-    async fn a_kept_brief_has_a_checkpoint_of_its_own_and_leaves_records_uncached() {
-        let (url, seen) = stub::model().await;
-        let dir = stub::dir("brief-kept");
-        let mut cfg = stub::config(&url);
-        cfg.model.kind = ModelKind::Anthropic;
-        cfg.model.api_key = Some("k".into());
-        cfg.node.extra.clear();
-        cfg.node.cache = true;
-        let node = cfg.node("judge", &dir).unwrap();
-        node.annotate_all(vec![json!({"id": 1, "msg": "refused"})])
-            .await;
-        node.annotate_all(vec![
-            json!({"id": 1, "msg": "refused"}),
-            json!({"id": 2, "msg": "refused"}),
-            json!({"id": 3, "msg": "refused"}),
-        ])
-        .await;
-        let seen = seen.lock().await;
-        let one: Value = serde_json::from_str(&seen[0]).unwrap();
-        let three: Value = serde_json::from_str(&seen[1]).unwrap();
-        let brief = one["system"].as_array().unwrap().last().unwrap();
-        assert_eq!(brief["cache_control"]["type"], "ephemeral", "{one}");
-        assert!(
-            one.get("cache_control").is_none(),
-            "single-turn judge sets no top-level cache_control over unique records: {one}"
-        );
-        let user_blocks = one["messages"][0]["content"].as_array().unwrap();
-        assert!(
-            user_blocks.iter().all(|b| b.get("cache_control").is_none()),
-            "single-turn judge marks no user block: {one}"
-        );
-        assert_eq!(
-            one["system"], three["system"],
-            "the cached brief stays identical across batch sizes"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
-    async fn a_kept_conversation_caches_its_system_blocks_and_turns() {
-        let (url, seen) = stub::model().await;
-        let dir = stub::dir("chat-kept");
-        let mut cfg = stub::config(&url);
-        cfg.model.kind = ModelKind::Anthropic;
-        cfg.model.api_key = Some("k".into());
-        cfg.node.extra.clear();
-        let node = cfg.node("reviewer", &dir).unwrap();
-        let _ = node
-            .chat(
-                &json!({
-                    "messages": [
-                        {"role": "system", "text": "The table columns."},
-                        {"role": "user", "text": "refused"}
-                    ],
-                    "cache": true
-                })
-                .to_string(),
-            )
-            .await;
-        let sent: Value = serde_json::from_str(&seen.lock().await[0]).unwrap();
-        let system = sent["system"].as_array().unwrap();
-        assert_eq!(
-            system.len(),
-            2,
-            "preamble and leading system message: {sent}"
-        );
-        assert!(system[1]["text"]
-            .as_str()
-            .unwrap()
-            .contains("The table columns."));
-        assert_eq!(
-            system[1]["cache_control"]["type"], "ephemeral",
-            "checkpoint sits after the leading system message: {sent}"
-        );
-        assert_eq!(
-            sent["cache_control"]["type"], "ephemeral",
-            "multi-turn conversation keeps top-level cache_control for turns: {sent}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_kept_bedrock_brief_marks_system_only_and_conversation_marks_both() {
-        use rig_core::wire::{Mode, Wire};
-        let wire = rig_bedrock::completion::Converse::new("us.anthropic.claude-sonnet-5");
-        let point = json!({ "cachePoint": { "type": "default" } });
-
-        let brief = kept_brief(
-            CompletionRequest::new("record").preamble("brief"),
-            ModelKind::Bedrock,
-        );
-        let body = serde_json::to_value(wire.encode(brief, Mode::Unary).unwrap().body).unwrap();
-        assert_eq!(body["system"], json!([{ "text": "brief" }, point]));
-        assert_eq!(
-            body["messages"][0]["content"],
-            json!([{ "text": "record" }]),
-            "single-turn Bedrock brief leaves the user message uncached: {body}"
-        );
-
-        let chat = kept_conversation(
-            CompletionRequest::new("alert")
-                .messages([Message::system("columns")])
-                .preamble("brief"),
-            ModelKind::Bedrock,
-        );
-        let body = serde_json::to_value(wire.encode(chat, Mode::Unary).unwrap().body).unwrap();
-        assert_eq!(
-            body["system"],
-            json!([{ "text": "brief" }, { "text": "columns" }, point]),
-            "leading system blocks precede the Bedrock system checkpoint: {body}"
-        );
-        assert_eq!(
-            body["messages"][0]["content"],
-            json!([{ "text": "alert" }, point]),
-            "multi-turn Bedrock conversation keeps the message checkpoint: {body}"
-        );
     }
 
     #[tokio::test]
@@ -2105,10 +1628,8 @@ mod tests {
     #[test]
     fn a_refusal_of_the_key_is_told_from_one_of_the_request() {
         for refused in [
-            "ProviderResponseError: status 403 Forbidden: Model access is denied due to INVALID_PAYMENT_INSTRUMENT",
-            "HTTP 401 Unauthorized: invalid x-api-key",
-            "HttpError: Http client error: An unexpected error occurred. Verify Internet connection or AWS keys",
-            "ExpiredTokenException: the SSO token has expired",
+            "ProviderResponseError: status 403 Forbidden",
+            "HTTP 401 Unauthorized: invalid_api_key",
         ] {
             assert!(model::refuses_the_key(refused), "{refused}");
         }

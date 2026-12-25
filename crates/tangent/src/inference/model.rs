@@ -5,19 +5,34 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
 use rig_core::completion::request::CompletionRequest;
 use rig_core::completion::{CompletionResponse, FinishReason};
 use rig_core::operation::Completion;
-use rig_core::providers::anthropic::AnthropicConfig;
 use rig_core::providers::openai::{OpenAIConfig, Route};
 use rig_core::DynModel;
 use secrecy::ExposeSecret;
-use tangent_shared::models::{ModelConfig, ModelKind, DEFAULT_URL};
+use tangent_shared::models::{ModelConfig, DEFAULT_URL};
 use tokio::sync::oneshot;
 
 use crate::stop::Stop;
+
+/// The tokens of one request: `input` is the part of the prompt neither read
+/// from the server's cache nor written to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tokens {
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub output: u64,
+}
+
+impl Tokens {
+    pub fn all(&self) -> u64 {
+        self.input + self.cache_read + self.cache_write + self.output
+    }
+}
 
 pub struct Model {
     pub name: Arc<str>,
@@ -68,10 +83,9 @@ impl std::fmt::Display for Unreached {
 
 impl std::error::Error for Unreached {}
 
-/// Whether a provider's error is a refusal of the key or the account, and
-/// not of the request: a 401 or a 403, a key it does not know, a sign-in
-/// that has run out, an account with nothing to pay with. The same request
-/// is served once that is mended.
+/// Whether a server's error is a refusal of the key, and not of the
+/// request: a 401 or a 403, or a key it does not know. The same request is
+/// served once that is mended.
 pub fn refuses_the_key(error: &str) -> bool {
     let e = error.to_ascii_lowercase();
     [
@@ -80,21 +94,8 @@ pub fn refuses_the_key(error: &str) -> bool {
         "unauthorized",
         "forbidden",
         "authentication",
-        "invalid x-api-key",
         "invalid_api_key",
         "incorrect api key",
-        "api key not valid",
-        "expiredtoken",
-        "token has expired",
-        "no credentials",
-        "unrecognizedclient",
-        "invalidclienttokenid",
-        "accessdenied",
-        "credit balance is too low",
-        "insufficient_quota",
-        "payment_instrument",
-        // Bedrock's client, of credentials it could not load
-        "verify internet connection or aws keys",
     ]
     .iter()
     .any(|needle| e.contains(needle))
@@ -144,70 +145,29 @@ impl Drop for Place {
     }
 }
 
-/// The key of an API that needs one. `${VAR}` unset is the empty string:
-/// said when the pipeline is built, not by a 401 on the first request.
-fn key<'a>(cfg: &'a ModelConfig, kind: &str, var: &str) -> Result<&'a str> {
-    cfg.api_key
-        .as_ref()
-        .map(|k| k.expose_secret())
-        .filter(|k| !k.trim().is_empty())
-        .with_context(|| {
-            format!("type {kind} needs `api_key`, e.g. \"${{{var}}}\" with that variable set")
-        })
-}
-
-/// Model `model` where `cfg` points, behind rig's erased handle.
+/// Model `model` on the server `cfg` points at, behind rig's erased handle.
 fn client(cfg: &ModelConfig, model: &str) -> Result<DynModel<Completion>> {
-    Ok(match cfg.kind {
-        ModelKind::Openai => {
-            // Local servers accept any key, so none is "none". One that is
-            // set and empty is "${OPENAI_API_KEY}" unset: said here, not by
-            // a 401 on every record.
-            let key = match cfg.api_key.as_ref().map(|k| k.expose_secret()) {
-                None => "none",
-                Some(k) if k.trim().is_empty() => bail!(
-                    "`api_key` is empty: is the variable it names, e.g. \"${{OPENAI_API_KEY}}\", set? \
-                     A server that takes no key needs no `api_key`"
-                ),
-                Some(k) => k,
-            };
-            OpenAIConfig::new(key)
-                .with_base_url(
-                    cfg.url
-                        .as_deref()
-                        .unwrap_or(DEFAULT_URL)
-                        .trim_end_matches('/'),
-                )
-                .with_route(Route::Chat)
-                .client()
-                .chat(model)
-                .erase()
-        }
-        ModelKind::Responses => {
-            let mut provider = OpenAIConfig::new(key(cfg, "responses", "OPENAI_API_KEY")?);
-            if let Some(url) = &cfg.url {
-                provider = provider.with_base_url(url.trim_end_matches('/'));
-            }
-            provider.client().responses(model).erase()
-        }
-        ModelKind::Anthropic => {
-            let mut provider = AnthropicConfig::new(key(cfg, "anthropic", "ANTHROPIC_API_KEY")?);
-            if let Some(url) = &cfg.url {
-                provider = provider.with_base_url(url);
-            }
-            provider.client().completion(model).erase()
-        }
-        ModelKind::Bedrock => {
-            let mut runtime = rig_bedrock::client::BedrockRuntime::builder();
-            if let Some(region) = &cfg.aws.region {
-                runtime = runtime.region(region);
-            }
-            if let Some(profile) = &cfg.aws.profile {
-                runtime = runtime.profile_name(profile);
-            }
-            runtime.build().completion(model).erase()
-        }
-    })
+    // A server that takes no key is given "none". One that is set and empty
+    // is "${MODEL_SERVER_KEY}" unset: said here, not by a 401 on every record.
+    let key = match cfg.api_key.as_ref().map(|k| k.expose_secret()) {
+        None => "none",
+        Some(k) if k.trim().is_empty() => bail!(
+            "`api_key` is empty: is the variable it names, e.g. \"${{MODEL_SERVER_KEY}}\", set? \
+             A server that takes no key needs no `api_key`"
+        ),
+        Some(k) => k,
+    };
+    Ok(OpenAIConfig::new(key)
+        .with_base_url(
+            cfg.url
+                .as_deref()
+                .unwrap_or(DEFAULT_URL)
+                .trim_end_matches('/'),
+        )
+        .with_route(Route::Chat)
+        .client()
+        .chat(model)
+        .erase())
 }
 
 impl Model {
@@ -225,7 +185,7 @@ impl Model {
             turns: VecDeque::new(),
             requests: VecDeque::new(),
         }));
-        tracing::info!(model = %name, kind = ?cfg.kind, id = %cfg.model, "model ready");
+        tracing::info!(model = %name, id = %cfg.model, "model ready");
         Ok(Self {
             name: Arc::clone(name),
             cfg,
@@ -330,15 +290,14 @@ impl Model {
                 n(reply.usage.cached_input_tokens),
                 n(reply.usage.cache_creation_input_tokens),
             );
-            let tokens = super::price::Tokens {
+            let tokens = Tokens {
                 // `input_tokens` is every token of the prompt
                 input: n(reply.usage.input_tokens).saturating_sub(read + write),
                 cache_read: read,
                 cache_write: write,
                 output: n(reply.usage.output_tokens),
             };
-            let cost = super::price::Price::of(&self.cfg).map(|price| price.cost(&tokens));
-            crate::inference_took(node, began.elapsed().as_secs_f64(), &tokens, cost);
+            crate::inference_took(node, began.elapsed().as_secs_f64(), &tokens);
         }
         reply
     }
