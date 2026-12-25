@@ -297,9 +297,6 @@ impl Ready {
     /// tried again, so this is where it is said.
     fn is_down(&self, status: &Tracker, said: &Said, why: &str) {
         let credentials = self.credentials.lock().unwrap().clone();
-        if let Some(why) = refused(why, credentials.as_deref()) {
-            status.set_refused(Some(why));
-        }
         let why = match said.node.as_str() {
             "judge" => why.to_string(),
             node => format!("{node}: {why}"),
@@ -307,6 +304,16 @@ impl Ready {
         let mut down = self.down.lock().unwrap();
         down.insert(said.model.clone(), why);
         status.set_down(down.values().next().cloned());
+        // A refusal is one of the things the models that are down say
+        // now: a model refused before that now fails another way is not
+        // still said to be refused. The certificates' message is not a
+        // model's, and stays.
+        if !self.starting_over.load(Ordering::Relaxed) {
+            status.set_refused(
+                down.values()
+                    .find_map(|why| refused(why, credentials.as_deref())),
+            );
+        }
     }
 }
 
@@ -976,6 +983,17 @@ mod tests {
                 "{HELD}{NOT_SERVED}"
             );
             assert_eq!(said(), (NOT_SERVED.to_string(), NOT_SERVED.to_string()));
+
+            // refused no longer, and down another way: the refusal is gone
+            const TIMED_OUT: &str = "the request timed out after 60 s";
+            tracing::warn!(
+                target: "tangent_runtime::inference",
+                node = "judge",
+                model = "judge",
+                records = 2,
+                "{HELD}{TIMED_OUT}"
+            );
+            assert_eq!(said(), (String::new(), TIMED_OUT.to_string()));
         });
     }
 
