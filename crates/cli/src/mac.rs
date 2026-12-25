@@ -289,6 +289,8 @@ enrichment_tables:
             judge.remove("max_tokens");
             judge.remove("batch_bytes");
             judge.remove("extra");
+            // how this model is asked, which the pack leaves to whoever names the model
+            value["inference"]["reviewer"].as_mapping_mut().unwrap().remove("extra");
             // where a file is, which is not what it holds
             value.remove("enrichment_tables");
             let plugins = value["plugins"].as_mapping_mut().unwrap();
