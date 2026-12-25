@@ -3,21 +3,18 @@
 `tangent init cloud` writes the whole pipeline for your cloud and SaaS audit logs to tangent.yaml, and asks nothing. Its flags say what goes in:
 
 ```bash
-tangent init cloud --provider anthropic           # the pipeline, with no source yet
-tangent init cloud --sources cloudtrail,github --provider anthropic   # with those two watched
-tangent init cloud --sources okta --provider bedrock                  # the provider's pair, as measured
-tangent init cloud --sources okta --provider openai --model gpt-6-luna,gpt-6.1-terra   # its models by name
-tangent init cloud --sources okta --local         # Tangent Qwen3.6 REAP on this Mac, started by tangent
-tangent init cloud --sources okta --local --model glm-4.7-flash   # a model server of your own
+tangent init cloud                                # the pipeline, with no source yet
+tangent init cloud --sources cloudtrail,github    # with those two watched
+tangent init cloud --sources okta --model glm-4.7-flash   # a model server of your own
+tangent init cloud --sources okta --model qwen3.5:122b,glm-4.7-flash   # its judge, then its reviewer
 ```
 
 | flag | names | without it |
 |---|---|---|
 | `--sources` | what to watch, one or more of `cloudtrail`, `github`, `okta`, `google_workspace`, `supabase` | the pipeline has no source yet |
-| `--provider` | who serves the models (`anthropic`, `bedrock`, `openrouter`, `openai`), and is sent every record: the pair measured with that provider, a model that judges and one that reviews | with no `--local` either, init writes nothing: it lists the command for each and says which has its key in the environment already |
-| `--model`, with `--provider` | other models than the provider's pair, each by the exact name the provider takes: one name judges and reviews, and two with a comma are the judge's, then the reviewer's | the provider's pair |
-| `--local` | a model on this machine, so no record leaves it: Tangent Qwen3.6 REAP judges and reviews, on a server tangent starts with `tangent watch` (a Mac with an M1 or later and 16 GB of memory) | the models are a provider's |
-| `--model`, with `--local` | the model a server of your own gives at `http://localhost:8080/v1`, which tangent does not start | `--local` is Tangent Qwen3.6 REAP |
+| `--model` | a model on a server of your own at `http://localhost:8080/v1`, which tangent does not start, by the exact name the server takes: one name judges and reviews, and two with a comma are the judge's, then the reviewer's | Tangent Qwen3.6 REAP judges and reviews, on a server tangent starts with `tangent watch` (a Mac with an M1 or later and 16 GB of memory) |
+
+Either way the model is on this machine, so no record leaves it.
 
 Init writes over nothing, so the flags are for a new file. This page is how to change one already written: to add or take out a source, and to change who serves the models.
 
@@ -220,180 +217,24 @@ Its rows, under `inference.judge.encoding.sources:`:
 
 ## Have other models judge and review
 
-Two entries under `models:` say who serves the models, and two nodes under `inference:` say how each is asked: `judge` reads every record, and `reviewer` settles what the judge flagged. A provider's lines are in four places:
+The entries under `models:` say who serves the models, and two nodes under `inference:` say how each is asked: `judge` reads every record, and `reviewer` settles what the judge flagged. A server's lines are in four places:
 
 - Under `models:`, in `judge`, the lines above `timeout_ms: 90000`.
 - Under `models:`, in `reviewer`, the lines above `timeout_ms: 120000`.
 - Under `inference:`, in `judge`, the lines between its `model:` line and `prompt_file: judge.md`.
 - Under `inference:`, in `reviewer`, the lines between its `model:` line and `prompt_file: review.md`.
 
-Replace those lines with the blocks below, and leave the rest as it is. Each block has the model its provider was measured with: for another, change the `model` line under `models:`, which is all `--model` does: the judge's entry for its first name, the reviewer's for its second. A block is whole: a line the old one had and the new one has not, such as `url`, goes. judge.md, judge.schema.json and review.md, beside the file, are the same whoever serves the models.
+Replace those lines with the blocks below, and leave the rest as it is. For another model, change the `model` line under `models:`, which is all `--model` does: the judge's entry for its first name, the reviewer's for its second. A block is whole: a line the old one had and the new one has not goes. judge.md, judge.schema.json and review.md, beside the file, are the same whoever serves the models.
 
-The last pair below is one model on one server, and has one entry under `models:` where the others have two: its section says what else changes.
-
-[Try it](try-it.md) has what each pair caught and flagged in tangent's evals.
-
-### Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Anthropic's API)
-
-It reads from the environment:
-
-- `ANTHROPIC_API_KEY`: a key from console.anthropic.com
-
-The judge's model, under `models:`:
-
-```yaml
-    type: anthropic
-    api_key: "${ANTHROPIC_API_KEY}"   # a key from console.anthropic.com
-    model: claude-haiku-5-5
-```
-
-The reviewer's model, under `models:`:
-
-```yaml
-    type: anthropic
-    api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5
-```
-
-The judge's lines, under `inference:`:
-
-```yaml
-    max_tokens: 400              # per record
-    extra: { thinking: { type: disabled } }   # no thinking: the reply is the answer
-```
-
-The reviewer's lines, under `inference:`:
-
-```yaml
-    extra:
-      thinking: { type: adaptive }   # it thinks before each query and its report, briefly
-      output_config: { effort: low }
-```
-
-### Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Amazon Bedrock)
-
-It reads from the environment:
-
-- `AWS_PROFILE`: the AWS profile that calls Bedrock, with access to both models in the US regions; `default` when unset
-
-The judge's model, under `models:`:
-
-```yaml
-    type: bedrock
-    model: us.anthropic.claude-haiku-5-5
-    aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }   # a US region: Bedrock serves this model there
-```
-
-The reviewer's model, under `models:`:
-
-```yaml
-    type: bedrock
-    model: us.anthropic.claude-sonnet-5
-    aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }
-```
-
-The judge's lines, under `inference:`:
-
-```yaml
-    max_tokens: 400              # per record
-    extra: { thinking: { type: disabled } }   # no thinking: the reply is the answer
-```
-
-The reviewer's lines, under `inference:`:
-
-```yaml
-    extra:
-      thinking: { type: adaptive }   # it thinks before each query and its report, briefly
-      output_config: { effort: low }
-```
-
-### DeepSeek V4 Flash, open weights, judges and reviews (OpenRouter)
-
-It reads from the environment:
-
-- `OPENROUTER_API_KEY`: a key from openrouter.ai/keys
-
-The judge's model, under `models:`:
-
-```yaml
-    type: openai                 # an OpenAI-compatible server
-    url: https://openrouter.ai/api/v1
-    api_key: "${OPENROUTER_API_KEY}"   # a key from openrouter.ai/keys
-    model: deepseek/deepseek-v4-flash-0731
-```
-
-The reviewer's model, under `models:`:
-
-```yaml
-    type: openai                 # an OpenAI-compatible server
-    url: https://openrouter.ai/api/v1
-    api_key: "${OPENROUTER_API_KEY}"
-    model: deepseek/deepseek-v4-flash-0731
-```
-
-The judge's lines, under `inference:`:
-
-```yaml
-    max_tokens: 200              # per record
-    temperature: 0.7             # with top_p, the sampling it was measured with
-    extra:
-      top_p: 0.95
-      reasoning: { enabled: false }            # no thinking: the reply is the answer
-      provider: { require_parameters: true }   # only hosts that hold the reply to its schema
-```
-
-The reviewer's lines, under `inference:`:
-
-```yaml
-    extra:
-      reasoning: { effort: low }   # it thinks before each query and its report, briefly
-```
-
-### GPT-6 Luna judges, GPT-6.1 Terra reviews (OpenAI's API)
-
-It reads from the environment:
-
-- `OPENAI_API_KEY`: a key from platform.openai.com
-
-The judge's model, under `models:`:
-
-```yaml
-    type: responses              # OpenAI's Responses API
-    api_key: "${OPENAI_API_KEY}"   # a key from platform.openai.com
-    model: gpt-6-luna
-```
-
-The reviewer's model, under `models:`:
-
-```yaml
-    type: responses
-    api_key: "${OPENAI_API_KEY}"
-    model: gpt-6.1-terra
-```
-
-The judge's lines, under `inference:`:
-
-```yaml
-    max_tokens: 400              # per record, its thinking included
-    extra:
-      reasoning: { effort: low }   # little thinking: the reply is the answer
-```
-
-The reviewer's lines, under `inference:`:
-
-```yaml
-    extra:
-      reasoning: { effort: low }   # it thinks before each query and its report, briefly
-```
+The second pair below is one model on one server, and has one entry under `models:` where the first has two: its section says what else changes.
 
 ### A model on this machine judges and reviews (llama-server, mlx_lm.server, Ollama, vLLM)
 
-`--local --model <name>` writes this, with the name in place of the two lines marked EDIT. Start the model's server before tangent. Nothing leaves the machine.
+`--model <name>` writes this, with the name in place of the two lines marked EDIT. Start the model's server before tangent. Nothing leaves the machine.
 
 The judge's model, under `models:`:
 
 ```yaml
-    type: openai                 # an OpenAI-compatible server
     url: http://localhost:8080/v1   # llama-server, mlx_lm.server or vLLM; Ollama is http://localhost:11434/v1
     model: glm-4.7-flash         # EDIT to the name your server gives its model
 ```
@@ -401,7 +242,6 @@ The judge's model, under `models:`:
 The reviewer's model, under `models:`:
 
 ```yaml
-    type: openai                 # an OpenAI-compatible server
     url: http://localhost:8080/v1
     model: glm-4.7-flash         # EDIT, as the judge's
 ```
@@ -420,7 +260,7 @@ The reviewer has no lines of its own under `inference:`: take out the ones that 
 
 ### Tangent Qwen3.6 REAP judges and reviews on this Mac, on a server tangent starts (Magnitude)
 
-`--local` writes this. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac (M1 or later) with 16 GB of memory or more.
+Init writes this without `--model`. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac (M1 or later) with 16 GB of memory or more.
 
 Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (6.5 GB, REAP-pruned Qwen3.6-35B-A3B `K=64` Q4_K_M), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
 
@@ -430,7 +270,6 @@ The whole of `models:`:
 
 ```yaml
   inkling:
-    type: openai                 # Magnitude serves the OpenAI API
     url: http://127.0.0.1:10100/inference/v1
     api_key: local
     model: "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf"

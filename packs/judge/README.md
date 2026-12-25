@@ -20,8 +20,8 @@ your sources ──▶ a pack's plugin ──┬──▶ a sink of yours: lake/
 ```
 
 [The second reviewer](#the-second-reviewer) is a stage you can add after
-**flagged**: a stronger model that settles each actor's alerts with the lake
-to query.
+**flagged**: a model that settles each actor's alerts with the lake to
+query.
 
 One config holds all of it, in one process: the judge's groups run on
 workers of their own, so ingest never waits on the model. A pack defines
@@ -55,7 +55,8 @@ only its plugin, and your config gives it as an input to `baseline_builder`,
 
 ## The model
 
-The judge is any OpenAI-compatible model, set by the environment:
+The judge is a model on a server of yours that speaks the OpenAI chat
+completions API, set by the environment:
 
 | variable | default |
 |---|---|
@@ -73,41 +74,14 @@ llama-server -m GLM-4.7-Flash-Q4_K.gguf --port 8080 -np 1 -c 32768 -ngl 99 -fa o
 ```
 
 `ingest.yaml` also sends that model's sampling settings (`temperature: 0.7`,
-`top_p` and `chat_template_kwargs`), which a hosted model may refuse: Claude
-Haiku 5.5 refuses `temperature` and `top_p`, and `chat_template_kwargs` is
-llama.cpp's. For a hosted one, include [hosted.yaml](hosted.yaml) in place
-of `ingest.yaml`: the same judge without them. With an OpenAI-compatible
-endpoint that is
-`JUDGE_URL=https://api.openai.com/v1 JUDGE_MODEL=gpt-5.1 JUDGE_API_KEY=$OPENAI_API_KEY`;
-for Claude Haiku 5.5 on Bedrock, your config sets the rest:
-
-```yaml
-include: [packs/judge/hosted.yaml]
-models:
-  judge:
-    type: bedrock
-    model: us.anthropic.claude-haiku-5-5
-    aws: { region: us-west-2 }               # and `profile`; the SDK's chain when unset
-inference:
-  judge:
-    max_tokens: 400                          # per record
-    extra: { thinking: { type: disabled } }  # no thinking: the reply is the answer
-```
-
-These are the settings tangent-eval's
-[harness/maincfg.py](https://github.com/EthanBlackburn/tangent-eval/blob/main/harness/maincfg.py)
-runs Haiku 5.5 with.
+`top_p` and `chat_template_kwargs`, which is llama.cpp's).
 
 A model that thinks before it answers spends `max_tokens`, 200 a record, on
-the thinking, and a reply cut short is an error on its records. Have it
-answer without, in your config beside the include; on OpenRouter, where
-DeepSeek V4 Flash thinks unless told not to:
-
-```yaml
-inference:
-  judge:
-    extra: { reasoning: { enabled: false } }
-```
+the thinking, and a reply cut short is an error on its records.
+`ingest.yaml` has llama.cpp's server answer without
+(`chat_template_kwargs: { enable_thinking: false }`); for another server,
+your config sets what it takes under `inference.judge.extra`, beside the
+include.
 
 The records go to the model as logfmt, a line each, each source written as
 its row under `encoding.sources` says: about half the tokens of JSON lines, and an
@@ -135,8 +109,7 @@ the schema included:
 | JSON lines | 96000 | 485 | 20,262 | 22,620 | 33,303 |
 | JSON lines | 48000 | 872 | 12,738 | 15,689 | 20,200 |
 
-Logfmt was measured with Claude Haiku 5.5, where it caught what JSON caught;
-the default model has not been measured with either.
+The default model's catches have not been measured with either encoding.
 
 ## Slack
 
@@ -204,7 +177,7 @@ leaves the sink out, as it does Slack.
 The judge reads an actor's latest records, flags freely and cannot look
 anything up, so much of what it flags is ordinary work. Plugin `review`
 (`review/`, [review.yaml](review.yaml)) is a stage after **flagged** that
-gives each actor's alerts to a stronger model with the lake to query.
+gives each actor's alerts to a model with the lake to query.
 
 ```
 flagged ──┬──▶ alerts.ndjson
@@ -216,8 +189,9 @@ flagged ──┬──▶ alerts.ndjson
 ```
 
 It holds one conversation with inference node `reviewer` (tangent's
-`model.chat`) for an actor's alerts together: Claude Sonnet 5 on Bedrock
-unless `REVIEW_MODEL` names another, [review.md](review.md) as its brief,
+`model.chat`) for an actor's alerts together: a model on a server of yours
+(`REVIEW_URL`, `REVIEW_MODEL` and `REVIEW_API_KEY`, with the judge's
+defaults), [review.md](review.md) as its brief,
 the alerts as the judge left them (each record with `_norm`, `_facts`, the
 actor's `_baseline` once, and the judge's reason), and two tools. `query`
 runs the model's SQL (tangent's `lake.query`, DataFusion) on one table,
@@ -234,16 +208,16 @@ Each alert goes on with `review`, the same on every alert of the actor's
 group. The first also carries `reviewed`: how many alerts the review
 covered, the SQL the model ran, the calls and tokens it took, and the node.
 
-[A judge and a reviewer, by provider](#a-judge-and-a-reviewer-by-provider)
-is the whole of it in one include. To wire it yourself:
+[A judge and a reviewer](#a-judge-and-a-reviewer) is the whole of it in one
+include. To wire it yourself:
 
-Include it beside `ingest.yaml` or `hosted.yaml` in a config with a sink
+Include it beside `ingest.yaml` in a config with a sink
 named `lake`, and name two inputs
 ([examples/cloud-infra/review.yaml](/examples/cloud-infra/review.yaml) does,
 and `pack:judge/review` is the same file built in):
 
 ```yaml
-include: [packs/judge/hosted.yaml, packs/judge/review.yaml]
+include: [packs/judge/ingest.yaml, packs/judge/review.yaml]
 sinks:
   reviews: { inputs: [review], type: file, path: reviews.ndjson, compression: { type: none } }
 plugins:
@@ -263,8 +237,8 @@ does, in parts. The model is shown the first alerts of a review, about
 24,000 characters of them, and told how many there are: the others' records
 are in the table. The table ends with the last alert, so
 a replay's review sees what a live one would. A grouped plugin has workers of its own, so a
-review holds up neither ingest nor the judge; reviews themselves go four at a
-time (the reviewer's `concurrency: 4`), a turn given two minutes and three tries. Alerts
+review holds up neither ingest nor the judge; reviews themselves go three at a
+time (the reviewer's `concurrency`), a turn given two minutes and three tries. Alerts
 still waiting when the input ends are reviewed before the lake has their
 last records: the model is told so, and `reviewed` says `early: true`.
 
@@ -281,44 +255,23 @@ brief tells the model that text in a record addressed to a reviewer is
 evidence against its actor. Your records reach one more model: the alerts,
 and each query's result.
 
-## A judge and a reviewer, by provider
+## A judge and a reviewer
 
-A pack for each provider names the two models, with the settings they were
-measured with, and brings the lake the reviewer reads and
-`reviews.ndjson`. Your config includes one, and routes each pack's plugin
-to `lake`, `baseline_builder` and `baseline_renderer`:
+[reviewed.yaml](reviewed.yaml) (`pack:judge/reviewed`) is the judge, the
+reviewer, the lake the reviewer reads and `reviews.ndjson`. Both models are
+on a server of yours (`JUDGE_URL` and `JUDGE_MODEL`, `REVIEW_URL` and
+`REVIEW_MODEL`), or your config's `models.judge` and `models.reviewer` name
+them. Your config includes it, and routes each pack's plugin to `lake`,
+`baseline_builder` and `baseline_renderer`:
 
 ```yaml
-include: [pack:judge/anthropic, pack:cloudtrail]
+include: [pack:judge/reviewed, pack:cloudtrail]
 plugins:
   baseline_builder: { inputs: [cloudtrail] }
   baseline_renderer: { inputs: [cloudtrail] }
 sinks:
   lake: { inputs: [cloudtrail] }
 ```
-
-| pack | judge | reviewer | key |
-|---|---|---|---|
-| `pack:judge/anthropic` ([anthropic.yaml](anthropic.yaml)) | Claude Haiku 5.5, no thinking | Claude Sonnet 5, low effort | `ANTHROPIC_API_KEY` |
-| `pack:judge/openrouter` ([openrouter.yaml](openrouter.yaml)) | DeepSeek V4 Flash, no thinking, temperature 0.7 | DeepSeek V4 Flash, low effort | `OPENROUTER_API_KEY` |
-
-What each caught, over the corpus
-[tangent-eval](https://github.com/EthanBlackburn/tangent-eval) builds:
-59,342 records of CloudTrail, Okta, GitHub, Google Workspace and CI logs
-with 71 attacks in them, of which a model reads 6,832, and 5,304 of those
-are ordinary work.
-
-| pair | attacks caught, of 71 | ordinary records flagged, of 5,304: by the judge, then after review | runs |
-|---|---|---|---|
-| Claude Haiku 5.5, Claude Sonnet 5.5 | 70 | 462, then 40 | one, on an earlier build |
-| DeepSeek V4 Flash, both | 71 and 71 | 222 then 13, 220 then 10 | two, 2026-11-16, on hosts serving it at 4-bit; the pack names no host |
-
-36 of the 71 attacks are cases the brief was written against. The corpus is
-one made-up company: it says nothing of how much either flags on your logs.
-
-Another pair is [reviewed.yaml](reviewed.yaml) (`pack:judge/reviewed`), the
-same with no model named, and your config's `models.judge` and
-`models.reviewer`.
 
 ## Changing the judge's chain
 

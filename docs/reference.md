@@ -236,7 +236,6 @@ An `inference` node asks a model about each record. Models are configured under 
 ```yaml
 models:
   glm:
-    type: openai                           # any OpenAI-compatible chat endpoint
     url: http://localhost:8080/v1
     model: mlx-community/GLM-4.7-Flash-4bit
 inference:
@@ -246,14 +245,13 @@ inference:
     extra: { chat_template_kwargs: { enable_thinking: false } }
 ```
 
-The model is reached through [rig](https://github.com/0xPlaygrounds/rig): `type: openai` for any OpenAI-compatible chat endpoint such as OpenAI, mlx_lm.server, llama-server, vLLM, OpenRouter or Bedrock's OpenAI endpoint; `type: anthropic` for Anthropic's own Messages API with `api_key`; `type: responses` for OpenAI's Responses API with `api_key`, which a model of OpenAI's that thinks needs before it will take a plugin's tools (chat completions refuses them); and `type: bedrock` for Amazon Bedrock's Converse API with the AWS credential chain (`aws: { region, profile }`).
+The model is reached through [rig](https://github.com/0xPlaygrounds/rig), on a server of yours that speaks the OpenAI chat completions API: Magnitude, llama-server, mlx_lm.server, Ollama or vLLM, on your own machine or network. `url` says where it is, `http://localhost:8080/v1` when unset, and `api_key` holds the server's bearer token where it asks for one.
 
 A model's entry can also say how its server is started, and `tangent watch` then runs it: `serve` holds the command, and `env` beside it any variables it takes.
 
 ```yaml
 models:
   glm:
-    type: openai
     url: http://localhost:8080/v1
     model: mlx-community/GLM-4.7-Flash-4bit
     serve:
@@ -264,33 +262,32 @@ The command is started unless something already answers at `url`, no source is r
 
 The records the node is handed are the user message, one JSON object per line (the record, or its `fields`) with its index `i`, or with `encoding: {type: logfmt}` a logfmt line each, and the reply is `{"answers": [...]}`: each answer, a JSON object, lands on its record under the node's name (`judge` above); a failure lands there as `{"error": ...}`. The node adds and forwards, never drops. What goes on from there is a plugin's decision, and a plugin's `probe()` is already that filter: [examples/inference-local/flagged](/examples/inference-local/flagged/src/lib.rs) keeps `judge.flag == true` (and anything the judge could not read) with a pass-through body.
 
-The reply is read as JSON and nothing else, and the model's API is asked to make it so: with `schema_file` (a JSON Schema next to the prompt) through `response_format` on an OpenAI-compatible server or structured output on Anthropic and Bedrock; without one, an `openai` server is put in JSON mode. A server that ignores both (mlx_lm.server does) is held to the prompt, and a reply that is not a JSON object is the error.
+The reply is read as JSON and nothing else, and the model's API is asked to make it so: with `schema_file` (a JSON Schema next to the prompt) through `response_format`; without one, the server is put in JSON mode. A server that ignores both (mlx_lm.server does) is held to the prompt, and a reply that is not a JSON object is the error.
 
-A request holds the records the node is handed, or with `group_by: [_norm.actor]` those of one value of these fields, and is split past `batch_bytes` (32 KiB of JSON) and, with logfmt, past `budget_tokens` (90k). A `sqlite` source hands over a partition value's records `batch_size` at a time, so with `group_by` on the partition's fields a request is one of its batches. A schema is wrapped around each answer, `max_tokens` is per record, and a reply with no answer in it for any of its records (one that is not JSON, an empty list) is asked again in halves; for one record it is asked again as it is, `retries` times. A request that gets no answer to read at all (the model is not reached in any of its tries, or will not serve the key: a 401, a 403, a sign-in that has run out) sends its records on with the error where the answer would be; with `unreached: hold` they are asked again until the model answers, so an outage leaves no record unjudged. Records that reached the node from a grouped plugin go back to the group they were gathered in, ahead of what has joined it since, and the group is run again whole: a session's summary is made again from all of it. Until a group is through, that plugin's groups stay open and gather, and one, the oldest, is sent each minute to try. Records gathered in no group are kept in the state store and go back to the node a minute later, one request a minute while the model is still down. Either way they go on late. A model that is down is not asked by every request that reaches it, each waiting out its retries: once a request has ended unreached, requests to that model fail at once, and one a minute is sent, once, to try it. So a worker is not held at a model that does not answer, and the nodes that do not ask it carry on. A run asks each model one short thing as it starts, with the node's `max_tokens`, `temperature` and `extra` and no record, so a key the provider refuses or a server that is not there is in the log within a second or two and not when the first record needs the model; a model that does not answer it is down from then. `cache: true` asks the provider to keep the node's prompt for the requests that follow, which then read it back at a tenth of its price or less: worth it for a node asked more often than every five minutes whose prompt is some 2,000 tokens or more, since writing it costs a quarter more at Anthropic and Bedrock.
+A request holds the records the node is handed, or with `group_by: [_norm.actor]` those of one value of these fields, and is split past `batch_bytes` (32 KiB of JSON) and, with logfmt, past `budget_tokens` (90k). A `sqlite` source hands over a partition value's records `batch_size` at a time, so with `group_by` on the partition's fields a request is one of its batches. A schema is wrapped around each answer, `max_tokens` is per record, and a reply with no answer in it for any of its records (one that is not JSON, an empty list) is asked again in halves; for one record it is asked again as it is, `retries` times. A request that gets no answer to read at all (the model is not reached in any of its tries, or will not serve the key: a 401, a 403) sends its records on with the error where the answer would be; with `unreached: hold` they are asked again until the model answers, so an outage leaves no record unjudged. Records that reached the node from a grouped plugin go back to the group they were gathered in, ahead of what has joined it since, and the group is run again whole: a session's summary is made again from all of it. Until a group is through, that plugin's groups stay open and gather, and one, the oldest, is sent each minute to try. Records gathered in no group are kept in the state store and go back to the node a minute later, one request a minute while the model is still down. Either way they go on late. A model that is down is not asked by every request that reaches it, each waiting out its retries: once a request has ended unreached, requests to that model fail at once, and one a minute is sent, once, to try it. So a worker is not held at a model that does not answer, and the nodes that do not ask it carry on. A run asks each model one short thing as it starts, with the node's `max_tokens`, `temperature` and `extra` and no record, so a key the server refuses or a server that is not there is in the log within a second or two and not when the first record needs the model; a model that does not answer it is down from then.
 
-A model with `fallback: <model id>` has that model asked what it declines: a request whose reply says the model refused it or the provider filtered it (`stop_reason: refusal`, `finish_reason: content_filter`) is sent once more as it was, to that id on the same server with the same key, and its reply is the reply. This holds for a node's requests and for each turn of a plugin's conversation, a turn at a time, so one review may hold turns from both. The log says each time it happens. With no `fallback`, a declined request is the error on its records, or the turn's:
+A model with `fallback: <model id>` has that model asked what it declines: a request whose reply says the model refused it or the server filtered it (`finish_reason: content_filter`) is sent once more as it was, to that id on the same server with the same key, and its reply is the reply. This holds for a node's requests and for each turn of a plugin's conversation, a turn at a time, so one review may hold turns from both. The log says each time it happens. With no `fallback`, a declined request is the error on its records, or the turn's:
 
 ```yaml
 models:
   reviewer:
-    type: anthropic
-    api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5-5
-    fallback: claude-sonnet-5
+    url: http://localhost:8080/v1
+    model: qwen3.5:122b
+    fallback: glm-4.7-flash
 ```
 
 `encoding: {type: logfmt, keep: [...], sources: {<source>: {principal, time, keep, ids}}}` writes the records as logfmt lines in about half the tokens of JSON, and the text decodes back to the records: a principal's records are grouped, the fields they share written once above their rows, the `keep` fields on every row, a day's timestamps as times of day; `sidecar: true` swaps a source's `ids` for references the model never sees. The judge pack has a row for each pack's sources ([packs/judge/ingest.yaml](/packs/judge/ingest.yaml)).
 
-A plugin can hold a conversation with a node instead, with `model.chat`: it sends what has been said so far and the tools the model may call, runs the calls the model asks for, and sends their results with the next turn, until the model answers. The node gives `prompt_file` as the system prompt, `max_tokens` (here a turn's) and `extra`, and its model the credentials, `timeout_ms`, `retries` and `concurrency`; the plugin's `inference` names the nodes it may call, and a node named there needs no inputs:
+A plugin can hold a conversation with a node instead, with `model.chat`: it sends what has been said so far and the tools the model may call, runs the calls the model asks for, and sends their results with the next turn, until the model answers. The node gives `prompt_file` as the system prompt, `max_tokens` (here a turn's) and `extra`, and its model the server, `timeout_ms`, `retries` and `concurrency`; the plugin's `inference` names the nodes it may call, and a node named there needs no inputs:
 
 ```yaml
 models:
-  sonnet:
-    type: bedrock
-    model: us.anthropic.claude-sonnet-5
+  glm:
+    url: http://localhost:8080/v1
+    model: mlx-community/GLM-4.7-Flash-4bit
 inference:
   investigator:
-    model: sonnet
+    model: glm
     prompt_file: investigate.md
     max_tokens: 8000
 plugins:
@@ -320,9 +317,9 @@ loop {
 }
 ```
 
-The request and the reply are JSON, described with the call in [assets/wit/processor.wit](/assets/wit/processor.wit). A turn the model did not finish is the call's error, and the plugin decides what its record says then: no reply, or one with neither text nor a call, after the model's retries, a refusal, a provider's error, a call `max_tokens` cut short. So is a turn a stop kept from the model: in a run, the records of that call are saved and go to the plugin again at the next start, and what it wrote for them this time is left out. And so is any turn while `runtime.disable_remote_calls` is set, as `tangent plugin test` sets it without `--enable-http`. `"cache": true` asks the provider to keep the conversation so far for the next turn; one that cannot at that point answers uncached. On Bedrock that is every turn after a model's first with thinking in it, so what should be kept goes in a `{"role": "system", "text": ...}` message ahead of the others, which is cached with the prompt. [packs/macos/review](/packs/macos/review/src/lib.rs) is such a plugin: it settles an alert by querying the lake.
+The request and the reply are JSON, described with the call in [assets/wit/processor.wit](/assets/wit/processor.wit). A turn the model did not finish is the call's error, and the plugin decides what its record says then: no reply, or one with neither text nor a call, after the model's retries, a refusal, a server's error, a call `max_tokens` cut short. So is a turn a stop kept from the model: in a run, the records of that call are saved and go to the plugin again at the next start, and what it wrote for them this time is left out. And so is any turn while `runtime.disable_remote_calls` is set, as `tangent plugin test` sets it without `--enable-http`. [packs/macos/review](/packs/macos/review/src/lib.rs) is such a plugin: it settles an alert by querying the lake.
 
-Inference nodes run inside the workers, in DAG order with the plugins: a worker hands a model the records that reached the node, waits for the replies, and carries them on, so a batch's records stay in order and nothing else moves while the model thinks. A model's `concurrency` bounds requests in flight to it, every worker's and every node's that names it together (1 for a laptop GPU, 8 or more for a hosted model). It is a bound and sends nothing: a worker has one request out at a time, so a model is asked `concurrency` at once only where as many workers reach it. A grouped plugin whose groups go on to a model has that many workers unless its `workers` says otherwise, so its groups are with the model `concurrency` at a time. A place that comes free goes to a turn of a conversation (`model.chat`) before the request of a node's records, so where a judge and a reviewer share a model the records still to be judged do not keep a review waiting; `timeout_ms` (30 s) frees a slot a hung request would otherwise hold; `retries` (2) tries again, backing off, when a request got no reply at all (nothing in time, a dropped connection, a 429 or a 5xx; a request the provider refuses is not sent again), and when the reply to one record has no answer in it. `temperature` is sent only when set. A signal (SIGINT or SIGTERM) stops `tangent watch` without working off what waits for a model. Nothing more is read, and no new request is sent; the requests already sent are waited for, each within its `timeout_ms` and with no retry. What was still waiting is saved in the state store (namespace `pending`) with the node it was about to enter: an inference node's unsent records, the records of a conversation a plugin could not finish, and the groups still open in front of a grouped plugin. The next start hands each back to its node, and forgets it once it is through. A record saved counts as delivered, so its source is acked, and what its walk already had for a sink is delivered at the stop, once. Saved records are forgotten only when they are through, so a start that is killed before then hands them back again. A second signal, a second or more after the first, ends the requests under way and saves their records too, and a third exits at once. `tangent replay` reads a past it can read again: its first signal ends its calls and nothing is saved, as in a run whose state is `read_only`, where records waiting on a model go to no sink and are not acked. An example for each place a model is served: [inference-local](/examples/inference-local) (a server of your own), [inference-anthropic](/examples/inference-anthropic), [inference-bedrock](/examples/inference-bedrock), [inference-openrouter](/examples/inference-openrouter) and [inference-openai](/examples/inference-openai).
+Inference nodes run inside the workers, in DAG order with the plugins: a worker hands a model the records that reached the node, waits for the replies, and carries them on, so a batch's records stay in order and nothing else moves while the model thinks. A model's `concurrency` bounds requests in flight to it, every worker's and every node's that names it together (1 for a server that answers one request at a time). It is a bound and sends nothing: a worker has one request out at a time, so a model is asked `concurrency` at once only where as many workers reach it. A grouped plugin whose groups go on to a model has that many workers unless its `workers` says otherwise, so its groups are with the model `concurrency` at a time. A place that comes free goes to a turn of a conversation (`model.chat`) before the request of a node's records, so where a judge and a reviewer share a model the records still to be judged do not keep a review waiting; `timeout_ms` (30 s) frees a slot a hung request would otherwise hold; `retries` (2) tries again, backing off, when a request got no reply at all (nothing in time, a dropped connection, a 429 or a 5xx; a request the server refuses is not sent again), and when the reply to one record has no answer in it. `temperature` is sent only when set. A signal (SIGINT or SIGTERM) stops `tangent watch` without working off what waits for a model. Nothing more is read, and no new request is sent; the requests already sent are waited for, each within its `timeout_ms` and with no retry. What was still waiting is saved in the state store (namespace `pending`) with the node it was about to enter: an inference node's unsent records, the records of a conversation a plugin could not finish, and the groups still open in front of a grouped plugin. The next start hands each back to its node, and forgets it once it is through. A record saved counts as delivered, so its source is acked, and what its walk already had for a sink is delivered at the stop, once. Saved records are forgotten only when they are through, so a start that is killed before then hands them back again. A second signal, a second or more after the first, ends the requests under way and saves their records too, and a third exits at once. `tangent replay` reads a past it can read again: its first signal ends its calls and nothing is saved, as in a run whose state is `read_only`, where records waiting on a model go to no sink and are not acked. [examples/inference-local](/examples/inference-local) is an example.
 
 ## Including files
 A config can span several files. `include:` lists files merged into the one that names it, each path relative to that file:
@@ -347,7 +344,7 @@ plugins:
 
 Unknown keys aside, a config without `include:` reads as it always has.
 
-`pack:<name>` in `include:` is a pack built into tangent, the copy this tangent was built with, so an installed tangent needs no checkout: `pack:judge` is packs/judge/ingest.yaml, `pack:judge/hosted` packs/judge/hosted.yaml, `pack:cloudtrail` packs/cloudtrail/ingest.yaml ([packs/README.md](/packs/README.md) lists them). Tangent writes them out in packs/'s layout under `$XDG_CACHE_HOME/tangent/<version>/packs-<digest>`, or `~/.cache/tangent/<version>/packs-<digest>`, the digest of the packs' text, so two builds of one version never share the files; a pack's own paths (`prompt_file: judge.md`) find what they find in the repo, and `tangent config` lists each file it read. A plugin's sources and tests are not built in, so a pack named this way gives its plugins no `path` or `tests`, and `tangent watch` fetches them compiled ([Prebuilt plugins](#prebuilt-plugins)). Nor is anything a pack names outside packs/, such as enrich-ip's tables: a config that includes `pack:enrich-ip`, or `pack:judge`, which includes it, gives `geo`, `asn` and `networks` a `path` of its own, or runs without them.
+`pack:<name>` in `include:` is a pack built into tangent, the copy this tangent was built with, so an installed tangent needs no checkout: `pack:judge` is packs/judge/ingest.yaml, `pack:cloudtrail` packs/cloudtrail/ingest.yaml ([packs/README.md](/packs/README.md) lists them). Tangent writes them out in packs/'s layout under `$XDG_CACHE_HOME/tangent/<version>/packs-<digest>`, or `~/.cache/tangent/<version>/packs-<digest>`, the digest of the packs' text, so two builds of one version never share the files; a pack's own paths (`prompt_file: judge.md`) find what they find in the repo, and `tangent config` lists each file it read. A plugin's sources and tests are not built in, so a pack named this way gives its plugins no `path` or `tests`, and `tangent watch` fetches them compiled ([Prebuilt plugins](#prebuilt-plugins)). Nor is anything a pack names outside packs/, such as enrich-ip's tables: a config that includes `pack:enrich-ip`, or `pack:judge`, which includes it, gives `geo`, `asn` and `networks` a `path` of its own, or runs without them.
 
 `tangent config --config FILE` prints the merged config, every default filled in, after the files it came from. Secret fields (tokens, `api_key`, `webhook_url`, passwords) are left out, so it is for reading, not for running.
 
@@ -442,7 +439,7 @@ tangent watch --config tangent.yaml
 
 `tangent plugin compile` in place of `fetch` builds the packs here, from source, for a pack you are changing: it needs the Rust WASM toolchain, which `../tangent/examples/enrich/setup.sh` (without `data`) installs.
 
-The judge is any OpenAI-compatible model: `JUDGE_URL` (a local model on `:8080` by default), `JUDGE_MODEL` (`glm-4.7-flash`), `JUDGE_API_KEY`; a hosted one includes the judge pack's `hosted.yaml` in place of its `ingest.yaml`. Each pack's README has its source's block and credentials, [packs](/packs/README.md#the-profile) the profile's keys, and [packs/judge](/packs/judge#the-model) the judge's settings.
+The judge is a model on any OpenAI-compatible server: `JUDGE_URL` (`http://localhost:8080/v1` by default), `JUDGE_MODEL` (`glm-4.7-flash`), `JUDGE_API_KEY`. Each pack's README has its source's block and credentials, [packs](/packs/README.md#the-profile) the profile's keys, and [packs/judge](/packs/judge#the-model) the judge's settings.
 
 A `tcp` source can feed several packs: route it to each, and each takes only its own `source` values. A record whose `source` no included pack takes goes no further, and `tangent watch` says so. Your product's own logs have no pack: no two products' are alike, so they want a plugin of your own that fills `_norm` ([Writing a pack](#writing-a-pack) starts from packs/okta; `tangent plugin scaffold` from nothing). The judge's logfmt wants a row for each of its sources in your config, under `inference.judge.encoding.sources`, as [judge's ingest.yaml](/packs/judge/ingest.yaml) has for each pack's, for their times and the fields on every line; behavior-baseline passes their records through unlearned, with no `_baseline`.
 
@@ -472,41 +469,26 @@ gh attestation verify ~/.cache/tangent/0.1.10/plugins/<engine>/<prebuilt>/cloudt
 
 A pack of your own is published the same way: a workflow that builds the component with `cargo component build --release --target wasm32-wasip2`, attests it with `actions/attest-build-provenance` under the file name it will have on the release (the step's `bundle-path` output is the bundle), and uploads both to a release; its users write `prebuilt: { repo: you/packs, release: <tag>, workflow: .github/workflows/release.yml }`.
 
-### Volume and cost
-What a pack costs to run is what its judge's model charges: tangent moves hundreds of MB a second ([Benchmarks](#benchmarks)), and a model is paid by the token. With Claude Haiku 5.5 as the judge ($0.10 a million tokens in, $0.50 out), a day of logs costs about
+### Volume
+What a pack takes to run is what its judge's model can read: tangent moves hundreds of MB a second ([Benchmarks](#benchmarks)), and a model far less. The count of logs matters more than their size. A log reaches the model as a trimmed logfmt line, but each one also carries its `_norm` and `_facts`, a share of the prompt and of `_baseline`, and gets an answer: below 1 KB, that is most of what the model reads and writes for a log.
 
-```
-$15 for each million logs  +  $12 for each GB of them
-```
-
-| logs a day | 250 B each | 500 B | 1 KB | 2 KB |
-|---|---|---|---|---|
-| 100k | $1.80 | $2.10 | $2.70 | $3.90 |
-| 1M | $18 | $21 | $27 | $39 |
-| 10M | $180 | $210 | $270 | $390 |
-
-A month is thirty times as much. The count matters more than the size. A log reaches the model as a trimmed logfmt line, about a token for every 9 bytes it had, but each one also carries its `_norm` and `_facts`, a share of the prompt and of `_baseline`, and gets an answer (about 11 tokens to pass, 150 to flag): below 1 KB, that is most of what a log costs. The rule fits real CloudTrail, GitHub and Google Workspace logs, and overstates Okta's, which trim further. The corpus the packs are evaluated on, synthetic logs of a few hundred bytes that repeat less than real ones, came to $27 a million (921 requests, $0.98).
-
-Two things the count must include:
-
-- People. A request is one actor's logs: up to thirty new ones, and its latest ten already judged again (`_context`), which the model answers too. A busy actor, a service role or an app server, fills one with new logs. A quiet one, a person, goes an hour after its first new log. Count a person as their logs plus ten for each hour they are active.
-- Throughput. At 2–10 s a Haiku 5.5 request, a hosted judge's `concurrency: 16` keeps up with 140k–690k requests a day, 5.5M–28M logs, where the provider's rate limit allows it; raise `models.judge.concurrency` past that.
+The count must include people. A request is one actor's logs: up to thirty new ones, and its latest ten already judged again (`_context`), which the model answers too. A busy actor, a service role or an app server, fills one with new logs. A quiet one, a person, goes an hour after its first new log. Count a person as their logs plus ten for each hour they are active.
 
 #### Per provider
-Rough ranges for a company of 50 people, each active about eight hours a day, priced by the rule above:
+Rough ranges for a company of 50 people, each active about eight hours a day:
 
-| pack | grows with | a log | a day | judged as | Haiku 5.5, a day |
-|---|---|---|---|---|---|
-| [cloudtrail](/packs/cloudtrail) | services, scheduled jobs and deploys, more than people | ~2 KB | 50k–500k events, 0.1–1 GB | the same | $2–20 |
-| [google_workspace](/packs/google_workspace) | people: 100–500 events each, most of them Drive | ~0.5 KB | 5k–25k events, 3–13 MB | 16k–32k logs | $0.35–0.70 |
-| [okta](/packs/okta) | people: 20–100 events each, sign-ins, MFA and app launches | ~2 KB | 1k–5k events, 2–10 MB | 16k logs | $0.60 |
-| [github](/packs/github) | engineers: 20–200 events each, pushes, reviews and Actions runs | ~0.3 KB | 1k–10k events, 0.3–3 MB | 16k logs | $0.30 |
+| pack | grows with | a log | a day | judged as |
+|---|---|---|---|---|
+| [cloudtrail](/packs/cloudtrail) | services, scheduled jobs and deploys, more than people | ~2 KB | 50k–500k events, 0.1–1 GB | the same |
+| [google_workspace](/packs/google_workspace) | people: 100–500 events each, most of them Drive | ~0.5 KB | 5k–25k events, 3–13 MB | 16k–32k logs |
+| [okta](/packs/okta) | people: 20–100 events each, sign-ins, MFA and app launches | ~2 KB | 1k–5k events, 2–10 MB | 16k logs |
+| [github](/packs/github) | engineers: 20–200 events each, pushes, reviews and Actions runs | ~0.3 KB | 1k–10k events, 0.3–3 MB | 16k logs |
 
-A person costs about a cent a day or less in each source that sees them, however little they do. A trail that also logs data events (S3 objects, Lambda invocations) can have ten to a hundred times cloudtrail's events. AWS VPC Flow Logs have no pack: a startup writes 5M–30M flow records a day of about 0.1 KB, $80–500 a day by the rule and more than one judge keeps up with, so a pack for them would roll flows up before the judge.
+A trail that also logs data events (S3 objects, Lambda invocations) can have ten to a hundred times cloudtrail's events. AWS VPC Flow Logs have no pack: a startup writes 5M–30M flow records a day of about 0.1 KB, so a pack for them would roll flows up before the judge.
 
-The examples keep every finished log once in their lake, Parquet files in a directory an hour, about 20 bytes a log on a day of CloudTrail, which deleting old hours trims; the judge's groups wait in memory; `state.sqlite` grows with actors, their active hours, role sessions and sign-ins, and each actor's ten latest records the judge saw, not with logs. A local model, the default, costs only the machine it runs on.
+The examples keep every finished log once in their lake, Parquet files in a directory an hour, about 20 bytes a log on a day of CloudTrail, which deleting old hours trims; the judge's groups wait in memory; `state.sqlite` grows with actors, their active hours, role sessions and sign-ins, and each actor's ten latest records the judge saw, not with logs.
 
-These are estimates. Log sizes are measured on samples (CloudTrail on 20k events, the others on tens to hundreds), tokens with Claude Haiku 4.5's count scaled to 5.5's, and the volumes are typical of startups, not yours: a day of your own logs in the lake says what yours are.
+These are estimates. Log sizes are measured on samples (CloudTrail on 20k events, the others on tens to hundreds), and the volumes are typical of startups, not yours: a day of your own logs in the lake says what yours are.
 
 ### Writing a pack
 1. Copy [packs/okta](/packs/okta), the smallest, to a directory beside it under `packs/`, and rename its package and plugin; a name may not contain `-`. Its `Cargo.toml` finds `normkit` and `factskit` at `../shared/`; a copy kept elsewhere points them at `<checkout>/packs/shared/...`. Its `probe()` takes your `source` values and nothing else: a value belongs to one pack. `process_logs` fills a `normkit::Norm`, trims the record, and hands both to `factskit`, which enriches the address, adds the profile's facts and writes the record ([packs](/packs/README.md#the-record) has the contract).
@@ -517,7 +499,7 @@ These are estimates. Log sizes are measured on samples (CloudTrail on 20k events
 
 ## How well does it work?
 
-The security packs are measured against [tangent-eval](https://github.com/EthanBlackburn/tangent-eval): 66 cases of attacks and look-alikes across cloud, identity, GitHub, supply chain, SaaS and AI-agent logs, Datadog's 35 recorded AWS attack techniques, and, with the macOS pack, a working week of a developer's Mac, each inside months of ordinary traffic. Its README says what the cases are, what has been measured, and how to run it yourself (`make` there, about $1 on Bedrock or free with a local model).
+The security packs are measured against [tangent-eval](https://github.com/EthanBlackburn/tangent-eval): 66 cases of attacks and look-alikes across cloud, identity, GitHub, supply chain, SaaS and AI-agent logs, Datadog's 35 recorded AWS attack techniques, and, with the macOS pack, a working week of a developer's Mac, each inside months of ordinary traffic. Its README says what the cases are, what has been measured, and how to run it yourself (`make JUDGE=local` there, with a local model).
 
 ## Benchmarks
 Benchmarks show end-to-end throughput with simple log transformation plugins implemented in [Rust](/examples/rust/src/lib.rs), [Go](/examples/golang/main.go), and [Python](/examples/python/mapper.py). Each plugin is compiled to WASM and run inside Tangent.
