@@ -118,15 +118,26 @@ pub async fn up(headless: bool) -> Result<()> {
     let config = dir.join("tangent.yaml");
     fetch::missing(&config).await?;
 
+    // The model, where it is not here. At a terminal it is asked for and
+    // waited for. With nobody to ask (the app, whose first run shows the
+    // install as it goes) nothing waits on it: the jobs are registered, and
+    // the watch they start goes on with the install or waits for the one
+    // that is under way.
     let root = local::root()?;
     let missing = local::missing(&root);
+    let mut installing = false;
     if !missing.nothing() {
-        if !crate::init::ask_to_fetch(&missing, &root) {
-            bail!(
-                "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it"
-            );
+        use std::io::IsTerminal as _;
+        if std::io::stdin().is_terminal() {
+            if !crate::init::ask_to_fetch(&missing, &root) {
+                bail!(
+                    "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it"
+                );
+            }
+            local::fetch(&root).await?;
+        } else {
+            installing = true;
         }
-        local::fetch(&root).await?;
     }
     // A file of keys an earlier tangent left in the clear.
     let _ = fs::remove_file(dir.join(LEGACY_ENV_FILE));
@@ -191,6 +202,9 @@ pub async fn up(headless: bool) -> Result<()> {
     // Said only of a watch that has said so itself: one that is slow to
     // start, as a model on this Mac is to load, is starting, and one that
     // has written nothing has not started.
+    if installing {
+        println!("Tangent watches once its model is on this Mac, which its watch sees to: `tangent model status` says how far it is.");
+    }
     match status::read(&dir).map(|snap| snap.state) {
         Some(state) if state == "watching" => println!("Tangent is watching this Mac in the background."),
         Some(_) => println!("Tangent is starting in the background: `tangent status` says when it is watching."),
@@ -480,6 +494,9 @@ pub async fn show_status(as_json: bool) -> Result<()> {
                 "models": models,
                 "ready": unfit.is_none(),
                 "note": unfit,
+                // whether it and its engine are on this Mac, or how far
+                // their install is
+                "install": local::root().ok().map(|root| local::standing(&root)),
             },
             "state": effective_state,
             "alive": alive,
