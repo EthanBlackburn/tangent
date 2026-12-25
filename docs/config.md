@@ -295,4 +295,9 @@ The judge's lines, under `inference:`, and its `batch_bytes` there is `32000`:
       reasoning_effort: none       # no thinking: the reply is the answer
 ```
 
-The reviewer has no lines of its own under `inference:`: take out the ones that were there.
+And the reviewer's, under `inference:` too:
+
+```yaml
+    extra:
+      reasoning_effort: none       # no thinking, as the judge: this model, thinking, returns turns with no query and no report
+```

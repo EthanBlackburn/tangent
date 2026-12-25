@@ -327,7 +327,9 @@ impl Server {
       reasoning_effort: none       # no thinking: the reply is the answer
 "#,
                 reviewer_model: r#""#,
-                reviewer: r#""#,
+                reviewer: r#"    extra:
+      reasoning_effort: none       # no thinking, as the judge: this model, thinking, returns turns with no query and no report
+"#,
                 batch: "32000           # a request past this is split: what the model reads well at once",
             },
         }

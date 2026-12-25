@@ -113,7 +113,9 @@ inference:
   reviewer:
     model: {{reviewer_entry}}
     prompt_file: review.md
-    max_tokens: 8000             # a turn: its thinking, and a query or the report
+    max_tokens: 8000             # a turn: a query or the report
+    extra:
+      reasoning_effort: none     # no thinking, as the judge: this model, thinking, returns turns with no query and no report
 
 sinks:
   # Every record, kept as Parquet, a directory an hour: what the reviewer
