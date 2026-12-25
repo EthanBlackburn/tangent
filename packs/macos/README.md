@@ -475,8 +475,9 @@ What steers an agent or runs later does its work through what it says, and
 the log never holds that: a cloned repository's `.claude/settings.json` is
 a team's permission list or a telemetry redirect, and the events are the
 same. So `read_file` gives the reviewer a file as it is now, with its size
-and when it last changed, when the log gives a reason to read it: an
-interpreter ran it as a script, or the pack keeps it as an agent's settings,
+and when it last changed, when the log gives a reason to read it: it
+was run, as a script or as a program that is no part of macOS (of a program
+the reviewer gets the text found in it), or the pack keeps it as an agent's settings,
 instructions, MCP servers or extensions or as something that runs later (a
 login item, a hook, an rc file, a git config). A file the pack keeps as
 credentials or as an agent's transcripts is never read, whatever the log
