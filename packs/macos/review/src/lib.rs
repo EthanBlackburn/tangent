@@ -408,12 +408,44 @@ impl Took {
     }
 }
 
+/// What a query asked a second time is answered with, in place of its result.
+const ASKED: &str = "You have run this query already, and what it gave is above. Ask a different one, or call `report`.";
+/// What a result is replaced with when the conversation, with it, is more
+/// than the model reads.
+const NO_ROOM: &str = "error: this result is not shown: with it, this review is longer than you can read. Call `report` with what you have.";
+
+/// Whether the model refused the conversation for its length, by the code
+/// OpenAI's API gives and servers that speak it repeat.
+fn too_long(error: &str) -> bool {
+    error.contains("context_length_exceeded")
+}
+
+/// Takes back the results the model was last given, each for [`NO_ROOM`];
+/// false when the conversation does not end in results.
+fn withdraw(messages: &mut [Value]) -> bool {
+    let Some(results) = messages
+        .last_mut()
+        .and_then(|last| last.get_mut("results"))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    for result in results {
+        result["text"] = json!(NO_ROOM);
+        result["error"] = json!(true);
+    }
+    true
+}
+
 /// The model's review of one alert: its report or `{"error"}`, the SQL it
 /// ran, what it took, and its turns in order ([`step`]). `converse` is one turn with the model (the request
 /// and the reply as `model.chat` has them); `run_query` the model's SQL on
 /// the view, the text to show and whether it ran. `read`, a path's text and
 /// whether it was read, is the `read_file` tool, left out when None; a read
-/// counts against `max_queries` as a query does.
+/// counts against `max_queries` as a query does, and so does a query asked
+/// a second time, which is not run. Once they are spent only `report` is
+/// offered; and when the model refuses the conversation for its length, the
+/// results it was last given are withdrawn and it reports on the rest.
 fn review(
     alert: &Value,
     held: &Value,
@@ -426,6 +458,10 @@ fn review(
     let guide = reference(read.is_some());
     let first = first_message(alert, held);
     let tools = tools(read.is_some());
+    let only_report: Vec<&Value> = tools
+        .as_array()
+        .map(|t| t.iter().filter(|t| t["name"] == "report").collect())
+        .unwrap_or_default();
     let mut messages = if alert_with_prompt {
         vec![
             json!({"role": "system", "text": format!("{guide}\n\n{first}")}),
@@ -443,9 +479,23 @@ fn review(
     // queries and reads asked for, which `max_queries` bounds together
     let mut spent = 0;
     let mut nudged = 0;
+    let mut withdrawn = false;
     while (took.calls as usize) < max_queries + 6 {
-        let reply = match converse(&json!({"messages": messages, "tools": tools})) {
+        let request = if spent >= max_queries {
+            json!({"messages": messages, "tools": only_report})
+        } else {
+            json!({"messages": messages, "tools": tools})
+        };
+        let reply = match converse(&request) {
             Ok(reply) => reply,
+            Err(e) if too_long(&e) && !withdrawn && withdraw(&mut messages) => {
+                withdrawn = true;
+                spent = max_queries;
+                if let Some(step) = steps.last_mut() {
+                    step["withdrawn"] = json!(true);
+                }
+                continue;
+            }
             Err(e) => return (json!({"error": e}), ran, took, steps),
         };
         took.calls += 1;
@@ -485,9 +535,14 @@ fn review(
                 (Some("query"), _) => {
                     let sql = given.get("sql").and_then(Value::as_str).unwrap_or("");
                     spent += 1;
-                    ran.push(sql.to_string());
-                    let (mut text, ok) = run_query(sql);
-                    took.failed_queries += u64::from(!ok);
+                    let (mut text, ok) = if ran.iter().any(|asked| asked.trim() == sql.trim()) {
+                        (ASKED.to_string(), false)
+                    } else {
+                        ran.push(sql.to_string());
+                        let (text, ok) = run_query(sql);
+                        took.failed_queries += u64::from(!ok);
+                        (text, ok)
+                    };
                     if spent == max_queries {
                         text.push_str(last);
                     }
@@ -1418,7 +1473,7 @@ mod tests {
     #[test]
     fn queries_past_the_limit_are_not_run() {
         let mut run = 0;
-        let query = || ("query", json!({"sql": "SELECT 1"}));
+        let query = |n: u8| ("query", json!({"sql": format!("SELECT {n}")}));
         let (answer, ran, _, _) = review(
             &alert(),
             &held(),
@@ -1430,12 +1485,123 @@ mod tests {
             },
             None,
             model(vec![
-                vec![query(), query(), query()],
+                vec![query(1), query(2), query(3)],
                 vec![report("benign")],
             ]),
         );
         assert_eq!((run, ran.len()), (2, 2));
         assert_eq!(answer["verdict"], "benign");
+    }
+
+    /// The tools' names in a request.
+    fn offered(request: &Value) -> Vec<&str> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_query_asked_again_is_not_run_again_and_is_one_of_those_allowed() {
+        let mut run = 0;
+        let query = || ("query", json!({"sql": "SELECT 1"}));
+        let (answer, ran, took, steps) = review(
+            &alert(),
+            &held(),
+            3,
+            false,
+            |_| {
+                run += 1;
+                ("error: too much".into(), false)
+            },
+            None,
+            model(vec![
+                vec![query()],
+                vec![query()],
+                vec![query()],
+                vec![report("unresolved")],
+            ]),
+        );
+        assert_eq!((run, ran.len(), took.failed_queries), (1, 1, 1));
+        assert_eq!(steps[1]["calls"][0]["result"], ASKED);
+        assert!(steps[2]["calls"][0]["result"]
+            .as_str()
+            .unwrap()
+            .ends_with("Call `report` with what you have."));
+        assert_eq!(answer["verdict"], "unresolved");
+    }
+
+    #[test]
+    fn once_the_queries_are_spent_only_report_is_offered() {
+        let mut turns = model(vec![
+            vec![("query", json!({"sql": "SELECT 1"}))],
+            vec![report("benign")],
+        ]);
+        let mut seen = Vec::new();
+        let (answer, _, _, _) = review(
+            &alert(),
+            &held(),
+            1,
+            false,
+            |_| ("ok".into(), true),
+            None,
+            |request| {
+                seen.push(offered(request).join(","));
+                turns(request)
+            },
+        );
+        assert_eq!(seen, ["query,report", "report"]);
+        assert_eq!(answer["verdict"], "benign");
+    }
+
+    #[test]
+    fn results_the_model_has_no_room_for_are_withdrawn_and_it_reports() {
+        let long = r#"status 400 Bad Request: {"error":{"message":"prompt is too long","code":"context_length_exceeded"}}"#;
+        let mut turns = model(vec![
+            vec![("query", json!({"sql": "SELECT 1"}))],
+            vec![report("unresolved")],
+        ]);
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut n = 0;
+        let (answer, ran, took, steps) = review(
+            &alert(),
+            &held(),
+            20,
+            false,
+            |_| ("a long result".into(), true),
+            None,
+            |request| {
+                n += 1;
+                let last = request["messages"].as_array().unwrap().last().unwrap();
+                seen.push((
+                    offered(request).join(","),
+                    last["results"][0]["text"].as_str().unwrap_or("").to_string(),
+                ));
+                if n == 2 {
+                    return Err(long.to_string());
+                }
+                turns(request)
+            },
+        );
+        assert_eq!(seen[1], ("query,report".to_string(), "a long result".to_string()));
+        assert_eq!(seen[2], ("report".to_string(), NO_ROOM.to_string()));
+        assert_eq!(answer["verdict"], "unresolved");
+        assert_eq!((ran.len(), took.calls), (1, 2));
+        assert_eq!(steps[0]["withdrawn"], true);
+        // an alert that is itself too long has nothing to withdraw, and a
+        // second refusal is the error
+        let (answer, _, _, _) = review(
+            &alert(),
+            &held(),
+            20,
+            false,
+            |_| unreachable!(),
+            None,
+            |_| Err(long.to_string()),
+        );
+        assert_eq!(answer["error"], long);
     }
 
     #[test]

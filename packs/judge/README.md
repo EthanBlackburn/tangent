@@ -242,6 +242,12 @@ time (the reviewer's `concurrency`), a turn given two minutes and three tries. A
 still waiting when the input ends are reviewed before the lake has their
 last records: the model is told so, and `reviewed` says `early: true`.
 
+A query the model has already asked is not run again: it is told the answer
+is above, and the query is one of its twenty all the same. Once the twenty
+are spent the model is offered `report` alone. When the model refuses the
+conversation for its length (`context_length_exceeded`), the results it was
+last given are withdrawn and it reports on what it had read before them.
+
 A review that fails is an `error` in `review`, and the alerts stand: the
 model's content filter stopped it, it gave no report within its twenty
 queries, no alert had a time in UTC to end the table at, or the lake could
