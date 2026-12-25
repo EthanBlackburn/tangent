@@ -678,7 +678,7 @@ fn permitted(
     }
     // `/tmp/tool`: started itself, and no part of macOS
     let ran = match rows(&format!(
-        "SELECT DISTINCT program FROM records WHERE event = 'exec' AND platform IS NOT TRUE AND strpos(program, {}) > 0",
+        "SELECT DISTINCT program, platform FROM records WHERE event = 'exec' AND strpos(program, {}) > 0",
         literal(base)
     )) {
         Ok(ran) => ran,
@@ -687,6 +687,15 @@ fn permitted(
     for row in ran {
         let program = row.get("program").and_then(Value::as_str).unwrap_or("");
         if spelled.contains(&normal(&whole(program, home))) {
+            if row.get("platform") == Some(&Value::Bool(true)) {
+                // said as it is: "no record of it run" of a program that
+                // ran is what a model takes for the file never having run
+                return (
+                    false,
+                    "the log shows this file was run; it is a part of macOS, and a program that is part of macOS is not read"
+                        .into(),
+                );
+            }
             return (true, String::new());
         }
     }
@@ -1738,11 +1747,14 @@ mod tests {
                 if sql.contains("count(*) AS n") {
                     Ok(vec![json!({"n": events})])
                 } else if sql.contains("strpos(program, '") {
-                    assert!(sql.contains("platform IS NOT TRUE"), "{sql}");
+                    assert!(sql.contains("SELECT DISTINCT program, platform"), "{sql}");
                     Ok(scripts
                         .iter()
                         .filter_map(|s| s.strip_prefix("program "))
-                        .map(|p| json!({"program": p}))
+                        .map(|p| match p.strip_prefix("of macOS ") {
+                            Some(p) => json!({"program": p, "platform": true}),
+                            None => json!({"program": p}),
+                        })
                         .collect())
                 } else {
                     assert!(sql.contains("strpos(script, '"), "{sql}");
@@ -1788,6 +1800,9 @@ mod tests {
         assert!(permitted("/tmp/tool", home, &mut log(0, &["program /private/tmp/tool"])).0);
         assert!(permitted("/Users/dev/bin/tool", home, &mut log(0, &["program ~/bin/tool"])).0);
         assert!(!permitted("/tmp/tool", home, &mut log(0, &["program /opt/tool"])).0);
+        // a part of macOS that ran is refused as that, not as never run
+        let (ok, why) = permitted("/bin/zsh", home, &mut log(0, &["program of macOS /bin/zsh"]));
+        assert!(!ok && why.starts_with("the log shows this file was run"), "{why}");
         // a name with a quote in it is a string in the SQL, and a lake that cannot be asked gives no leave
         permitted(path, home, &mut |sql| {
             assert!(sql.ends_with("strpos(script, 'it''s.sh') > 0") || sql.ends_with("strpos(program, 'it''s.sh') > 0"), "{sql}");
