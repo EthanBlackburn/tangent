@@ -2,8 +2,8 @@
 //
 // Designed as a quiet native instrument — frameless unified titlebar over a
 // translucent vibrancy sidebar, crisp editorial reading canvas for flagged
-// activity, and a clean grouped settings list for models and macOS Keychain
-// API keys. Zero third-party dependencies; targets macOS 13.0+.
+// activity, and the health of the watch. Zero third-party dependencies;
+// targets macOS 13.0+.
 
 import AppKit
 import Combine
@@ -11,28 +11,6 @@ import Foundation
 import SwiftUI
 
 // MARK: data models
-
-struct ProviderEnvVar: Identifiable, Hashable {
-    var id: String { name }
-    let name: String
-    let description: String
-    let required: Bool
-    let secret: Bool
-    let isSet: Bool
-    let value: String?
-
-    static func parse(_ dict: [String: Any]) -> ProviderEnvVar? {
-        guard let name = dict["name"] as? String, !name.isEmpty else { return nil }
-        return ProviderEnvVar(
-            name: name,
-            description: dict["description"] as? String ?? "",
-            required: dict["required"] as? Bool ?? true,
-            secret: dict["secret"] as? Bool ?? true,
-            isSet: dict["set"] as? Bool ?? false,
-            value: dict["value"] as? String
-        )
-    }
-}
 
 /// How long an alert may wait before its review is taken for lost: longer
 /// than the slowest review, with the queue ahead of it.
@@ -224,7 +202,6 @@ struct FlaggedEntry: Identifiable, Equatable {
 enum AppTab: String, CaseIterable {
     case mac = "This Mac"
     case activity = "Activity"
-    case models = "Models & Keys"
     case health = "Health"
 }
 
@@ -420,48 +397,6 @@ private struct TangentMark: View {
             ctx.fill(bottom, with: .foreground)
         }
         .frame(width: size, height: size)
-    }
-}
-
-// MARK: non-secret service.json persistence (matches crates/cli/src/service.rs)
-
-enum ServiceConfigStore {
-    static func servicePath(in dir: String) -> String {
-        (dir as NSString).appendingPathComponent("service.json")
-    }
-
-    /// Whether somebody has been chosen to judge, as `tangent up` leaves
-    /// it: a provider's name, or null for the model on this Mac.
-    static func hasChoice(in dir: String) -> Bool {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: servicePath(in: dir))),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        else { return false }
-        return root["provider"] != nil
-    }
-
-    static func updateNonSecret(key: String, value: String, in dir: String) throws {
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let path = servicePath(in: dir)
-        var root: [String: Any] = [:]
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-           let existing = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            root = existing
-        }
-        var env = root["env"] as? [String: String] ?? [:]
-        let clean = value
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: "\n", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        if clean.isEmpty {
-            env.removeValue(forKey: key)
-        } else {
-            env[key] = clean
-        }
-        root["env"] = env
-        let out = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-        var finalData = out
-        finalData.append(0x0A)
-        try finalData.write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 }
 
@@ -714,7 +649,8 @@ final class TangentStore: ObservableObject {
     let tangentBin: String
 
     @Published var status: WatchStatus?
-    @Published var choices: [ModelChoice] = []
+    /// The model that judges this Mac, and whether this Mac can run it.
+    @Published var model: LocalModel?
     @Published var answered: [String: String] = [:]
     /// The errored entries a person has opened: an error has nothing to
     /// answer, and is done with once it has been read. Kept between runs.
@@ -756,7 +692,6 @@ final class TangentStore: ObservableObject {
     /// flags it, when its entry is chosen as any other is, or until
     /// something else is chosen.
     @Published private(set) var followsDrill = false
-    @Published var keySheetChoice: ModelChoice?
 
     var onRunCLI: (([String], String) -> Void)?
     var onOpenFDA: (() -> Void)?
@@ -776,10 +711,9 @@ final class TangentStore: ObservableObject {
     }
 
     var isAlive: Bool { status?.isAlive ?? false }
-    /// Tangent is installed and nobody has been picked to judge: `tangent
-    /// up` named none, on a Mac where the model here is not started
-    /// unasked. Nothing is watched until one is picked, here.
-    var needsModel: Bool { !isAlive && !choices.isEmpty && !choices.contains { $0.current } }
+    /// Tangent is installed and has never been started on this Mac: no
+    /// watch has left its status here. Nothing is watched until it is.
+    var neverStarted: Bool { !isAlive && status == nil }
     var needsFda: Bool { status?.needsFda ?? false }
     /// Tangent's jobs are registered and macOS has not been told they may
     /// run: its switch under Login Items is off. Nothing starts until it is on.
@@ -797,28 +731,19 @@ final class TangentStore: ObservableObject {
     /// when it was paused, which has nothing left to do but resume.
     var setupStep: SetupStep? {
         guard !isAlive else { return nil }
-        if needsModel { return .model }
+        if neverStarted { return .start }
         if needsApproval { return .approval }
         if needsFda { return .access }
         return nil
     }
-    /// What is wrong with a running watch's models apart from their
-    /// credentials: the judge's is down, or is not keeping up.
+    /// What is wrong with a running watch's model: it is down, or is not
+    /// keeping up.
     var modelsTrouble: (short: String, why: String)? { isAlive ? status?.modelsTrouble : nil }
     /// What is wrong with a running watch's sensor while it is connected:
     /// the kernel is dropping events.
     var sensorTrouble: (short: String, why: String)? { isAlive ? status?.sensorTrouble : nil }
     /// What the status beside the name says of the two: the models' first.
     var trouble: (short: String, why: String)? { modelsTrouble ?? sensorTrouble }
-    var authError: String? {
-        guard isAlive, let err = status?.authError, !err.isEmpty else { return nil }
-        return err
-    }
-
-    var currentChoice: ModelChoice? {
-        choices.first(where: { $0.current })
-    }
-
     var unreviewedAlertCount: Int {
         events.filter {
             $0.kind.isAlert && $0.drill.isEmpty && answered[$0.feedbackKey] == nil && !seenErrors.contains($0.id)
@@ -1015,47 +940,6 @@ final class TangentStore: ObservableObject {
         onReloadRequested?()
     }
 
-    func saveKeyAndActivate(choice: ModelChoice, values: [String: String], activate: Bool) {
-        do {
-            for envVar in choice.envVars {
-                guard let raw = values[envVar.name] else { continue }
-                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if envVar.secret {
-                    if !trimmed.isEmpty {
-                        try KeychainStore.set(account: envVar.name, value: trimmed)
-                    }
-                } else {
-                    try ServiceConfigStore.updateNonSecret(key: envVar.name, value: trimmed, in: watchDir)
-                }
-            }
-            lastErrorMessage = nil
-            keySheetChoice = nil
-            if activate {
-                onRunCLI?(choice.args, "Switching to \(choice.name)…")
-            } else {
-                onReloadRequested?()
-            }
-        } catch {
-            lastErrorMessage = "Could not save credentials: \(error.localizedDescription)"
-        }
-    }
-
-    func clearKeys(for choice: ModelChoice) {
-        do {
-            for envVar in choice.envVars {
-                if envVar.secret {
-                    try KeychainStore.clear(account: envVar.name)
-                } else {
-                    try ServiceConfigStore.updateNonSecret(key: envVar.name, value: "", in: watchDir)
-                }
-            }
-            lastErrorMessage = nil
-            keySheetChoice = nil
-            onReloadRequested?()
-        } catch {
-            lastErrorMessage = "Could not clear credentials: \(error.localizedDescription)"
-        }
-    }
 }
 
 // MARK: Root Shell (Frameless Unified Titlebar + Vibrancy Sidebar + Calm Reading Canvas)
@@ -1090,9 +974,6 @@ struct TangentAppView: View {
             Color.clear.preference(key: WindowHeight.self, value: room.size.height)
         })
         .onPreferenceChange(WindowHeight.self) { height = $0 }
-        .sheet(item: $store.keySheetChoice) { choice in
-            KeyEditorSheet(store: store, choice: choice)
-        }
         .sheet(isPresented: $drill.shown, onDismiss: { drill.dismiss() }) {
             DrillSheet(store: store, drill: drill, room: height)
         }
@@ -1118,8 +999,6 @@ struct TangentAppView: View {
                             ReportStage(store: store, model: store.report)
                         case .activity:
                             ActivityDetailStage(store: store)
-                        case .models:
-                            ModelsAndKeysStage(store: store)
                         case .health:
                             HealthStage(store: store)
                         }
@@ -1187,24 +1066,13 @@ private struct SidebarColumn: View {
                         }
 
                         SidebarNavButton(
-                            title: "Models & Keys",
-                            symbol: "key.horizontal",
-                            badgeCount: store.authError != nil ? 1 : 0,
-                            badgeColor: Theme.amber,
-                            isSelected: store.selectedTab == .models,
-                            shortcutKey: "3"
-                        ) {
-                            store.selectedTab = .models
-                        }
-
-                        SidebarNavButton(
                             title: "Health",
                             symbol: "heart.text.square",
                             badgeCount: store.trouble != nil || store.needsFda
                                 || (store.isAlive && !sensorConnected()) ? 1 : 0,
                             badgeColor: store.trouble != nil ? Theme.crimson : Theme.amber,
                             isSelected: store.selectedTab == .health,
-                            shortcutKey: "4"
+                            shortcutKey: "3"
                         ) {
                             store.selectedTab = .health
                         }
@@ -1233,8 +1101,6 @@ private struct SidebarColumn: View {
                     Button {
                         if store.isAlive {
                             store.onRunCLI?(["down"], "Pausing…")
-                        } else if store.setupStep == .model {
-                            store.selectedTab = .models
                         } else if store.setupStep == .access {
                             store.onOpenFDA?()
                         } else {
@@ -1292,7 +1158,7 @@ private struct SidebarColumn: View {
     private var liveStatusPill: some View {
         HStack(spacing: 6) {
             ZStack {
-                if store.isAlive && !store.needsFda && store.authError == nil && store.trouble == nil {
+                if store.isAlive && !store.needsFda && store.trouble == nil {
                     Circle()
                         .fill(statusColor.opacity(pulse ? 0.12 : 0.30))
                         .frame(width: pulse ? 14 : 10, height: pulse ? 14 : 10)
@@ -1316,10 +1182,10 @@ private struct SidebarColumn: View {
 
     private var statusColor: Color {
         if store.busyAction != nil { return Theme.amber }
-        if store.needsApproval || store.needsFda || store.authError != nil { return Theme.amber }
+        if store.needsApproval || store.needsFda { return Theme.amber }
         if store.trouble != nil { return Theme.crimson }
         if store.isAlive { return Theme.emerald }
-        if store.needsModel { return Theme.amber }
+        if store.neverStarted { return Theme.amber }
         return Theme.inkTertiary
     }
 
@@ -1327,12 +1193,11 @@ private struct SidebarColumn: View {
         if let busy = store.busyAction { return busy }
         if store.needsApproval { return "Needs approval" }
         if store.needsFda { return "Needs access" }
-        if let err = store.authError { return AuthProblem(err).short }
         if let trouble = store.trouble { return trouble.short }
         if store.isAlive {
             return store.status?.state == "starting" ? "Starting" : "Watching"
         }
-        if store.needsModel { return "Needs setup" }
+        if store.neverStarted { return "Not started" }
         return "Paused"
     }
 }
@@ -1450,8 +1315,7 @@ private struct ActivitySidebarList: View {
                     SidebarActivityRow(
                         entry: entry,
                         isSelected: store.selectedUnderway == nil && store.selectedJudged == nil && store.selectedEvent?.id == entry.id,
-                        answer: store.answered[entry.feedbackKey],
-                        blocked: store.authError != nil
+                        answer: store.answered[entry.feedbackKey]
                     )
                     .onTapGesture { store.open(entry) }
                     .clickable()
@@ -1561,53 +1425,10 @@ private struct UnderwayRow: View {
     }
 }
 
-/// What a provider's refusal is, in the few words there is room for. Not
-/// every one is a key's: an account that is not sold a model, and an AWS
-/// sign-in that has run out, are refused the same way, and a new key mends
-/// neither.
-struct AuthProblem {
-    /// Two words, for the status pill and a row's badge.
-    let short: String
-    /// The banner's title.
-    let title: String
-    /// Whether saving a key again could mend it.
-    let aKeyMendsIt: Bool
-
-    init(_ error: String) {
-        let e = error.lowercased()
-        if e.contains("sign-in has expired") || e.contains("sso") || e.contains("token has expired") {
-            short = "Sign-in expired"
-            title = "Your AWS sign-in has expired"
-            aKeyMendsIt = false
-        } else if e.contains("being verified") {
-            // a new AWS account, which AWS serves nothing until it has
-            // looked at: it ends by itself, and the watch asks again
-            short = "Account pending"
-            title = "AWS is still verifying your account"
-            aKeyMendsIt = false
-        } else if e.contains("payment_instrument") || e.contains("model access is denied")
-            || e.contains("insufficient_quota") || e.contains("credit balance")
-            || e.contains("not available for this account")
-        {
-            // the last is Bedrock's, for an account AWS does not serve the
-            // model whatever its keys: a new one, often
-            short = "Model blocked"
-            title = "Your account is not served this model"
-            aKeyMendsIt = false
-        } else {
-            short = "Key rejected"
-            title = "API key rejected or expired"
-            aKeyMendsIt = true
-        }
-    }
-}
-
 private struct SidebarActivityRow: View {
     let entry: FlaggedEntry
     let isSelected: Bool
     let answer: String?
-    /// Whether the models are refused: a review that waits is not under way.
-    let blocked: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -1639,12 +1460,6 @@ private struct SidebarActivityRow: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(Theme.inkTertiary)
                         .padding(.top, 1)
-                } else if entry.kind == .reviewing, blocked {
-                    // its section says it is in review; this, that it is not
-                    Text("Waiting: the model is refused")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(Theme.amber)
-                        .padding(.top, 1)
                 }
             }
         }
@@ -1662,11 +1477,6 @@ private struct SidebarActivityRow: View {
 func counted(_ n: Double) -> String {
     if n < 1000 { return String(Int(n.rounded())) }
     return n < 1e6 ? String(format: "%.1fk", n / 1e3) : String(format: "%.1fM", n / 1e6)
-}
-
-/// USD as it is read: cents when there are some, else to four places.
-func dollars(_ usd: Double) -> String {
-    String(format: usd >= 0.1 ? "$%.2f" : "$%.4f", usd)
 }
 
 /// Seconds as they are read: `3.2s`, `48s`, `1m 25s`.
@@ -1703,17 +1513,18 @@ private struct ModelsSidebarSummary: View {
                 }
             }
 
-            if let current = store.currentChoice {
+            if let model = store.model {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Active pair")
+                    Text("Model")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(Theme.inkTertiary)
-                    Text(current.name)
+                    Text(model.models)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(Theme.ink)
-                    Text(current.models)
+                    Text(model.ready ? "Runs on this Mac" : (model.note ?? "Cannot run on this Mac"))
                         .font(.system(size: 12))
-                        .foregroundColor(Theme.inkSecondary)
+                        .foregroundColor(model.ready ? Theme.inkSecondary : Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -1778,22 +1589,6 @@ private struct ActionBannerStrip: View {
                     buttonTitle: "Open Settings"
                 ) {
                     store.onOpenFDA?()
-                }
-            }
-
-            if let authErr = store.authError {
-                let problem = AuthProblem(authErr)
-                bannerRow(
-                    icon: problem.aKeyMendsIt ? "key.slash.fill" : "exclamationmark.triangle.fill",
-                    tint: Theme.amber,
-                    title: problem.title,
-                    detail: authErr,
-                    buttonTitle: problem.aKeyMendsIt ? "Update key" : "Models"
-                ) {
-                    store.selectedTab = .models
-                    if problem.aKeyMendsIt, let current = store.currentChoice, !current.envVars.isEmpty {
-                        store.keySheetChoice = current
-                    }
                 }
             }
 
@@ -2393,9 +2188,7 @@ private struct HealthStage: View {
                     if store.needsFda {
                         row("Full Disk Access", "Needed", Theme.amber)
                     }
-                    if let err = store.authError {
-                        health("Models", AuthProblem(err).short)
-                    } else if let trouble = store.modelsTrouble {
+                    if let trouble = store.modelsTrouble {
                         health("Models", trouble.why, Theme.crimson)
                     } else if alive {
                         health("Models", nil)
@@ -2434,16 +2227,13 @@ private struct HealthStage: View {
                         let u = s.usage
                         let left = u["measuring_seconds_left"]
                         let waiting = left.map { "Measuring, ready in about \(max(1, Int(($0 / 60).rounded(.up)))) min" }
-                        let none = waiting ?? "No listed price for this model"
                         group(left == nil
-                            ? String(format: "Tokens and cost · from the last %.1f h measured", u["measured_hours"] ?? 0)
-                            : "Tokens and cost") {
+                            ? String(format: "Tokens · from the last %.1f h measured", u["measured_hours"] ?? 0)
+                            : "Tokens") {
                             row("Output speed", ["judge", "reviewer"].compactMap { node in
                                 u["speed.\(node)"].map { "\(node) \(Int($0.rounded())) tok/s" }
                             }.joined(separator: "  ·  "))
                             row("Tokens per activity", u["tokens_per_activity"].map(counted) ?? (waiting ?? "–"))
-                            row("Cost per activity", u["cost_per_activity"].map(dollars) ?? none)
-                            row("Cost per day", u["cost_per_day"].map(dollars) ?? none)
                         }
                         group("Activity") {
                             row("Per second", u["activities_per_second"].map { String(format: "%.2f", $0) } ?? (waiting ?? "–"))
@@ -2531,418 +2321,13 @@ private struct HealthStage: View {
     }
 }
 
-// MARK: Tab 2 Stage — Clean Grouped Models & Keychain Settings
-
-private struct ModelsAndKeysStage: View {
-    @ObservedObject var store: TangentStore
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Models & Keys")
-                        .font(.system(size: 22, weight: .semibold))
-                        .tracking(-0.35)
-                        .foregroundColor(Theme.ink)
-                    Text("Choose which model pair judges this Mac. API keys live in your macOS Login Keychain and never touch plaintext files, plists, or logs.")
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.inkSecondary)
-                        .lineSpacing(3.5)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if store.needsModel {
-                    HStack(alignment: .firstTextBaseline, spacing: 9) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundColor(Theme.amber)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Needs configuration")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.ink)
-                            Text("Choose a model below")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Theme.inkSecondary)
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.amber.opacity(0.10))
-                    .cornerRadius(9)
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.amber.opacity(0.35), lineWidth: 1))
-                }
-
-                // Single clean grouped list container (Linear / Raycast settings feel)
-                VStack(spacing: 0) {
-                    ForEach(Array(store.choices.enumerated()), id: \.element.id) { idx, choice in
-                        ProviderSettingsRow(store: store, choice: choice)
-                        if idx < store.choices.count - 1 {
-                            Rectangle()
-                                .fill(Theme.hairline)
-                                .frame(height: 1)
-                                .padding(.leading, 16)
-                        }
-                    }
-                }
-                .background(Theme.surface)
-                .cornerRadius(11)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11)
-                        .stroke(Theme.hairline, lineWidth: 1)
-                )
-
-                // Quiet Keychain footnote
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(Theme.inkTertiary)
-                    Text("Stored in your macOS Login Keychain. Only Tangent reads or writes them.")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Theme.inkTertiary)
-                        .lineSpacing(2)
-                }
-            }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 36)
-            .padding(.top, 36)
-            .padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct ProviderSettingsRow: View {
-    @ObservedObject var store: TangentStore
-    let choice: ModelChoice
-    @State private var hovered = false
-    /// Whether this row has put the hand pointer up, to take it down once.
-    @State private var pointing = false
-
-    /// A choice that cannot run on this Mac and has nothing to set that
-    /// would let it (Inkling without the memory): shown, and greyed out.
-    private var unavailable: Bool {
-        !choice.current && !choice.ready && choice.envVars.isEmpty
-    }
-
-    var body: some View {
-        HStack(spacing: 14) {
-            // Selection indicator dot
-            ZStack {
-                Circle()
-                    .stroke(choice.current ? Theme.emerald : Theme.hairlineStrong, lineWidth: 1.5)
-                    .frame(width: 16, height: 16)
-                if choice.current {
-                    Circle()
-                        .fill(Theme.emerald)
-                        .frame(width: 8, height: 8)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(choice.name)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(Theme.ink)
-                        .fixedSize()
-                    Text(choice.models)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Theme.inkSecondary)
-                        .lineLimit(1)
-                }
-
-                statusLine
-            }
-            // before the gap, which would take half of what is left
-            .layoutPriority(1)
-
-            Spacer(minLength: 12)
-
-            HStack(spacing: 8) {
-                if choice.current {
-                    if !choice.envVars.isEmpty {
-                        let isProfileOnly = choice.envVars.allSatisfy { !$0.secret }
-                        if let err = store.authError, !AuthProblem(err).aKeyMendsIt {
-                            // no key mends it: it is said, and nothing is offered
-                            Text(AuthProblem(err).short)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(Theme.amber)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Theme.amber.opacity(0.14))
-                                .clipShape(Capsule())
-                        } else if store.authError != nil {
-                            Button("Fix key") {
-                                store.keySheetChoice = choice
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .clickable()
-                            .tint(Theme.amber)
-                            .controlSize(.small)
-                        } else {
-                            quietRowButton(isProfileOnly ? "Profile" : "Update key") {
-                                store.keySheetChoice = choice
-                            }
-                        }
-                    }
-                } else if choice.ready {
-                    if !choice.envVars.isEmpty {
-                        let isProfileOnly = choice.envVars.allSatisfy { !$0.secret }
-                        quietRowButton(isProfileOnly ? "Profile" : "Update key") {
-                            store.keySheetChoice = choice
-                        }
-                    }
-                } else if !choice.envVars.isEmpty {
-                    quietRowButton("Add key", emphasized: true) {
-                        store.keySheetChoice = choice
-                    }
-                }
-            }
-            // never narrowed: the models' names give way first
-            .fixedSize()
-            .layoutPriority(2)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .opacity(unavailable ? 0.4 : 1)
-        .background(
-            choice.current
-                ? Theme.selection
-                : (hovered && !unavailable ? Theme.selection.opacity(0.45) : Color.clear)
-        )
-        // The row is the choice: clicking one that can start starts it,
-        // and one that waits for a key asks for the key. The pointer is a
-        // hand over a row a click does something to.
-        .onHover { inside in
-            hovered = inside
-            let point = inside && selectable
-            if point != pointing {
-                pointing = point
-                if point { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
-        }
-        .onDisappear {
-            if pointing {
-                pointing = false
-                NSCursor.pop()
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { select() }
-        .accessibilityAddTraits(.isButton)
-    }
-
-    /// Whether a click on the row does something: it is not the one in
-    /// use, and it can start or has a key to ask for.
-    private var selectable: Bool {
-        store.busyAction == nil && !choice.current && (choice.ready || !choice.envVars.isEmpty)
-    }
-
-    private func select() {
-        guard selectable else { return }
-        if choice.ready {
-            store.onRunCLI?(choice.args, "Switching…")
-        } else if !choice.envVars.isEmpty {
-            store.keySheetChoice = choice
-        }
-    }
-
-    private func quietRowButton(_ title: String, emphasized: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(emphasized ? Theme.ink : Theme.inkSecondary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(emphasized ? Theme.canvas : Color.clear)
-                .cornerRadius(6)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(emphasized ? Theme.hairlineStrong : Theme.hairline, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .clickable()
-        .disabled(store.busyAction != nil)
-    }
-
-    @ViewBuilder
-    private var statusLine: some View {
-        if choice.provider == "local" {
-            // only what stands in its way: too little memory to run it,
-            // or to run it well
-            if let note = choice.note {
-                Text(note)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkTertiary)
-            }
-        } else if let envVar = choice.envVars.first(where: { $0.secret }), envVar.isSet {
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(Theme.emerald)
-                Text("\(envVar.name) saved in Keychain")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Theme.inkSecondary)
-            }
-        }
-    }
-}
-
-// MARK: Key / Profile Editor Sheet
-
-private struct KeyEditorSheet: View {
-    @ObservedObject var store: TangentStore
-    let choice: ModelChoice
-    @State private var draftValues: [String: String] = [:]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(choice.provider == "bedrock" ? "Bedrock profile" : "\(choice.name) API key")
-                    .font(.system(size: 17, weight: .semibold))
-                    .tracking(-0.2)
-                    .foregroundColor(Theme.ink)
-                Text(choice.models)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Theme.inkSecondary)
-            }
-
-            ForEach(choice.envVars) { envVar in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(envVar.name)
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundColor(Theme.ink)
-                        Spacer()
-                        if envVar.isSet && envVar.secret {
-                            Text("Saved in Keychain")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundColor(Theme.emerald)
-                        }
-                    }
-
-                    Group {
-                        if envVar.secret {
-                            SecureField(
-                                envVar.isSet ? "Paste a new key to replace existing…" : "Paste \(envVar.name)…",
-                                text: binding(for: envVar.name)
-                            )
-                        } else {
-                            TextField(
-                                envVar.value ?? "default",
-                                text: binding(for: envVar.name)
-                            )
-                        }
-                    }
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, design: .monospaced))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Theme.surface)
-                    .cornerRadius(7)
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.hairlineStrong, lineWidth: 1))
-
-                    if !envVar.description.isEmpty {
-                        Text(envVar.description)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(Theme.inkTertiary)
-                    }
-                }
-            }
-
-            Text(
-                choice.provider == "bedrock"
-                    ? "If your AWS SSO session expires, run `aws sso login` in a terminal — Tangent picks up the refreshed token automatically."
-                    : "Stored securely in your macOS Login Keychain. Tangent restarts with the new key immediately."
-            )
-            .font(.system(size: 11.5))
-            .foregroundColor(Theme.inkSecondary)
-            .lineSpacing(2.5)
-
-            Rectangle().fill(Theme.hairline).frame(height: 1)
-
-            HStack(spacing: 10) {
-                if choice.envVars.contains(where: { $0.isSet }) {
-                    Button("Remove saved key") {
-                        store.clearKeys(for: choice)
-                    }
-                    .buttonStyle(.plain)
-                    .clickable()
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(Theme.crimson)
-                }
-
-                Spacer()
-
-                Button("Cancel") {
-                    store.keySheetChoice = nil
-                }
-                .keyboardShortcut(.cancelAction)
-                .buttonStyle(.bordered)
-                .clickable()
-
-                Button {
-                    store.saveKeyAndActivate(choice: choice, values: draftValues, activate: true)
-                } label: {
-                    Text(choice.current ? "Save & restart" : "Save & use \(choice.name)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Theme.primaryBtnFg)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(canSave ? Theme.primaryBtnBg : Theme.primaryBtnBg.opacity(0.35))
-                        .cornerRadius(7)
-                }
-                .buttonStyle(.plain)
-                .clickable()
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSave)
-            }
-        }
-        .padding(24)
-        .frame(width: 460)
-        .background(Theme.canvas)
-        .onAppear {
-            for v in choice.envVars {
-                if !v.secret, let val = v.value {
-                    draftValues[v.name] = val
-                }
-            }
-        }
-    }
-
-    private func binding(for name: String) -> Binding<String> {
-        Binding(
-            get: { draftValues[name] ?? "" },
-            set: { draftValues[name] = $0 }
-        )
-    }
-
-    private var canSave: Bool {
-        var enteredAnySecret = false
-        var changedNonSecret = false
-        for v in choice.envVars {
-            let entered = (draftValues[v.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if v.required && entered.isEmpty && !v.isSet { return false }
-            if v.secret && !entered.isEmpty { enteredAnySecret = true }
-            if !v.secret && entered != (v.value ?? "") { changedNonSecret = true }
-        }
-        if choice.current {
-            return enteredAnySecret || changedNonSecret
-        }
-        return true
-    }
-}
-
 // MARK: what is still to do
 
 /// A step between installing Tangent and its first watch, and what the
 /// window says of a Mac that is at it.
 enum SetupStep {
-    /// Nobody is chosen to judge.
-    case model
+    /// Tangent has never been started on this Mac.
+    case start
     /// Tangent's switch under Login Items is off.
     case approval
     /// Tangent has no Full Disk Access.
@@ -2951,7 +2336,7 @@ enum SetupStep {
     /// The step, as the sidebar heads it.
     var title: String {
         switch self {
-        case .model: return "Needs configuration"
+        case .start: return "Not started"
         case .approval: return "Needs approval"
         case .access: return "Needs Full Disk Access"
         }
@@ -2960,7 +2345,7 @@ enum SetupStep {
     /// Where it is done.
     var detail: String {
         switch self {
-        case .model: return "Choose a model in Models & Keys"
+        case .start: return "Set Up starts watching this Mac"
         case .approval: return "Turn Tangent on in Login Items"
         case .access: return "Grant it in System Settings"
         }
@@ -2969,7 +2354,7 @@ enum SetupStep {
     /// What Tangent waits for, to end "Tangent starts watching once".
     var awaited: String {
         switch self {
-        case .model: return "a model is chosen in Models & Keys"
+        case .start: return "it is set up"
         case .approval: return "it is turned on in System Settings, under Login Items"
         case .access: return "it has Full Disk Access"
         }
@@ -2988,7 +2373,7 @@ final class TangentWindowController: NSWindowController, NSWindowDelegate {
     /// scrolling for its first screenful, on a screen with the room.
     private static let opens = NSSize(width: 1000, height: 860)
     /// The size the first run is shown at: its pages are a few lines each,
-    /// and its tallest, a model with its key asked for, fits in this.
+    /// and its tallest fits in this.
     private static let firstRun = NSSize(width: 920, height: 680)
     private static let least = NSSize(width: 820, height: 540)
 
