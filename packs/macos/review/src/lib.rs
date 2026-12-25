@@ -1035,7 +1035,7 @@ const REVIEWED_TTL_MS: u64 = 7_200_000;
 fn reviewed_key(record: &Value) -> String {
     let at = |p: &str| record.pointer(p).and_then(Value::as_str).unwrap_or("?");
     match record.pointer("/session/job").and_then(Value::as_str) {
-        Some(job) => format!("reviewed:job:{job}"),
+        Some(job) => format!("reviewed:job:{job}:{}", at("/session/entry")),
         None => format!("reviewed:{}:{}", at("/session/id"), at("/session/entry")),
     }
 }
@@ -1157,7 +1157,10 @@ mod tests {
         // a launchd job's mark is its next run's too, whatever pid that has
         let mut run = record.clone();
         run["session"]["job"] = json!("501/com.example.backup");
-        assert_eq!(reviewed_key(&run), "reviewed:job:501/com.example.backup");
+        assert_eq!(
+            reviewed_key(&run),
+            "reviewed:job:501/com.example.backup:/bin/zsh"
+        );
         assert_eq!(
             reviewed_mark(&record).unwrap(),
             json!({"at": "2026-03-02T10:07:00Z", "verdict": "benign"})

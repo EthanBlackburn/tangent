@@ -719,8 +719,9 @@ fn lasting(label: &str) -> bool {
 /// `<uid>/<label>`, the user the job runs as and the label launchd knows it
 /// by. launchd keeps one job loaded under a label for a user at a time, and
 /// the same label under another user is another job. The job is those two
-/// and nothing else: its label loaded again later with another program is
-/// the same job here. A service started for an app has a second argument
+/// here; what is kept of a job's earlier runs is kept under its program as
+/// well (`memory` in sessions/src/lib.rs), so a label loaded again later
+/// with another program is told of as new. A service started for an app has a second argument
 /// (the app's pid) and is no job; nor is anything whose xpcproxy launchd
 /// did not start, or that is not Apple's own.
 ///

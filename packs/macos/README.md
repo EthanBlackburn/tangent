@@ -396,10 +396,12 @@ mark are kept under `session.job` where a record has one, so a run's summary
 carries the judge's account of the runs before it and what a review found of
 them, and a `look` at the job is passed on once an hour, not once a run. A
 `flag` after that hour's `look` is still passed on. Every run is still
-summed up and judged. The job is its label and its user and nothing else:
-the same label loaded again with another program is the same job to this
-memory, and so is its script after someone has changed it, which is what
-the judge reads each run for.
+summed up and judged. The memory is the job's label, its user and its
+program (the run's `session.entry`, which for a job is the program launchd
+started and not `xpcproxy`): a label is its author's to choose, and the same
+label loaded again with another program starts with no memory. The job's
+script after someone has changed it is still the same job to this memory,
+which is what the judge reads each run for.
 
 The judge pack's judge reads them as JSON lines, with `judge.md` as its
 brief and `judge.schema.json` as its answer, which `judge.yaml` names in

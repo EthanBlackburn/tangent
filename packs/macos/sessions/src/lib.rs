@@ -297,13 +297,13 @@ fn latest(mut earlier: Vec<Value>, now: Vec<Value>) -> Vec<Value> {
 /// reviewer found of its last run forgotten. Else the session's own, by its
 /// id and entry point.
 fn memory(rec: &Value) -> String {
+    let entry = s(rec, "/session/entry").unwrap_or("?");
     match s(rec, "/session/job") {
-        Some(job) => format!("job:{job}"),
-        None => format!(
-            "{}:{}",
-            s(rec, "/session/id").unwrap_or("?"),
-            s(rec, "/session/entry").unwrap_or("?")
-        ),
+        // with its program: a label is its author's to choose, and the
+        // same label loaded with another program is not the job that was
+        // judged before
+        Some(job) => format!("job:{job}:{entry}"),
+        None => format!("{}:{entry}", s(rec, "/session/id").unwrap_or("?")),
     }
 }
 
@@ -1245,12 +1245,19 @@ mod tests {
             for r in [&mut proxy, &mut program] {
                 r["session"]["id"] = json!(id);
             }
+            proxy["session"]["entry"] = json!(XPCPROXY);
+            program["session"]["entry"] = json!("bash ~/bin/backup.sh");
             program["session"]["job"] = json!("501/com.example.backup");
             summary(id, &[proxy, program])
         };
         let (first, second) = (run("6389"), run("17444"));
         assert_eq!(first["session"]["job"], "501/com.example.backup");
-        assert_eq!(memory(&first), "job:501/com.example.backup");
+        // its entry point is the job's program, not launchd's xpcproxy
+        assert_eq!(first["session"]["entry"], "bash ~/bin/backup.sh");
+        assert_eq!(
+            memory(&first),
+            "job:501/com.example.backup:bash ~/bin/backup.sh"
+        );
         assert_eq!(memory(&first), memory(&second));
         // every part of a long summary carries it
         assert!(parts(first)

@@ -44,7 +44,7 @@ const TTL_MS: u64 = 7_200_000;
 pub fn key(rec: &Value) -> String {
     let at = |p: &str| rec.pointer(p).and_then(Value::as_str).unwrap_or("?");
     match rec.pointer("/session/job").and_then(Value::as_str) {
-        Some(job) => format!("story:job:{job}"),
+        Some(job) => format!("story:job:{job}:{}", at("/session/entry")),
         None => format!("story:{}:{}", at("/session/id"), at("/session/entry")),
     }
 }
@@ -314,12 +314,19 @@ mod tests {
             run("6389", "2026-03-02T09:00", "look"),
             run("17444", "2026-03-02T09:05", "look"),
         );
-        assert_eq!(key(&first), "story:job:501/com.example.backup");
+        assert_eq!(
+            key(&first),
+            "story:job:501/com.example.backup:bash ~/bin/backup.sh"
+        );
         assert_eq!(key(&first), key(&second));
         // the same label under another user is another job
         let mut root = second.clone();
         root["session"]["job"] = json!("0/com.example.backup");
         assert_ne!(key(&root), key(&second));
+        // and so is the same label loaded with another program
+        let mut swapped = second.clone();
+        swapped["session"]["entry"] = json!("bash ~/Library/x/helper.sh");
+        assert_ne!(key(&swapped), key(&second));
         // the hour's first look is told, the next run's is not, a flag is,
         // and so is the next hour's look
         let (story, tell) = told(Value::Null, &first).unwrap();
