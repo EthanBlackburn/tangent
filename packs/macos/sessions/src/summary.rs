@@ -868,6 +868,17 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             m.remove("turn");
         }
     }
+    // the launchd job this is a run of. Not the first record's: that is
+    // launchd's xpcproxy starting, before the job's program and its user.
+    // The run's entry point is that program too, not the xpcproxy it began
+    // as: the job's memory is kept under both, and a label alone is its
+    // author's to choose
+    if let Some(run) = records.iter().find(|r| s(r, "/session/job").is_some()) {
+        rec["session"]["job"] = run["session"]["job"].clone();
+        if let Some(entry) = s(run, "/session/entry") {
+            rec["session"]["entry"] = json!(tilde(entry));
+        }
+    }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);
     }
