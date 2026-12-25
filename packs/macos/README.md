@@ -549,6 +549,12 @@ attacker can write into, so it reaches the app as data and is only ever
 shown. Nothing reads the answers yet: they are the record of what you said
 each alert was.
 
+A query the model has already asked is not run again: it is told the answer
+is above, and the query is one of its twenty all the same. Once the twenty
+are spent the model is offered `report` alone. When the model refuses the
+conversation for its length (`context_length_exceeded`), the results it was
+last given are withdrawn and it reports on what it had read before them.
+
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
 a log can set off, or it gave no report within its twenty queries.
