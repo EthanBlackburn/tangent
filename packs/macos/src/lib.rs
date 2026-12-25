@@ -209,6 +209,11 @@ struct Proc {
     team: Option<String>,
     /// for an interpreter or a shell running a file, the script it runs
     name: Option<String>,
+    /// what that script held when it was started, as the sensor hashed it
+    /// (SHA-256, in hex): the script's own identity, which its
+    /// interpreter's signature is not. None for a script the sensor could
+    /// not read, and for a capture without the sensor's hashes
+    script: Option<String>,
     /// the arguments it was given after its program, or after its script
     /// when it has a name: what its children's `parents` say it was doing
     command: Option<String>,
@@ -248,6 +253,7 @@ fn proc_of(v: &Value) -> Option<Proc> {
             .filter(|t| !t.is_empty())
             .map(str::to_string),
         name: None,
+        script: None,
         command: None,
         uid: int_at(v, "/audit_token/euid"),
         tty: str_at(v, "/tty/path").map(str::to_string),
@@ -282,6 +288,7 @@ impl Proc {
         m.insert("ppid".into(), json!(self.ppid));
         m.insert("path".into(), json!(self.path));
         put(&mut m, "name", self.name.clone());
+        put(&mut m, "script_sha256", self.script.clone());
         put(&mut m, "signer", self.signer.clone());
         put(&mut m, "team", self.team.clone());
         m.insert("platform".into(), json!(self.platform));
@@ -293,15 +300,15 @@ impl Proc {
 }
 
 // The process tree, in state: `p:<pid>` holds
-// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>",
+// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>\t<script's hash>",
 // each field with its tabs, newlines and backslashes escaped ([`esc`]): a
 // path is the program's to choose, and one with a tab in it would otherwise
 // be read back as the fields after it, its signer among them.
-// fork adds the child with its parent's program, name and command and its
-// session's entry point, exec replaces the program and keeps the rest, exit
-// leaves the entry for [`EXITED_TTL_MS`], or for as long as something it
-// started is at work ([`hold`]); a process seen before any of those
-// is added as the event shows it. The tree answers which programs are above
+// fork adds the child with its parent's program, name, script's hash and
+// command and its session's entry point, exec replaces the program and
+// keeps the rest, exit leaves the entry for [`EXITED_TTL_MS`], or for as
+// long as something it started is at work ([`hold`]); a process seen before
+// any of those is added as the event shows it. The tree answers which programs are above
 // this one and what each was doing, the name of a process whose exec it saw,
 // who a process group's leader is, and which session a process is in.
 
@@ -329,6 +336,8 @@ struct Known {
     written: Option<i64>,
     /// when its parent started, where its fork was seen
     pstart: Option<String>,
+    /// what its script held, as [`Proc::script`] says
+    script: Option<String>,
     /// the row's fields as stored, to write it again as it is
     fields: Vec<String>,
 }
@@ -412,6 +421,7 @@ fn read_row(s: &str) -> Option<Known> {
         start: field(10),
         written: field(11).and_then(|w| w.parse().ok()),
         pstart: field(12),
+        script: field(13),
         fields,
     })
 }
@@ -483,6 +493,7 @@ fn fields_of(p: &Proc, entry: Option<&(i64, String)>, written: Option<i64>) -> V
         opt(&p.start),
         written.map(|w| w.to_string()).unwrap_or_default(),
         opt(&p.pstart),
+        opt(&p.script),
     ]
 }
 
@@ -781,6 +792,18 @@ fn short_flags(interp: &str) -> (&'static str, &'static str) {
 /// code (`-c`, `-lc`, `-e`), a program on stdin (`python -`, `sh -s`) and a
 /// bare shell.
 fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, usize)> {
+    script_at(path, args, cwd).map(|(name, at, _)| (name, at))
+}
+
+/// [`script_name`], and with it the script's file as the argument and the
+/// working directory give it, which is how the sensor names the file it
+/// hashed (`scriptPath` in sensor/hash.swift). None for a module, which is
+/// no one file.
+fn script_at(
+    path: &str,
+    args: &[&str],
+    cwd: Option<&str>,
+) -> Option<(String, usize, Option<String>)> {
     let interp = interpreter(path)?;
     let (inline, valued) = short_flags(interp);
     let mut i = 1;
@@ -790,7 +813,11 @@ fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, 
         match *a {
             "run" if run => run = false,
             "--eval" | "--print" | "-" => return None,
-            "-m" => return args.get(i + 1).map(|m| (format!("{interp} -m {m}"), i + 2)),
+            "-m" => {
+                return args
+                    .get(i + 1)
+                    .map(|m| (format!("{interp} -m {m}"), i + 2, None))
+            }
             f if VALUE_FLAGS.contains(&f) => i += 1,
             f if f.starts_with("--") => {}
             f if f.starts_with('-') => {
@@ -817,8 +844,8 @@ fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, 
                         None => rel.to_string(),
                     }
                 };
-                let shown = home(&full).map(|(_, t)| t).unwrap_or(full);
-                return Some((format!("{interp} {shown}"), i + 1));
+                let shown = home(&full).map(|(_, t)| t).unwrap_or(full.clone());
+                return Some((format!("{interp} {shown}"), i + 1, Some(full)));
             }
         }
         i += 1;
@@ -984,6 +1011,7 @@ fn connection(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             p.insert("ppid".into(), json!(k.ppid));
             p.insert("path".into(), json!(k.path));
             put(&mut p, "name", k.name.clone());
+            put(&mut p, "script_sha256", k.script.clone());
             put(&mut p, "command", k.command.clone());
             put(&mut p, "signer", k.signer.clone());
             put(&mut p, "team", k.team.clone());
@@ -1235,6 +1263,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             if let Some(mut child) = proc_of(&body["child"]) {
                 if let Some(k) = &mine {
                     child.name = k.name.clone();
+                    child.script = k.script.clone();
                     child.command = k.command.clone();
                 }
                 child.pstart = actor.start.clone();
@@ -1248,6 +1277,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 let mut gone = actor;
                 gone.ppid = k.ppid;
                 gone.name = k.name;
+                gone.script = k.script;
                 gone.command = k.command;
                 gone.pstart = k.pstart;
                 store(&gone, k.entry.as_ref(), None, EXITED_TTL_MS);
@@ -1295,12 +1325,19 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                         .position(|a| a.rsplit('/').next() == Some(base))
                         .map_or(1, |p| p + 2);
                     let shown = home(s).map(|(_, t)| t).unwrap_or(s.to_string());
-                    Some((format!("{i} {shown}"), at))
+                    Some((format!("{i} {shown}"), at, Some(s.to_string())))
                 }
-                _ => script_name(&target.path, &args, str_at(body, "/cwd/path")),
+                _ => script_at(&target.path, &args, str_at(body, "/cwd/path")),
             };
-            let from = named.as_ref().map_or(1, |(_, at)| *at);
-            target.name = named.map(|(n, _)| n);
+            let from = named.as_ref().map_or(1, |(_, at, _)| *at);
+            // the script's hash, where the sensor read the file it names
+            target.script = named
+                .as_ref()
+                .and_then(|(_, _, file)| file.as_deref())
+                .and_then(|file| body.get("hashes")?.get(file)?.as_str())
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_string);
+            target.name = named.map(|(n, _, _)| n);
             target.command = command(&args, from);
             target.ppid = first_ppid(target.ppid);
             target.pstart = mine.as_ref().and_then(|k| k.pstart.clone());
@@ -1323,6 +1360,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             // path is `ps`'s and may be written another way
             let k = mine.filter(|k| k.path == a.path || !k.seen);
             a.name = k.as_ref().and_then(|k| k.name.clone());
+            a.script = k.as_ref().and_then(|k| k.script.clone());
             a.command = k.and_then(|k| k.command);
             a
         }
@@ -1631,7 +1669,9 @@ mod tests {
         }))
         .unwrap();
         p.name = Some("node ~/x/back\\slash\nline.js".into());
+        p.script = Some("ab".repeat(32));
         let k = read_row(&row(&fields_of(&p, Some(&(700, "zsh".into())), Some(5)))).unwrap();
+        assert_eq!(k.script, p.script);
         // a tab in a path is part of the path, not a signer after it
         assert_eq!(k.path, p.path);
         assert_eq!((&k.signer, &k.team, k.platform), (&None, &None, false));
@@ -1667,6 +1707,33 @@ mod tests {
             "http://proxy.example:8080"
         );
         assert_eq!(without_userinfo("proxy.example:8080"), "proxy.example:8080");
+    }
+
+    /// The file a script's hash is looked up by is the one the sensor
+    /// hashed: the argument as it is from the root, else under the working
+    /// directory. A module and a line of code are no file.
+    #[test]
+    fn a_script_s_file_is_its_argument_under_the_working_directory() {
+        let file = |path: &str, args: &[&str]| {
+            script_at(path, args, Some("/Users/a/x")).and_then(|(_, _, file)| file)
+        };
+        assert_eq!(
+            file("/bin/bash", &["bash", "/Users/a/bin/backup.sh", "--all"]).as_deref(),
+            Some("/Users/a/bin/backup.sh")
+        );
+        assert_eq!(
+            file(
+                "/usr/local/bin/node",
+                &["node", "--require", "./pre.cjs", "./scripts/run.mjs"]
+            )
+            .as_deref(),
+            Some("/Users/a/x/scripts/run.mjs")
+        );
+        assert_eq!(
+            file("/usr/bin/python3", &["python3", "-m", "http.server"]),
+            None
+        );
+        assert_eq!(file("/bin/zsh", &["zsh", "-c", "ls"]), None);
     }
 
     #[test]

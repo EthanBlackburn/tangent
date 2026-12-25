@@ -42,7 +42,7 @@ cp AppIcon.icns "$app/Contents/Resources/"
 # the list of watched paths, the one plugin macos reads, as edits.swift's rules
 { echo 'let pathRules = #"""'; cat ../paths.txt; echo '"""#'; } > build/paths.swift
 for arch in arm64 x86_64; do
-  swiftc -O -target "$arch-apple-macos14.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift service.swift app.swift onboarding.swift howitworks.swift report.swift session.swift flow.swift drill.swift edits.swift build/paths.swift -lEndpointSecurity -lbsm
+  swiftc -O -target "$arch-apple-macos14.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift service.swift app.swift onboarding.swift howitworks.swift report.swift session.swift flow.swift drill.swift edits.swift hash.swift build/paths.swift -lEndpointSecurity -lbsm
 done
 lipo -create build/tangent-sensor.arm64 build/tangent-sensor.x86_64 -output "$app/Contents/MacOS/tangent-sensor"
 rm build/tangent-sensor.arm64 build/tangent-sensor.x86_64
