@@ -32,7 +32,6 @@ plugins:
 
 models:
   judge:
-    type: openai
     url: ${JUDGE_URL:-http://localhost:8080/v1}
     model: ${JUDGE_MODEL:-glm-4.7-flash}
     api_key: ${JUDGE_API_KEY:-none}
@@ -55,8 +54,7 @@ inference:
     # logfmt lines, about half the tokens of JSON lines and nothing lost: the
     # fields in `keep` on every line, the rest a principal's records share
     # written once (`_baseline` among them), each source as its row under
-    # `sources` below says. Measured with Claude Haiku 5.5, where it caught what
-    # JSON caught. `type: ndjson` sends JSON lines instead, `_baseline` on
+    # `sources` below says. `type: ndjson` sends JSON lines instead, `_baseline` on
     # every one: three times the tokens, so `batch_bytes: 48000` with it
     # (README.md). `keep` holds what every pack writes; a pack's own `_facts`
     # go in its sources' `keep`, as cloudtrail's do.

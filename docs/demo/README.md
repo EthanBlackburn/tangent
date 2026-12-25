@@ -77,9 +77,8 @@ git apply docs/demo/make/status.patch
 cargo build --release -p tangent-cli
 git apply -R docs/demo/make/status.patch
 
-# 2. the two recordings through one watch (costs about $0.35 of model use)
-#    RECORDINGS is tangent-eval's recordings of the case; the key is read from
-#    the Keychain by tangent itself, as `tangent up` stored it
+# 2. the two recordings through one watch, judged by the model on this Mac
+#    RECORDINGS is tangent-eval's recordings of the case
 mkdir -p /tmp/demo/tangent
 TANGENT=target/release/tangent TANGENT_DEMO_STATUS=1 python3 -I docs/demo/make/replay.py \
   /tmp/demo/tangent/mac RECORDINGS/cursor-extension/twin RECORDINGS/cursor-extension/attack

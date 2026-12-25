@@ -4,8 +4,8 @@
 //! they connect, once for the process, and keep what they got. macOS now and
 //! then fails a process launchd has just started with an I/O error for its
 //! own roots (the System domain), and the client is then left with the few
-//! the user added: every server's issuer is unknown to it, its provider's
-//! sign-in included, for as long as it runs.
+//! the user added: every server's issuer is unknown to it for as long as it
+//! runs.
 //!
 //! So the watch reads them itself before anything connects, again until
 //! macOS gives all three domains, and writes them to a file beside its

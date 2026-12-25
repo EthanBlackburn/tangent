@@ -1,7 +1,7 @@
 // onboarding.swift: Tangent's first run, a page at a time, in the window that
 // is Tangent's own afterwards.
 //
-// A Mac Tangent has just been put on has nobody chosen to judge it, no job
+// A Mac Tangent has just been put on has never started it, has no job
 // macOS lets run, and no Full Disk Access. The window used to say which of
 // those was next in a line of its sidebar. Here each is a page: what it is,
 // why Tangent asks, and a button that does it or opens System Settings where
@@ -44,7 +44,7 @@ func rememberOnboarding(at page: OnboardingPage?) {
 
 extension TangentStore {
     /// The page this Mac's first run opens at, as Tangent starts. The first
-    /// page, where nobody has been chosen to judge and the first run has
+    /// page, where Tangent has never been started and the first run has
     /// not been seen; the page it was at, where one was under way when
     /// Tangent last ended. Read before `tangent status` has answered, so
     /// that the window does not open as its own and then turn into this.
@@ -54,17 +54,17 @@ extension TangentStore {
             return page
         }
         guard !UserDefaults.standard.bool(forKey: onboardedKey) else { return nil }
-        // nobody chosen is the start of it, whatever page was kept: a page
+        // never started is the start of it, whatever page was kept: a page
         // kept from a Tangent that was taken off this Mac since
-        guard ServiceConfigStore.hasChoice(in: watchDir) else { return .welcome }
+        guard WatchStatus.load(from: watchDir) != nil else { return .welcome }
         return UserDefaults.standard.string(forKey: onboardingAtKey).flatMap(OnboardingPage.init(rawValue:))
     }
 
-    /// The first run's first page, for a Mac that turns out to have nobody
-    /// chosen once `tangent status` has answered, and has not seen it.
+    /// The first run's first page, for a Mac that turns out never to have
+    /// started Tangent once `tangent status` has answered, and has not seen it.
     func firstRunPageToResume() -> OnboardingPage? {
         guard onboarding == nil, !UserDefaults.standard.bool(forKey: onboardedKey) else { return nil }
-        return needsModel ? .welcome : nil
+        return neverStarted ? .welcome : nil
     }
 
     /// The first run is over: done, or put off. The window is its own again.
@@ -173,9 +173,6 @@ struct OnboardingView: View {
     @ObservedObject var store: TangentStore
     let page: OnboardingPage
 
-    /// The choice picked on the model's page, and what was typed for it.
-    @State private var picked: String?
-    @State private var drafts: [String: String] = [:]
     @StateObject private var asked = NotificationsAsked()
 
     var body: some View {
@@ -183,8 +180,7 @@ struct OnboardingView: View {
             Theme.canvas.ignoresSafeArea()
             VStack(spacing: 0) {
                 // in the middle of what the window has while it fits, and
-                // scrolled where it does not: a page with a key to type is
-                // taller than the rest
+                // scrolled where it does not
                 GeometryReader { room in
                     ScrollView {
                         Group {
@@ -264,75 +260,31 @@ struct OnboardingView: View {
 
     // MARK: the model
 
-    private var pickedChoice: ModelChoice? {
-        store.choices.first { $0.id == picked }
-    }
-
-    /// A choice that cannot run on this Mac and has nothing to set that
-    /// would let it: shown, and not to be picked.
-    private func unavailable(_ choice: ModelChoice) -> Bool {
-        !choice.ready && choice.envVars.isEmpty
-    }
-
-    /// Whether what a choice needs is there: kept already, or typed here.
-    private func complete(_ choice: ModelChoice) -> Bool {
-        guard !unavailable(choice) else { return false }
-        if choice.ready { return true }
-        return choice.envVars.allSatisfy { envVar in
-            !envVar.required || envVar.isSet || !typed(envVar.name).isEmpty
-        }
-    }
-
-    private func typed(_ name: String) -> String {
-        (drafts[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// The one in use, where there is one; else the first that needs nothing
-    /// and has something of its own on this Mac: the model here, or a
-    /// provider whose key is kept. One that is ready only for what it falls
-    /// back on is there to be picked, and is not picked for anybody: what
-    /// this Mac does is not sent to a provider nobody chose.
-    private func pickFirst() {
-        guard pickedChoice == nil else { return }
-        picked = (store.choices.first { $0.current } ?? store.choices.first { $0.ready && !$0.readyUnasked })?.id
-    }
-
     private var model: some View {
         VStack(spacing: 0) {
             SymbolTile(name: "sparkles")
             Heading(
-                title: "Choose a model",
-                detail: "A model reads what each program did and flags what looks wrong. An API key is kept in your Login Keychain, and nowhere else."
+                title: "The model",
+                detail: "A model on this Mac reads what each program did and flags what looks wrong. It is a 6.5 GB download the first time Tangent starts."
             )
             .padding(.top, 14)
 
             Card {
-                if store.choices.isEmpty {
+                if let model = store.model {
+                    ModelRow(model: model)
+                } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Asking tangent which models this Mac can use…")
+                        Text("Asking tangent whether this Mac can run it…")
                             .font(.system(size: 12.5))
                             .foregroundColor(Theme.inkSecondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 26)
-                } else {
-                    ForEach(Array(store.choices.enumerated()), id: \.element.id) { index, choice in
-                        if index > 0 { Divider().padding(.leading, 46) }
-                        ModelRow(
-                            choice: choice,
-                            picked: choice.id == picked,
-                            unavailable: unavailable(choice),
-                            drafts: $drafts
-                        ) { picked = choice.id }
-                    }
                 }
             }
             .padding(.top, 20)
-
         }
-        .onAppear(perform: pickFirst)
-        .onChange(of: store.choices.count) { _, _ in pickFirst() }
     }
 
     private var modelWays: some View {
@@ -346,26 +298,15 @@ struct OnboardingView: View {
             }
             HStack(spacing: 10) {
                 Backward { go(.how) }
-                Forward(title: "Continue") {
-                    guard let choice = pickedChoice else { return }
-                    // kept, and not started: the next page starts it, where
-                    // macOS asks about the background
-                    store.saveKeyAndActivate(choice: choice, values: drafts, activate: false)
-                    if store.lastErrorMessage == nil { go(.permissions) }
-                }
-                .disabled(!(pickedChoice.map(complete) ?? false))
+                // not started here: the next page starts it, where macOS
+                // asks about the background
+                Forward(title: "Continue") { go(.permissions) }
+                    .disabled(!(store.model?.ready ?? false))
             }
         }
     }
 
     // MARK: the permissions
-
-    /// What `tangent` is run with to start watching: the choice picked on
-    /// the page before, or the one already kept.
-    private var startArgs: [String] {
-        if let choice = pickedChoice, !choice.current { return choice.args }
-        return ["up"]
-    }
 
     /// Full Disk Access is granted: the sensor reads, or, before it runs,
     /// the app does. A sensor that runs and says it may not is believed
@@ -417,7 +358,7 @@ struct OnboardingView: View {
                                 .foregroundColor(Theme.inkSecondary)
                         }
                     } else {
-                        Grant(title: "Turn On…") { store.onRunCLI?(startArgs, "Starting…") }
+                        Grant(title: "Turn On…") { store.onRunCLI?(["up"], "Starting…") }
                     }
                 }
                 if waitsForItsSwitch {
@@ -840,136 +781,40 @@ private struct AppToDrag: NSViewRepresentable {
     }
 }
 
-extension ModelChoice {
-    /// Ready with nothing kept for it on this Mac: Bedrock, whose profile
-    /// is `default` where none is named, and which `tangent` therefore
-    /// calls ready on a Mac that has never heard of AWS.
-    var readyUnasked: Bool {
-        ready && !envVars.isEmpty && !envVars.contains { $0.isSet }
-    }
-}
-
-/// One way to judge this Mac, to be picked: and, picked, what it still
-/// needs typed.
+/// The model that judges this Mac, and whether this Mac can run it.
 private struct ModelRow: View {
-    let choice: ModelChoice
-    let picked: Bool
-    let unavailable: Bool
-    @Binding var drafts: [String: String]
-    let pick: () -> Void
-
-    /// What is asked for under a picked row: a key that is not kept yet.
-    private var asks: [ProviderEnvVar] {
-        choice.ready ? [] : choice.envVars
-    }
+    let model: LocalModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .stroke(picked ? Theme.ink : Theme.hairlineStrong, lineWidth: 1.5)
-                        .frame(width: 18, height: 18)
-                    if picked {
-                        Circle()
-                            .fill(Theme.ink)
-                            .frame(width: 9, height: 9)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(choice.name)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(Theme.ink)
-                    Text(choice.models)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Theme.inkSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                said
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .onTapGesture { if !unavailable { pick() } }
-            .clickable()
-            .disabled(unavailable)
-
-            if picked && !asks.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(asks) { envVar in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Group {
-                                if envVar.secret {
-                                    SecureField("Paste \(envVar.name)", text: draft(envVar.name))
-                                } else {
-                                    TextField(envVar.value ?? envVar.name, text: draft(envVar.name))
-                                }
-                            }
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(Theme.canvas)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(Theme.hairlineStrong, lineWidth: 1)
-                            )
-                            if !envVar.description.isEmpty {
-                                Text(envVar.description)
-                                    .font(.system(size: 11.5))
-                                    .foregroundColor(Theme.inkTertiary)
-                            }
-                        }
-                    }
-                }
-                .padding(.leading, 46)
-                .padding(.trailing, 16)
-                .padding(.bottom, 14)
-            }
-        }
-        .opacity(unavailable ? 0.45 : 1)
-        .background(picked ? Theme.selection : Color.clear)
-        .accessibilityAddTraits(.isButton)
-    }
-
-    /// What a row says of itself at its far end: that it needs nothing
-    /// more, or what stands in its way.
-    @ViewBuilder
-    private var said: some View {
-        if choice.readyUnasked {
-            // not "Ready": nothing here says the profile is there, or that
-            // its account is served these models
-            Text("Uses your AWS profile “default”")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.inkTertiary)
-                .lineLimit(1)
-        } else if choice.ready {
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.emerald)
-                Text(choice.envVars.contains { $0.secret } ? "Key found in Keychain" : "Ready")
-                    .font(.system(size: 12))
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.models)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(Theme.ink)
+                Text(model.name)
+                    .font(.system(size: 12.5))
                     .foregroundColor(Theme.inkSecondary)
+                    .lineLimit(1)
             }
-        } else if let note = choice.note, unavailable {
-            Text(note)
-                .font(.system(size: 12))
-                .foregroundColor(Theme.inkTertiary)
-                .lineLimit(1)
-        } else if !picked {
-            Text("Needs a key")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.inkTertiary)
+            Spacer(minLength: 8)
+            if model.ready {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.emerald)
+                    Text("Ready")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.inkSecondary)
+                }
+            } else {
+                Text(model.note ?? "Cannot run on this Mac")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.amber)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-    }
-
-    private func draft(_ name: String) -> Binding<String> {
-        Binding(
-            get: { drafts[name] ?? "" },
-            set: { drafts[name] = $0 }
-        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }

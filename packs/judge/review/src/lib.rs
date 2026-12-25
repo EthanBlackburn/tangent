@@ -294,7 +294,7 @@ fn review(
     let mut ran: Vec<String> = Vec::new();
     let mut nudged = 0;
     while (took.calls as usize) < max_queries + 6 {
-        let reply = match converse(&json!({"messages": messages, "tools": tools, "cache": true})) {
+        let reply = match converse(&json!({"messages": messages, "tools": tools})) {
             Ok(reply) => reply,
             Err(e) => return (json!({"error": e}), ran, took),
         };
@@ -659,7 +659,6 @@ mod tests {
         assert!(!first.contains("- `actor`: who acted"));
         assert!(first.contains("The alerts, 2 of them:"));
         assert!(first.contains("AttachUserPolicy"));
-        assert_eq!(seen[0]["cache"], true);
         assert_eq!(
             (
                 seen[0]["tools"][0]["name"].as_str(),
@@ -862,9 +861,9 @@ mod tests {
             &held(),
             20,
             |_| unreachable!(),
-            |_| Err("bedrock: content filtered".to_string()),
+            |_| Err("the model: content filtered".to_string()),
         );
-        assert_eq!(answer, json!({"error": "bedrock: content filtered"}));
+        assert_eq!(answer, json!({"error": "the model: content filtered"}));
         assert!(ran.is_empty());
         assert_eq!(took.calls, 0);
     }

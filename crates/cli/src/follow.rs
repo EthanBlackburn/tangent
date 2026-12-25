@@ -506,23 +506,15 @@ pub struct Follow {
     reviewed: Vec<f64>,
     /// When the ledger was last added to.
     began: Instant,
-    /// What the models were asked and what it cost, by the hour.
+    /// What the models were asked, by the hour.
     ledger: status::Ledger,
     /// The last minute's records read and sessions judged, for their rates.
     rates: status::Rates,
-    /// The run's cost, tokens and sessions checked as last added to it.
-    counted: (f64, f64, f64),
+    /// The run's tokens and sessions checked as last added to it.
+    counted: (f64, f64),
     /// The same for the alerts the review being read settles.
     settled: Vec<f64>,
-    /// What each model last said of its credentials: the judge's, then the
-    /// reviewer's. They are kept apart because they are two models, and one
-    /// can be refused while the other is let in: the judge's clean call does
-    /// not clear what the reviewer was refused for. `status.json` has the
-    /// reviewer's when both are refused.
-    judge_auth: Option<String>,
-    review_auth: Option<String>,
-    /// Whether the judge has answered since the status was last written:
-    /// what its request was refused for while it was tried again is over.
+    /// Whether the judge has answered since the status was last written.
     judge_answered: bool,
     /// The error the judge's latest verdicts were, and how many in a row:
     /// none since it last answered a session.
@@ -532,7 +524,7 @@ pub struct Follow {
 
 /// As many of the judge's verdicts in a row are errors before its model is
 /// said to be down: one session it could not answer for (a reply that is
-/// not what was asked for, a summary the provider would not take) is not
+/// not what was asked for, a summary the server would not take) is not
 /// the model refusing them all.
 const FAILED_IN_A_ROW: u32 = 3;
 
@@ -574,10 +566,8 @@ impl Follow {
             began: Instant::now(),
             ledger: status::Ledger::open(dir),
             rates: status::Rates::default(),
-            counted: (0.0, 0.0, 0.0),
+            counted: (0.0, 0.0),
             settled: Vec::new(),
-            judge_auth: None,
-            review_auth: None,
             judge_answered: false,
             judge_failed: None,
             status,
@@ -700,9 +690,6 @@ impl Follow {
             // read: it is not one that was judged or checked.
             let err = text(&record, &["judge", "error"]);
             if !err.is_empty() {
-                if status::looks_like_auth_error(&err) {
-                    self.judge_auth = Some(err.clone());
-                }
                 let before = self.judge_failed.take().map_or(0, |(_, n)| n);
                 self.judge_failed = Some((err, before + 1));
                 continue;
@@ -710,7 +697,6 @@ impl Follow {
             self.judged += 1;
             self.checked += 1;
             if record.get("judge").is_some() {
-                self.judge_auth = None;
                 self.judge_answered = true;
                 self.judge_failed = None;
             }
@@ -743,13 +729,6 @@ impl Follow {
             }
             let rev_err = text(&record, &["review", "error"]);
             let answered = rev_err.is_empty();
-            if !rev_err.is_empty() {
-                if status::looks_like_auth_error(&rev_err) {
-                    self.review_auth = Some(rev_err);
-                }
-            } else {
-                self.review_auth = None;
-            }
             self.settled.clear();
             let ids = self.resolve(&record);
             // an alert of this run whose review gave a verdict: one from
@@ -790,9 +769,8 @@ impl Follow {
                 ("judge", tangent_runtime::inference_totals("judge")),
                 ("reviewer", tangent_runtime::inference_totals("reviewer")),
             ];
-            // what was spent and checked since the last time, to the hour
+            // what was asked and checked since the last time, to the hour
             let now = (
-                nodes.iter().map(|(_, t)| t.cost).sum::<f64>(),
                 nodes.iter().map(|(_, t)| t.tokens.all()).sum::<u64>() as f64,
                 self.judged as f64,
             );
@@ -801,7 +779,6 @@ impl Follow {
                 hour,
                 now.0 - self.counted.0,
                 now.1 - self.counted.1,
-                now.2 - self.counted.2,
                 self.began.elapsed().as_secs_f64(),
             );
             self.counted = now;
@@ -830,10 +807,7 @@ impl Follow {
             ));
             let alerts = std::mem::take(&mut self.new_alerts);
             status.update(self.judged, self.flagged, self.pending.len() as u64, alerts);
-            // It writes nothing when this is what the file already has.
-            status.set_auth_error(self.review_auth.clone().or_else(|| self.judge_auth.clone()));
             if std::mem::take(&mut self.judge_answered) {
-                status.set_refused(None);
                 status.set_down(None);
             }
             // The runtime says a model is down when it is not reached or
@@ -1351,46 +1325,15 @@ mod tests {
         assert_eq!(follow.pending.len(), 1, "ci's alert waits");
     }
 
-    #[test]
-    fn judge_auth_errors_surface_in_status_and_clear_on_success() {
-        let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
-        tracker.set_watching();
-        let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
-
-        let rejected = json!({
-            "session": {"entry": "/bin/zsh"},
-            "judge": {"error": "HTTP 401 Unauthorized: invalid x-api-key"}
-        });
-        append(
-            &dir.path().join("verdicts.ndjson"),
-            &format!("{rejected}\n"),
-        );
-        follow.say(false);
-        assert_eq!(
-            status::read(dir.path()).unwrap().auth_error.as_deref(),
-            Some("HTTP 401 Unauthorized: invalid x-api-key")
-        );
-
-        let ok = json!({
-            "session": {"entry": "/bin/zsh"},
-            "judge": {"warrants_investigation": "pass"}
-        });
-        append(&dir.path().join("verdicts.ndjson"), &format!("{ok}\n"));
-        follow.say(false);
-        assert_eq!(status::read(dir.path()).unwrap().auth_error, None);
-    }
-
-    /// A provider that answers every request with an error the runtime
-    /// does not take for a refused key (a 400 for the key's workspace)
-    /// leaves a verdict for each session with the error in the answer's
+    /// A server that answers every request with an error the runtime does
+    /// not take for one that is down (a 400 for what it was sent) leaves a verdict for each session with the error in the answer's
     /// place. None of them is a session that was judged: the count stays
     /// where it was, and after a few in a row the model is said to be down,
     /// with what it said, until it answers one.
     #[test]
     fn verdicts_that_are_errors_are_not_sessions_judged_and_say_the_model_is_down() {
         let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
+        let tracker = Tracker::start(dir.path(), "Tangent Qwen3.6 REAP · This Mac");
         tracker.set_watching();
         let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
         let why = "ProviderResponseError: status 400 Bad Request: invalid_request_error";
@@ -1408,7 +1351,6 @@ mod tests {
         let said = status::read(dir.path()).unwrap();
         assert_eq!(said.checked, 0, "no model read them");
         assert_eq!(said.model_down.as_deref(), Some(why));
-        assert_eq!(said.auth_error, None, "it is not known to be the key");
         assert_eq!(follow.judged, 0);
 
         let ok =
@@ -1424,44 +1366,4 @@ mod tests {
         assert_eq!(status::read(dir.path()).unwrap().model_down, None);
     }
 
-    #[test]
-    fn a_judge_that_is_let_in_does_not_clear_what_the_reviewer_was_refused_for() {
-        let dir = tempfile::tempdir().unwrap();
-        let tracker = Tracker::start(dir.path(), "hosted", "Claude Haiku 5.5 + Sonnet 5");
-        tracker.set_watching();
-        let mut follow = Follow::with_style(dir.path(), None, None, Some(tracker), Style::plain());
-        let judged = json!({
-            "session": {"entry": "/bin/zsh"},
-            "judge": {"warrants_investigation": "pass"}
-        });
-        let refused = json!({
-            "session": {"entry": "/bin/zsh"},
-            "source": "macos_review",
-            "judge": {"warrants_investigation": "look"},
-            "review": {"error": "status 403 Forbidden: INVALID_PAYMENT_INSTRUMENT"}
-        });
-        append(&dir.path().join("reviews.ndjson"), &format!("{refused}\n"));
-        append(&dir.path().join("verdicts.ndjson"), &format!("{judged}\n"));
-        follow.say(false);
-        let said = || status::read(dir.path()).unwrap().auth_error;
-        assert_eq!(
-            said().as_deref(),
-            Some("status 403 Forbidden: INVALID_PAYMENT_INSTRUMENT")
-        );
-
-        // and it stays through the judge's later clean calls
-        append(&dir.path().join("verdicts.ndjson"), &format!("{judged}\n"));
-        follow.say(false);
-        assert!(said().is_some(), "the reviewer is still refused");
-
-        let reviewed = json!({
-            "session": {"entry": "/bin/zsh"},
-            "source": "macos_review",
-            "judge": {"warrants_investigation": "look"},
-            "review": {"verdict": "dismissed", "explanation": "nothing"}
-        });
-        append(&dir.path().join("reviews.ndjson"), &format!("{reviewed}\n"));
-        follow.say(false);
-        assert_eq!(said(), None);
-    }
 }

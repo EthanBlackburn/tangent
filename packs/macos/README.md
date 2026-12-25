@@ -14,7 +14,7 @@ one config:
 ```bash
 cd examples/macos
 tangent plugin compile --config tangent.yaml
-tangent watch --config haiku.yaml                 # or tangent.yaml: a local model
+tangent watch --config tangent.yaml               # a model on a server of yours: JUDGE_URL, JUDGE_MODEL
 tail -f alerts.ndjson                           # in another terminal
 ```
 
@@ -434,10 +434,10 @@ and plugin refresh.
 The judge reads a summary, marks freely, and cannot look anything up, so
 most of what it marks is ordinary work. Plugin `macos_review` (`review/`,
 `review.yaml`) is a stage after `macos_verdicts` that gives each alert to a
-stronger model with the lake to query. It holds a conversation with
-inference node `reviewer` (tangent's `model.chat`): Claude Sonnet 5 on
-Bedrock unless REVIEW_MODEL names another, `review.md` as its brief, the
-alert, and three tools. `query` runs the model's SQL (tangent's `lake.query`,
+model with the lake to query. It holds a conversation with
+inference node `reviewer` (tangent's `model.chat`): a model on a server of
+yours (REVIEW_URL, REVIEW_MODEL and REVIEW_API_KEY, with the judge's
+defaults), `review.md` as its brief, the alert, and three tools. `query` runs the model's SQL (tangent's `lake.query`,
 DataFusion) on one table, `records`: a view over the lake's Parquet files
 for the seven days before the alert, ending where the alert does, with a
 column for each field a question turns on (the event, the session, the
@@ -472,7 +472,7 @@ its review, and the table ends that long after the alert's last event, so a
 replay's review sees what a live one would. A
 grouped plugin has workers of its own, so a review that takes a minute
 holds up neither the capture nor the judge; reviews themselves go three at a
-time (the plugin's `workers: 4`), a turn given two minutes and three tries before
+time (the reviewer's `concurrency`), a turn given two minutes and three tries before
 the review is an error. An alert still waiting when tangent stops is not
 reviewed: its record says `review.error`, and the alert stands. One still
 waiting when the input ends (a saved capture read through) is reviewed
@@ -525,15 +525,11 @@ for the kept groups only, never a file's content or a connection's), that
 the judge's answer is a lead and not a finding, and that the days before
 show what is routine on this Mac.
 
-The column guide and `review-files.md` go in the system prompt ahead of the
-cache checkpoint so providers reuse them across reviews, and the alert goes in
-the conversation's first user message. The provider keeps the conversation so
-far for each next turn, on Bedrock too (tangent's rig-bedrock places the
-checkpoint after a turn with thinking in it, which 0.45.0 would not:
-vendor/rig-bedrock). `alert_with_prompt: true` in the plugin's `config` puts
-the alert beside the brief instead; it gives text an attacker wrote the
-standing of the brief, which is why it is not the default, and with the
-conversation kept it saves nothing.
+The column guide and `review-files.md` go in the system prompt, the same
+for every review, and the alert goes in the conversation's first user
+message. `alert_with_prompt: true` in the plugin's `config` puts the alert
+beside the brief instead; it gives text an attacker wrote the standing of
+the brief, which is why it is not the default.
 
 `tangent watch` puts each review that stands to the Mac's owner, as a
 notification: one called `malicious`, with a sound, or `unresolved`,
@@ -555,25 +551,13 @@ each alert was.
 
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
-a log can set off, or it gave no report within its twenty queries. On
-tangent-eval's macOS suite the filter stopped one review in seven, nearly
-all of them of attacks the judge had flagged.
+a log can set off, or it gave no report within its twenty queries.
 
-The reviewer was measured as the script it was before it was a plugin
-(`review.py`, the same brief, tools and model): on that suite's 91 alerts,
-from the log alone (its files are nowhere on disk; tangent-eval's
-macos/README.md has the run), it cleared all eleven look-alikes' alerts and
-36 of 39 on ordinary sessions, so 37 alerts were left to read, at twelve
-cents and 23 seconds an alert. Of 40 attacks that had an alert, 34 still
-stood and six were cleared, each a `look` it read as the owner's own doing:
-a cloned repository's hook or rule, a script from Downloads. Nothing the
-judge had flagged was cleared. What tells those six from their look-alikes
-is what a file says, which is what `read_file` is for: with the cloned
-repository's settings file on disk, the reviewer named the collector its
-telemetry was sent to, and called the look-alike's permission list benign. So a `benign` is a reason to read an alert last, not to drop it,
-least of all one the judge flagged. The plugin has run on three saved alerts
-of that kind, with the script's verdicts on each; the suite has not been run
-through it.
+What tells an attack from its look-alike is often what a file says, which
+is what `read_file` is for: a cloned repository's settings file names the
+collector its telemetry is sent to, or is a permission list. A `benign` is a
+reason to read an alert last, not to drop it, least of all one the judge
+flagged.
 
 ## The cases
 

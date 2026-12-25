@@ -251,8 +251,8 @@ fn view(table: &str, until: &str, days: u64, settle: u64) -> String {
 
 /// The static reference shared across every review: how `read_file` works
 /// (when offered) and the `records` table's columns. Sent as a leading system
-/// message so it sits ahead of the system cache checkpoint and is reused across
-/// reviews rather than rewritten with each alert.
+/// message so every review starts with the same text, which a server that
+/// keeps a prompt's start reads once.
 fn reference(files: bool) -> String {
     let guide: Vec<String> = COLUMNS
         .iter()
@@ -444,7 +444,7 @@ fn review(
     let mut spent = 0;
     let mut nudged = 0;
     while (took.calls as usize) < max_queries + 6 {
-        let reply = match converse(&json!({"messages": messages, "tools": tools, "cache": true})) {
+        let reply = match converse(&json!({"messages": messages, "tools": tools})) {
             Ok(reply) => reply,
             Err(e) => return (json!({"error": e}), ran, took, steps),
         };
@@ -1328,7 +1328,6 @@ mod tests {
         assert!(first.starts_with("The `records` table holds 3 records, from 2026-03-01T00:00:00Z to 2026-03-02T10:05:00Z."));
         assert!(!first.contains("- `parents`: a list"));
         assert!(first.contains("a key was read by a package script"));
-        assert_eq!(seen[0]["cache"], true);
         // without the tool the model is not offered it, or told of it
         assert_eq!(seen[0]["tools"][1]["name"], "report");
         assert!(!guide.contains("read_file") && !first.contains("read_file"));

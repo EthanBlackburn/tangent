@@ -36,7 +36,7 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::{EnvFilter, Layer as _};
 
 use crate::follow::Follow;
-use crate::init::{self, Choices, Provider, Server, Source};
+use crate::init::{self, Choices, Server, Source};
 use crate::mac::{self, Mac};
 use crate::notify::{self, Notifier};
 use crate::status::Tracker;
@@ -115,8 +115,6 @@ fn needed(config: &str, needs: &[(&'static str, &'static str)]) -> Result<()> {
 struct Pipeline {
     /// Its directory's name under tangent's own: what is watched.
     what: &'static str,
-    /// Short mode name written into `status.json` (`local` or `hosted`).
-    mode: &'static str,
     /// Concise model label shown in `tangent status` and the menu bar.
     models: String,
     /// tangent.yaml and the files beside it.
@@ -174,13 +172,8 @@ pub async fn cloud(
     }
     said.push(format!("{}.", choices.models()));
     said.push(format!("Your records {}.", choices.records()));
-    let mode = match server {
-        Server::Magnitude | Server::Yours => "local",
-        Server::Hosted(_) => "hosted",
-    };
     start(Pipeline {
         what: "cloud",
-        mode,
         models: choices.models(),
         files: choices.files(),
         server,
@@ -197,32 +190,21 @@ pub async fn cloud(
 /// The watch of this Mac, which `tangent up` has launchd start: the
 /// pipeline `tangent init mac` writes, kept in tangent's own directory, and
 /// run.
-pub async fn mac(
-    provider: Option<Provider>,
-    named: Option<(String, String)>,
-    no_notify: bool,
-) -> Result<()> {
-    let (who, pair) = mac::brief_of(provider, named.as_ref());
-    let mac = Mac::new(provider).naming(named)?.watched();
-    mac::runs_here(&mac)?;
-    needed(&mac.config(), &mac.needs())?;
-    let mode = if provider.is_some() {
-        "hosted"
-    } else {
-        "local"
-    };
-    let models = format!("{pair} · {who}");
+pub async fn mac(no_notify: bool) -> Result<()> {
+    let (who, model) = mac::BRIEF;
+    mac::runs_here()?;
+    let mac = Mac::new().watched();
+    let models = format!("{model} · {who}");
     start(Pipeline {
         what: "mac",
-        mode,
         models,
         files: mac.files(),
-        server: mac.server(),
+        server: Server::Magnitude,
         said: vec![
             "Watching this Mac: what each program runs, opens and connects to, and what you ask Claude Code."
                 .to_string(),
-            format!("{}.", mac.models()),
-            format!("Your records {}.", mac.records()),
+            format!("{model} judges and reviews, on this Mac."),
+            format!("Your records {}.", mac::RECORDS),
             mac::BY_HAND.to_string(),
         ],
         pace: "a session\n\
@@ -242,14 +224,6 @@ struct Ready {
     message: &'static str,
     printed: AtomicBool,
     status: Option<Tracker>,
-    /// Why AWS gave no credentials, as its own client last warned: the
-    /// request that then fails says only that something did.
-    credentials: std::sync::Mutex<Option<String>>,
-    /// Whether AWS's client said it could not read this Mac's trusted
-    /// certificates when it was built, and whether this process has been
-    /// asked to stop for it.
-    no_roots: AtomicBool,
-    starting_over: AtomicBool,
     /// The models that are down, each with why as the status says it: the
     /// judge's is the error alone, and another's names its node.
     down: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
@@ -270,9 +244,6 @@ impl Ready {
                 message: "the sensor is started",
                 printed: AtomicBool::new(false),
                 status,
-                credentials: std::sync::Mutex::new(None),
-                no_roots: AtomicBool::new(false),
-                starting_over: AtomicBool::new(false),
                 down: Default::default(),
             }
         } else {
@@ -281,9 +252,6 @@ impl Ready {
                 message: "pipeline started",
                 printed: AtomicBool::new(false),
                 status,
-                credentials: std::sync::Mutex::new(None),
-                no_roots: AtomicBool::new(false),
-                starting_over: AtomicBool::new(false),
                 down: Default::default(),
             }
         }
@@ -315,7 +283,6 @@ struct Said {
     message: String,
     node: String,
     model: String,
-    all: String,
 }
 
 impl tracing::field::Visit for Said {
@@ -326,8 +293,6 @@ impl tracing::field::Visit for Said {
             "model" => self.model = value.trim_matches('"').to_string(),
             _ => {}
         }
-        self.all.push_str(value);
-        self.all.push(' ');
     }
 
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
@@ -335,65 +300,10 @@ impl tracing::field::Visit for Said {
     }
 }
 
-/// What the runtime logs each time a model's request fails and is tried
-/// again, before the error.
-const TRIED_AGAIN: &str = "inference failed, retrying";
-
 /// What the runtime logs when a request finds a model down, before how
 /// often it is tried and the error, and when one finds it answering again.
 const DOWN: &str = "the model is down: ";
 const ANSWERS_AGAIN: &str = "the model answers again";
-
-/// What to do about an AWS sign-in that has run out, for the profile the
-/// watch signs in with.
-fn sso_expired() -> String {
-    let profile = std::env::var("AWS_PROFILE")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .map(|p| format!(" --profile {}", p.trim()))
-        .unwrap_or_default();
-    format!("Your AWS sign-in has expired. Run: aws sso login{profile}")
-}
-
-/// What a judge's request that is tried again was refused for, when it was
-/// for its credentials: the error's own words, or what AWS's client warned
-/// of just before an error that names nothing.
-fn refused(error: &str, credentials: Option<&str>) -> Option<String> {
-    if crate::status::looks_like_auth_error(error) {
-        return Some(error.to_string());
-    }
-    error
-        .contains("AWS keys")
-        .then(|| credentials.map(str::to_string))
-        .flatten()
-}
-
-/// What AWS's client warns of when macOS would not give it the trusted
-/// certificates as it was built, which now and then it does not to a process
-/// launchd has just started. The client is built once: it then trusts no
-/// server for as long as the process runs, its sign-in included, and every
-/// request fails with an issuer it does not know.
-const NO_ROOTS: &str = "native root CA certificate loading errors";
-const NO_ISSUER: &str = "UnknownIssuer";
-
-/// How long after starting over for its certificates a watch does not do
-/// it again: a Mac that never gives them is not started over and over.
-const STARTS_OVER_ONCE_IN: Duration = Duration::from_secs(600);
-
-/// Whether this watch may start over for its certificates, which it marks
-/// by the file it leaves: not within [`STARTS_OVER_ONCE_IN`] of the last.
-fn may_start_over() -> bool {
-    let mark = std::env::temp_dir().join("tangent-watch-no-roots");
-    let lately = std::fs::metadata(&mark)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|at| at.elapsed().ok())
-        .is_some_and(|since| since < STARTS_OVER_ONCE_IN);
-    if lately {
-        return false;
-    }
-    std::fs::write(&mark, b"").is_ok()
-}
 
 /// An event's message, as text.
 struct Message(String);
@@ -445,61 +355,13 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
         // come to ask for Full Disk Access, and launchd starts it again.
         if let Some(status) = &self.status {
             let meta = event.metadata();
-            // The judge tries a refused request for minutes before it
-            // answers with an error, and until then nothing is judged: the
-            // status says why while it tries. Its answer, when one comes,
-            // clears it (`Follow`). The reviewer gives up within a few
-            // tries, and its answer says it.
             if *meta.level() == tracing::Level::WARN {
-                if meta.target().starts_with("aws_smithy_http_client") {
-                    let mut said = Said::default();
-                    event.record(&mut said);
-                    if said.all.contains(NO_ROOTS) {
-                        self.no_roots.store(true, Ordering::Relaxed);
-                    }
-                    return;
-                }
-                if meta.target().starts_with("aws_config") {
-                    let mut said = Said::default();
-                    event.record(&mut said);
-                    // The client that could not read the certificates
-                    // trusts no server until the process is a new one:
-                    // launchd starts that, and what waits for the model is
-                    // held for it. Once, and then it is only said.
-                    if self.no_roots.load(Ordering::Relaxed)
-                        && said.all.contains(NO_ISSUER)
-                        && !self.starting_over.swap(true, Ordering::Relaxed)
-                    {
-                        if may_start_over() {
-                            status.set_refused(Some(
-                                "macOS did not give the watcher its trusted certificates. Starting it again…".to_string(),
-                            ));
-                            stop_this_process();
-                        } else {
-                            status.set_refused(Some(
-                                "macOS will not give the watcher its trusted certificates, so no model is reached. Run: tangent up".to_string(),
-                            ));
-                        }
-                        return;
-                    }
-                    if said.all.to_ascii_lowercase().contains("token has expired") {
-                        *self.credentials.lock().unwrap() = Some(sso_expired());
-                    }
-                    return;
-                }
                 if meta.target() == "tangent_runtime::inference::model" {
                     let mut said = Said::default();
                     event.record(&mut said);
                     // the error is what follows the last "tries it: "
                     if let Some(rest) = said.message.strip_prefix(DOWN) {
                         let why = rest.split_once("tries it: ").map_or(rest, |(_, e)| e);
-                        // a request sent once, as a model's check is, is
-                        // not tried again: what it was refused for is said
-                        // here
-                        let credentials = self.credentials.lock().unwrap().clone();
-                        if let Some(why) = refused(why, credentials.as_deref()) {
-                            status.set_refused(Some(why));
-                        }
                         let why = match said.node.as_str() {
                             "judge" => why.to_string(),
                             node => format!("{node}: {why}"),
@@ -507,18 +369,6 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
                         let mut down = self.down.lock().unwrap();
                         down.insert(said.model.clone(), why);
                         status.set_down(down.values().next().cloned());
-                    }
-                    if said.node == "judge" {
-                        if let Some((_, error)) = said
-                            .message
-                            .strip_prefix(TRIED_AGAIN)
-                            .and_then(|rest| rest.split_once(": "))
-                        {
-                            let credentials = self.credentials.lock().unwrap().clone();
-                            if let Some(why) = refused(error, credentials.as_deref()) {
-                                status.set_refused(Some(why));
-                            }
-                        }
                     }
                     return;
                 }
@@ -671,7 +521,7 @@ async fn start(pipeline: Pipeline) -> Result<()> {
     let dir = data_dir(pipeline.what)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let _held = hold(&dir)?;
-    let status = Tracker::start(&dir, pipeline.mode, &pipeline.models);
+    let status = Tracker::start(&dir, &pipeline.models);
     init::place(&dir, &pipeline.files)?;
     // A sink's path is read against the directory tangent runs in, and the
     // file's are its own: the lake, the alerts and their reviews.
@@ -864,19 +714,6 @@ mod tests {
         assert!(told("not json", "t").is_none());
     }
 
-    #[test]
-    fn a_judge_tried_again_says_why_only_when_it_is_its_credentials() {
-        let sso = "Your AWS sign-in has expired. Run: aws sso login --profile prod";
-        let vague = "HttpError: Http client error: An unexpected error occurred. Verify Internet connection or AWS keys";
-        assert_eq!(refused(vague, Some(sso)).as_deref(), Some(sso));
-        assert_eq!(refused(vague, None), None, "it may be the network");
-        assert_eq!(
-            refused("status 403 Forbidden: INVALID_PAYMENT_INSTRUMENT", None).as_deref(),
-            Some("status 403 Forbidden: INVALID_PAYMENT_INSTRUMENT")
-        );
-        assert_eq!(refused("request timed out after 90s", Some(sso)), None);
-    }
-    use crate::init::Provider;
 
     fn vars(vars: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
         move |name| {
@@ -908,38 +745,6 @@ mod tests {
         }
         let e = home("cloud", vars(&[])).unwrap_err().to_string();
         assert!(e.contains("XDG_DATA_HOME") && e.contains("HOME"), "{e}");
-    }
-
-    /// A variable the file reads with nothing to fall back on is needed,
-    /// and one with a default is not: on Bedrock with CloudTrail,
-    /// AWS_PROFILE falls back to `default`, and nothing is missing.
-    #[test]
-    fn a_variable_with_no_default_is_needed() {
-        let okta = Choices::new(
-            vec![Source::Okta],
-            Server::Hosted(Provider::Anthropic),
-            None,
-        );
-        let names = |missing: Vec<(&'static str, &'static str)>| -> Vec<&'static str> {
-            missing.into_iter().map(|(var, _)| var).collect()
-        };
-        assert_eq!(
-            names(unset(&okta.config(), &okta.needs(), vars(&[]))),
-            ["ANTHROPIC_API_KEY", "OKTA_ORG_URL", "OKTA_API_TOKEN"]
-        );
-        let some = vars(&[("ANTHROPIC_API_KEY", "k"), ("OKTA_ORG_URL", "  ")]);
-        assert_eq!(
-            names(unset(&okta.config(), &okta.needs(), some)),
-            ["OKTA_ORG_URL", "OKTA_API_TOKEN"],
-            "a blank value is none"
-        );
-        let aws = Choices::new(
-            vec![Source::Cloudtrail],
-            Server::Hosted(Provider::Bedrock),
-            None,
-        );
-        assert!(!aws.needs().is_empty());
-        assert!(unset(&aws.config(), &aws.needs(), vars(&[])).is_empty());
     }
 
     /// A directory is one watch's at a time.

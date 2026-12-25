@@ -8,14 +8,11 @@
 //!
 //! It asks nothing. What is watched is its subcommand: `cloud` is your
 //! cloud and SaaS audit logs, which `--sources` names, and without it the
-//! pipeline is written with no source yet. Who judges is said too, and
-//! nothing is picked for whoever does not say. `--provider` is the pair
-//! measured with that provider or, with `--model`, its models by name (one
-//! name judges and reviews, and two, with a comma, are the judge's and then
-//! the reviewer's). `--local` is a model on this machine, Inkling 2 Mini on
-//! a server tangent starts or, with `--model`, a server of your own. Hosted,
-//! every record is sent to the provider, so the file and init's last lines
-//! say where the records go.
+//! pipeline is written with no source yet. A model on this machine judges
+//! and reviews, so no record leaves it: Tangent Qwen3.6 REAP on a server
+//! tangent starts or, with `--model`, a server of your own and its models
+//! by name (one name judges and reviews, and two, with a comma, are the
+//! judge's and then the reviewer's).
 //! docs/config.md says how to change either in the file by hand. The plugins
 //! the config names are fetched, and the attestation of each build checked,
 //! before a file is written: init leaves a pipeline that loads, or nothing.
@@ -224,80 +221,50 @@ impl fmt::Display for Source {
     }
 }
 
-/// Who serves hosted models: what `--provider` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Provider {
-    /// Claude Haiku 5.5 judges and Claude Sonnet 5 reviews, through Anthropic's API, with ANTHROPIC_API_KEY
-    Anthropic,
-    /// The same pair on Amazon Bedrock, with an AWS profile
-    Bedrock,
-    /// DeepSeek V4 Flash, open weights, judges and reviews, through OpenRouter, with OPENROUTER_API_KEY
-    Openrouter,
-    /// GPT-6 Luna judges and GPT-6.1 Terra reviews, through OpenAI's API, with OPENAI_API_KEY
-    Openai,
-}
-
 /// Who serves the models. Each brings the settings its models were measured
 /// with: a model that judges and one that reviews what it flagged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Server {
-    /// A provider, which is sent every record.
-    Hosted(Provider),
     /// A server of your own on this machine, at http://localhost:8080/v1,
-    /// with the model you name: `--local` with `--model`.
+    /// with the model you name: `--model`.
     Yours,
-    /// Magnitude on this Mac, which tangent starts, with Inkling 2 Mini:
-    /// `--local`.
+    /// Magnitude on this Mac, which tangent starts, with Tangent Qwen3.6
+    /// REAP: what is written without `--model`.
     Magnitude,
 }
 
 impl Server {
-    /// Every pair init writes, the providers' first.
+    /// Every pair init writes.
     #[cfg(test)]
-    const ALL: [Server; 6] = [
-        Server::Hosted(Provider::Anthropic),
-        Server::Hosted(Provider::Bedrock),
-        Server::Hosted(Provider::Openrouter),
-        Server::Hosted(Provider::Openai),
-        Server::Yours,
-        Server::Magnitude,
-    ];
+    const ALL: [Server; 2] = [Server::Yours, Server::Magnitude];
 }
 
 /// What a pair brings to the config.
-pub(crate) struct Pair {
+struct Pair {
     /// Who judges, who reviews, and who serves them, as the file says it.
-    pub(crate) label: &'static str,
+    label: &'static str,
     /// Who serves them, as the file says it of a model named with `--model`.
-    pub(crate) host: &'static str,
+    host: &'static str,
     /// The one entry under `models` that both nodes name, when the pair is
     /// one model on one server; none when the judge and the reviewer have an
     /// entry each, `judge` and `reviewer`.
     entry: Option<&'static str>,
     /// The judge's model, under `models.judge`: where it is served. With
     /// `entry`, the whole of that entry: its limits and its server too.
-    pub(crate) judge_model: &'static str,
+    judge_model: &'static str,
     /// What the judge is asked with, under `inference.judge`.
     judge: &'static str,
     /// The reviewer's model, under `models.reviewer`.
-    pub(crate) reviewer_model: &'static str,
+    reviewer_model: &'static str,
     /// What the reviewer is asked with, under `inference.reviewer`.
     reviewer: &'static str,
     /// The judge's `batch_bytes`, and what the file says of it.
     batch: &'static str,
-    pub(crate) needs: Needs,
 }
 
 /// What the judge's and the reviewer's own entries hold after where each is
 /// served: how hard each may be asked.
 const JUDGE_LIMITS: &str = "    timeout_ms: 90000
-";
-/// A hosted model takes many requests at once, and is asked more than the
-/// three a model is asked unless its entry says: the judge's records, and
-/// the reviews.
-const HOSTED_JUDGE: &str = "    concurrency: 16              # requests at once: a hosted model takes many
-";
-const HOSTED_REVIEWER: &str = "    concurrency: 4               # reviews at once
 ";
 const REVIEWER_LIMITS: &str =
     "    timeout_ms: 120000           # two minutes a try,
@@ -308,8 +275,7 @@ const REVIEWER_LIMITS: &str =
 /// how hard it may be asked, and how tangent starts it. One model on one
 /// server, asked three requests at once as any model is unless its entry
 /// says otherwise, so a review's turn does not hold up the judge.
-pub const INKLING: &str = r#"    type: openai                 # Magnitude serves the OpenAI API
-    url: http://127.0.0.1:{{port}}/inference/v1
+pub const INKLING: &str = r#"    url: http://127.0.0.1:{{port}}/inference/v1
     api_key: local
     model: "{{model}}"
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
@@ -328,110 +294,13 @@ pub const INKLING: &str = r#"    type: openai                 # Magnitude serves
 const BATCH: &str = "96000           # a request past this is split; an actor's forty records fit";
 
 impl Server {
-    pub(crate) fn pair(self) -> Pair {
+    fn pair(self) -> Pair {
         match self {
-            Server::Hosted(Provider::Anthropic) => Pair {
-                label: "Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Anthropic's API)",
-                host: "Anthropic's API",
-                entry: None,
-                judge_model: r#"    type: anthropic
-    api_key: "${ANTHROPIC_API_KEY}"   # a key from console.anthropic.com
-    model: claude-haiku-5-5
-"#,
-                judge: r#"    max_tokens: 400              # per record
-    extra: { thinking: { type: disabled } }   # no thinking: the reply is the answer
-"#,
-                reviewer_model: r#"    type: anthropic
-    api_key: "${ANTHROPIC_API_KEY}"
-    model: claude-sonnet-5
-"#,
-                reviewer: r#"    extra:
-      thinking: { type: adaptive }   # it thinks before each query and its report, briefly
-      output_config: { effort: low }
-"#,
-                batch: BATCH,
-                needs: &[("ANTHROPIC_API_KEY", "a key from console.anthropic.com")],
-            },
-            Server::Hosted(Provider::Bedrock) => Pair {
-                label: "Claude Haiku 5.5 judges, Claude Sonnet 5 reviews (Amazon Bedrock)",
-                host: "Amazon Bedrock",
-                entry: None,
-                judge_model: r#"    type: bedrock
-    model: us.anthropic.claude-haiku-5-5
-    aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }   # a US region: Bedrock serves this model there
-"#,
-                judge: r#"    max_tokens: 400              # per record
-    extra: { thinking: { type: disabled } }   # no thinking: the reply is the answer
-"#,
-                reviewer_model: r#"    type: bedrock
-    model: us.anthropic.claude-sonnet-5
-    aws: { profile: "${AWS_PROFILE:-default}", region: us-west-2 }
-"#,
-                reviewer: r#"    extra:
-      thinking: { type: adaptive }   # it thinks before each query and its report, briefly
-      output_config: { effort: low }
-"#,
-                batch: BATCH,
-                needs: &[(
-                    "AWS_PROFILE",
-                    "the AWS profile that calls Bedrock, with access to both models in the US regions; `default` when unset",
-                )],
-            },
-            Server::Hosted(Provider::Openrouter) => Pair {
-                label: "DeepSeek V4 Flash, open weights, judges and reviews (OpenRouter)",
-                host: "OpenRouter",
-                entry: None,
-                judge_model: r#"    type: openai                 # an OpenAI-compatible server
-    url: https://openrouter.ai/api/v1
-    api_key: "${OPENROUTER_API_KEY}"   # a key from openrouter.ai/keys
-    model: deepseek/deepseek-v4-flash-0731
-"#,
-                judge: r#"    max_tokens: 200              # per record
-    temperature: 0.7             # with top_p, the sampling it was measured with
-    extra:
-      top_p: 0.95
-      reasoning: { enabled: false }            # no thinking: the reply is the answer
-      provider: { require_parameters: true }   # only hosts that hold the reply to its schema
-"#,
-                reviewer_model: r#"    type: openai                 # an OpenAI-compatible server
-    url: https://openrouter.ai/api/v1
-    api_key: "${OPENROUTER_API_KEY}"
-    model: deepseek/deepseek-v4-flash-0731
-"#,
-                reviewer: r#"    extra:
-      reasoning: { effort: low }   # it thinks before each query and its report, briefly
-"#,
-                batch: BATCH,
-                needs: &[("OPENROUTER_API_KEY", "a key from openrouter.ai/keys")],
-            },
-            Server::Hosted(Provider::Openai) => Pair {
-                label: "GPT-6 Luna judges, GPT-6.1 Terra reviews (OpenAI's API)",
-                host: "OpenAI's API",
-                entry: None,
-                judge_model: r#"    type: responses              # OpenAI's Responses API
-    api_key: "${OPENAI_API_KEY}"   # a key from platform.openai.com
-    model: gpt-6-luna
-"#,
-                judge: r#"    max_tokens: 400              # per record, its thinking included
-    extra:
-      reasoning: { effort: low }   # little thinking: the reply is the answer
-"#,
-                reviewer_model: r#"    type: responses
-    api_key: "${OPENAI_API_KEY}"
-    model: gpt-6.1-terra
-"#,
-                reviewer: r#"    extra:
-      reasoning: { effort: low }   # it thinks before each query and its report, briefly
-"#,
-                batch: BATCH,
-                needs: &[("OPENAI_API_KEY", "a key from platform.openai.com")],
-            },
             Server::Yours => Pair {
                 label: "A model on this machine judges and reviews (llama-server, mlx_lm.server, Ollama, vLLM)",
                 host: "a server on this machine",
                 entry: None,
-                judge_model: r#"    type: openai                 # an OpenAI-compatible server
-    url: http://localhost:8080/v1   # llama-server, mlx_lm.server or vLLM; Ollama is http://localhost:11434/v1
+                judge_model: r#"    url: http://localhost:8080/v1   # llama-server, mlx_lm.server or vLLM; Ollama is http://localhost:11434/v1
     model: glm-4.7-flash         # EDIT to the name your server gives its model
 "#,
                 judge: r#"    max_tokens: 200              # per record
@@ -440,13 +309,11 @@ impl Server {
       top_p: 0.95
       chat_template_kwargs: { enable_thinking: false }   # no thinking: the reply is the answer
 "#,
-                reviewer_model: r#"    type: openai                 # an OpenAI-compatible server
-    url: http://localhost:8080/v1
+                reviewer_model: r#"    url: http://localhost:8080/v1
     model: glm-4.7-flash         # EDIT, as the judge's
 "#,
                 reviewer: r#""#,
                 batch: BATCH,
-                needs: &[],
             },
             Server::Magnitude => Pair {
                 label: "Tangent Qwen3.6 REAP judges and reviews on this Mac, on a server tangent starts (Magnitude)",
@@ -462,7 +329,6 @@ impl Server {
                 reviewer_model: r#""#,
                 reviewer: r#""#,
                 batch: "32000           # a request past this is split: what the model reads well at once",
-                needs: &[],
             },
         }
     }
@@ -475,7 +341,7 @@ pub struct Choices {
     watch: Vec<Source>,
     server: Server,
     /// The model that judges and the one that reviews, each by the name
-    /// its provider takes. Without them, the provider's two as measured.
+    /// your server gives it. Without them, the model tangent starts.
     models: Option<(String, String)>,
     /// Whether the file is tangent's own, which `tangent watch` writes again
     /// at each start, and not one init leaves to be edited.
@@ -498,7 +364,7 @@ pub fn models(flag: &str) -> Result<(String, String)> {
 }
 
 /// `block` with its `model` line naming `model`.
-pub(crate) fn named(block: &str, model: &str) -> String {
+fn named(block: &str, model: &str) -> String {
     let name = serde_json::Value::from(model).to_string();
     let lines: Vec<String> = block
         .lines()
@@ -546,18 +412,9 @@ impl Choices {
         }
     }
 
-    /// Where the records go to be judged, as the file and init say it: a
-    /// hosted model is sent every one.
-    pub fn records(&self) -> String {
-        match self.server {
-            Server::Yours | Server::Magnitude => {
-                "stay on this machine: the model that judges them runs here".to_string()
-            }
-            hosted => format!(
-                "are sent to {}, every one, to be judged",
-                hosted.pair().host
-            ),
-        }
+    /// Where the records go to be judged, as the file and init say it.
+    pub fn records(&self) -> &'static str {
+        "stay on this machine: the model that judges them runs here"
     }
 
     /// What is under `models`, with each model named: the judge's entry and
@@ -576,13 +433,7 @@ impl Choices {
         };
         match pair.entry {
             Some(entry) => placed(&format!("  {entry}:\n{judge}"), &cache()),
-            None => {
-                let (many, some) = match self.server {
-                    Server::Hosted(_) => (HOSTED_JUDGE, HOSTED_REVIEWER),
-                    _ => ("", ""),
-                };
-                format!("  judge:\n{judge}{JUDGE_LIMITS}{many}  reviewer:\n{reviewer}{REVIEWER_LIMITS}{some}")
-            }
+            None => format!("  judge:\n{judge}{JUDGE_LIMITS}  reviewer:\n{reviewer}{REVIEWER_LIMITS}"),
         }
     }
 
@@ -628,11 +479,10 @@ impl Choices {
         commands
     }
 
-    /// The variables the config reads, each once, the models' first.
+    /// The variables the config reads, each once: its sources'.
     pub fn needs(&self) -> Vec<(&'static str, &'static str)> {
         let mut needs: Vec<(&'static str, &'static str)> = Vec::new();
-        let packs = self.watch.iter().flat_map(|w| w.pack().needs);
-        for need in self.server.pair().needs.iter().chain(packs) {
+        for need in self.watch.iter().flat_map(|w| w.pack().needs) {
             if !needs.iter().any(|(var, _)| var == &need.0) {
                 needs.push(*need);
             }
@@ -675,11 +525,11 @@ impl Choices {
         );
         match self.watched {
             false => header.push_str(&format!(
-                "# To watch something else, or have other models judge it, edit this file as\n\
+                "# To watch something else, or have another model judge it, edit this file as\n\
                  # {DIRECTIONS} says.\n#"
             )),
             true => header.push_str(
-                "# To watch something else, or have other models judge it, give\n\
+                "# To watch something else, or have another model judge it, give\n\
                  # `tangent watch cloud` other flags.\n#",
             ),
         }
@@ -826,107 +676,13 @@ const INKLING_MEMORY: u64 = 16;
 /// The first of Apple's chips tangent starts the local model on: any Apple Silicon (M1+).
 const INKLING_CHIP: u32 = 1;
 
-/// The pair `tangent init cloud`'s flags name, and the models named with
-/// it. `--provider` is that provider's pair as it was measured, or with
-/// `--model` its models by name; `--local` is Inkling on a server tangent
-/// starts, or with `--model` a server of your own. With neither there is
-/// no pair: who is sent the records is the person's to say, and `command`,
-/// what they ran, comes back with each way to say it.
-pub fn served(
-    command: &str,
-    local: bool,
-    provider: Option<Provider>,
-    model: Option<&str>,
-) -> Result<(Server, Option<(String, String)>)> {
-    let named = model.map(models).transpose()?;
-    match (local, provider) {
-        (true, _) if named.is_some() => Ok((Server::Yours, named)),
-        (true, _) => Ok((Server::Magnitude, None)),
-        (false, Some(provider)) => Ok((Server::Hosted(provider), named)),
-        (false, None) if named.is_some() => bail!(
-            "--model names a hosted model with --provider, or with --local a model server of your own"
-        ),
-        (false, None) => {
-            let mut ways = providers(command, set);
-            ways.push(match no_inkling() {
-                None => (
-                    format!("{command} --local"),
-                    "Tangent Qwen3.6 REAP on this Mac: no record leaves it".to_string(),
-                ),
-                Some(_) => (
-                    format!("{command} --local --model <name>"),
-                    "a model server of your own: no record leaves this machine".to_string(),
-                ),
-            });
-            bail!(
-                "say who judges your records. A hosted provider is sent every one:\n\n{}",
-                table(&ways)
-            )
-        }
-    }
-}
-
-/// Whether the environment has a value for `var`.
-pub fn set(var: &str) -> bool {
-    std::env::var(var).is_ok_and(|v| !v.trim().is_empty())
-}
-
-/// A way to name each provider: `command` with `--provider`, and whether
-/// the variable its models read is set, by `set`. The ones that are set
-/// come first, since they are ready to run. Nothing is sent anywhere to
-/// find out: a variable that is set may still hold a key that is refused.
-pub fn providers(command: &str, set: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-    use clap::ValueEnum as _;
-    let mut ways: Vec<(bool, (String, String))> = Provider::value_variants()
-        .iter()
-        .map(|provider| {
-            let name = provider.to_possible_value().expect("no provider is hidden");
-            let (var, _) = Server::Hosted(*provider).pair().needs[0];
-            let state = match (set(var), provider) {
-                (true, _) => format!("{var} is set"),
-                // its config falls back to the profile named `default`
-                (false, Provider::Bedrock) => {
-                    format!("{var} is not set: your AWS profile `default`")
-                }
-                (false, _) => format!("needs {var}"),
-            };
-            (
-                set(var),
-                (format!("{command} --provider {}", name.get_name()), state),
-            )
-        })
-        .collect();
-    ways.sort_by_key(|(set, _)| !set);
-    ways.into_iter().map(|(_, way)| way).collect()
-}
-
-/// The ways as lines to print: each command, and what is to be said of it,
-/// in a column.
-pub fn table(ways: &[(String, String)]) -> String {
-    let width = ways
-        .iter()
-        .map(|(command, _)| command.len())
-        .max()
-        .unwrap_or(0);
-    let lines: Vec<String> = ways
-        .iter()
-        .map(|(command, note)| format!("  {command:width$}   ({note})"))
-        .collect();
-    lines.join("\n")
-}
-
-/// What was run, for a line that says how to run it again: `tangent
-/// <verb> cloud`, with its sources.
-pub fn command(verb: &str, sources: &[Source]) -> String {
-    use clap::ValueEnum as _;
-    let names: Vec<String> = sources
-        .iter()
-        .filter_map(|s| s.to_possible_value())
-        .map(|v| v.get_name().to_string())
-        .collect();
-    match names.is_empty() {
-        true => format!("tangent {verb} cloud"),
-        false => format!("tangent {verb} cloud --sources {}", names.join(",")),
+/// Who serves the models for `tangent init cloud`'s flags, and the models
+/// named. With `--model` it is a server of your own, and its models by
+/// name; without, Tangent Qwen3.6 REAP on a server tangent starts.
+pub fn served(model: Option<&str>) -> Result<(Server, Option<(String, String)>)> {
+    match model.map(models).transpose()? {
+        Some(named) => Ok((Server::Yours, Some(named))),
+        None => Ok((Server::Magnitude, None)),
     }
 }
 
@@ -1009,12 +765,6 @@ fn numbered(brand: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// What Inkling needs of a Mac, in a few words: what the app says beside it
-/// on a Mac that is not one.
-pub fn inkling_needs() -> String {
-    format!("Needs a Mac with an M{INKLING_CHIP} or later and {INKLING_MEMORY} GB of memory")
-}
-
 /// What a model on this machine needs that the file cannot hold, as lines
 /// to print after it is written.
 pub fn local_needs(server: Server) -> Vec<String> {
@@ -1036,7 +786,6 @@ pub fn local_needs(server: Server) -> Vec<String> {
             }
             lines
         }
-        _ => Vec::new(),
     }
 }
 
@@ -1070,9 +819,7 @@ fn unfit(chip: Option<u32>, memory: Option<u64>) -> Option<String> {
 pub fn runs_here(server: Server) -> Result<()> {
     if server == Server::Magnitude {
         if let Some(why) = no_inkling() {
-            bail!(
-                "{why}. `--local --model <name>` is a model server of your own, and `--provider` names who serves a hosted one"
-            );
+            bail!("{why}. `--model <name>` is a model server of your own, at http://localhost:8080/v1");
         }
     }
     Ok(())
@@ -1150,8 +897,6 @@ pub(crate) mod tests {
     use super::*;
     use clap::ValueEnum as _;
     use serde_yaml::Value;
-    use tangent_shared::models::ModelKind;
-    use tangent_shared::sources::common::SourceConfig;
     use tangent_shared::Config;
 
     const EVERY: [Source; 5] = [
@@ -1252,15 +997,12 @@ pub(crate) mod tests {
     }
 
     /// The config init writes is the judge pack's, node for node and setting
-    /// for setting: the same as a config that includes the provider's pack
-    /// and each source's, for the two pairs that have a pack. So what the
+    /// for setting: the same as a config that includes that pack and each
+    /// source's. So what the
     /// pack measured is what init writes.
     #[test]
     fn the_config_is_what_the_packs_say() {
-        for (server, pack) in [
-            (Server::Hosted(Provider::Anthropic), "anthropic"),
-            (Server::Hosted(Provider::Openrouter), "openrouter"),
-        ] {
+        for (server, pack) in [(Server::Yours, "reviewed")] {
             let (_dir, ours) = written(&EVERY, server);
 
             let choices = Choices::new(EVERY.to_vec(), server, None);
@@ -1291,17 +1033,7 @@ pub(crate) mod tests {
             let theirs = Config::load(&path).unwrap().config;
             theirs.validate().unwrap();
 
-            let (mut ours, mut theirs) = (shape(&ours), shape(&theirs));
-            // The pack names Anthropic's address over the local server's it
-            // starts from; the file has no address to name over.
-            for value in [&mut ours, &mut theirs] {
-                if server == Server::Hosted(Provider::Anthropic) {
-                    value["models"]["judge"]
-                        .as_mapping_mut()
-                        .unwrap()
-                        .remove("url");
-                }
-            }
+            let (ours, mut theirs) = (shape(&ours), shape(&theirs));
             // The pack has a row for every source any pack reads; the file,
             // for the sources it has.
             let rows = theirs["inference"]["judge"]["encoding"]["sources"]
@@ -1333,7 +1065,7 @@ pub(crate) mod tests {
     /// pack has it, and the config names those files.
     #[test]
     fn the_briefs_are_the_judge_packs_beside_the_config() {
-        let (dir, cfg) = written(&[Source::Cloudtrail], Server::Hosted(Provider::Anthropic));
+        let (dir, cfg) = written(&[Source::Cloudtrail], Server::Yours);
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
         for (name, pack_file) in BRIEFS {
             assert_eq!(
@@ -1354,103 +1086,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Each pair names the models it says it does, where they are served,
-    /// and its reviewer is the provider's own. Each node names its model.
-    #[test]
-    fn every_pair_names_its_models() {
-        for server in &Server::ALL {
-            let (_dir, cfg) = written(&[Source::Cloudtrail], *server);
-            let (judge, reviewer) = (&cfg.inference["judge"], &cfg.inference["reviewer"]);
-            let (kind, url, judges, reviews) = match server {
-                Server::Hosted(Provider::Anthropic) => (
-                    ModelKind::Anthropic,
-                    None,
-                    "claude-haiku-5-5",
-                    "claude-sonnet-5",
-                ),
-                Server::Hosted(Provider::Bedrock) => (
-                    ModelKind::Bedrock,
-                    None,
-                    "us.anthropic.claude-haiku-5-5",
-                    "us.anthropic.claude-sonnet-5",
-                ),
-                Server::Hosted(Provider::Openrouter) => (
-                    ModelKind::Openai,
-                    Some("https://openrouter.ai/api/v1"),
-                    "deepseek/deepseek-v4-flash-0731",
-                    "deepseek/deepseek-v4-flash-0731",
-                ),
-                Server::Hosted(Provider::Openai) => {
-                    (ModelKind::Responses, None, "gpt-6-luna", "gpt-6.1-terra")
-                }
-                Server::Yours => (
-                    ModelKind::Openai,
-                    Some("http://localhost:8080/v1"),
-                    "glm-4.7-flash",
-                    "glm-4.7-flash",
-                ),
-                Server::Magnitude => (
-                    ModelKind::Openai,
-                    Some("http://127.0.0.1:10100/inference/v1"),
-                    local::MODEL,
-                    local::MODEL,
-                ),
-            };
-            let models = [judge, reviewer].map(|node| &cfg.models[&node.model]);
-            for model in models {
-                assert_eq!(model.kind, kind, "{server:?}");
-                assert_eq!(model.url.as_deref(), url, "{server:?}");
-            }
-            assert_eq!(models.map(|model| model.model.as_str()), [judges, reviews]);
-            assert!(
-                reviewer.inputs.is_empty(),
-                "{server:?}: the plugin calls it"
-            );
-            assert_eq!(reviewer.max_tokens, 8000, "{server:?}");
-        }
-    }
-
-    /// No hosted model is sent llama.cpp's `chat_template_kwargs` or
-    /// Ollama's `reasoning_effort`, which it would refuse; a server of your
-    /// own keeps the first and Inkling on Ollama the second. Sampling
-    /// settings are the local model's and, as its pair was measured,
-    /// OpenRouter's.
-    #[test]
-    fn a_hosted_model_is_sent_no_local_settings() {
-        for server in &Server::ALL {
-            let (_dir, cfg) = written(&[Source::Cloudtrail], *server);
-            let judge = &cfg.inference["judge"];
-            let local = matches!(server, Server::Yours | Server::Magnitude);
-            assert_eq!(
-                judge.extra.contains_key("chat_template_kwargs"),
-                *server == Server::Yours,
-                "{server:?}"
-            );
-            assert_eq!(
-                judge.extra.contains_key("reasoning_effort"),
-                *server == Server::Magnitude,
-                "{server:?}"
-            );
-            let sampled = local || *server == Server::Hosted(Provider::Openrouter);
-            assert_eq!(judge.temperature.is_some(), sampled, "{server:?}");
-            assert_eq!(judge.extra.contains_key("top_p"), sampled, "{server:?}");
-        }
-    }
-
-    /// A hosted pair is asked more at once than a model is unless its
-    /// entry says: sixteen of the judge's requests and four reviews. A
-    /// server of your own is asked the three any model is.
-    #[test]
-    fn a_hosted_pair_is_asked_more_at_once() {
-        let (_dir, hosted) = written(&[Source::Github], Server::Hosted(Provider::Anthropic));
-        assert_eq!(hosted.models["judge"].concurrency, 16);
-        assert_eq!(hosted.models["reviewer"].concurrency, 4);
-        let (_dir, yours) = written(&[Source::Github], Server::Yours);
-        assert_eq!(yours.models["judge"].concurrency, 3);
-        assert_eq!(yours.models["reviewer"].concurrency, 3);
-    }
-
-    /// `--local` is one model on a server tangent starts: one entry under
+    /// The bundled model is one model on a server tangent starts: one entry under
     /// `models`, which the judge and the reviewer both name, asked three
     /// requests at once as any model is, on a server told to serve as
     /// many, with the command that starts it.
@@ -1486,9 +1122,9 @@ pub(crate) mod tests {
         );
         assert_eq!(&*model.model, local::MODEL, "the model the fetch pulls");
         assert_eq!(cfg.inference["judge"].batch_bytes, 32_000);
-        // every other pair's judge may be sent an actor's forty records at once
-        let (_dir, hosted) = written(&[Source::Github], Server::Hosted(Provider::Anthropic));
-        assert_eq!(hosted.inference["judge"].batch_bytes, 96_000);
+        // a server of your own may be sent an actor's forty records at once
+        let (_dir, yours) = written(&[Source::Github], Server::Yours);
+        assert_eq!(yours.inference["judge"].batch_bytes, 96_000);
     }
 
     /// Inkling is not started on a Mac with less memory than it keeps up
@@ -1536,125 +1172,6 @@ pub(crate) mod tests {
         assert_eq!(numbered("Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz"), None);
         assert_eq!(numbered("Apple processor"), None);
         assert_eq!(numbered(""), None);
-        assert_eq!(
-            inkling_needs(),
-            "Needs a Mac with an M1 or later and 16 GB of memory"
-        );
-    }
-
-    /// `--provider` is that provider's pair, or with `--model` its models
-    /// by name, and `--local` is Inkling or, with a model named, a server
-    /// of your own. With neither nothing is picked: the commands come
-    /// back, one for each provider and one that keeps the records here.
-    #[test]
-    fn the_flags_say_who_judges() {
-        let ran = "tangent watch cloud --sources okta";
-        let both = |name: &str| Some((name.to_string(), name.to_string()));
-        assert_eq!(
-            served(ran, false, Some(Provider::Bedrock), None).unwrap(),
-            (Server::Hosted(Provider::Bedrock), None)
-        );
-        assert_eq!(
-            served(ran, false, Some(Provider::Openai), Some("gpt-6-luna")).unwrap(),
-            (Server::Hosted(Provider::Openai), both("gpt-6-luna"))
-        );
-        assert_eq!(
-            served(ran, true, None, None).unwrap(),
-            (Server::Magnitude, None)
-        );
-        assert_eq!(
-            served(ran, true, None, Some("glm-4.7-flash")).unwrap(),
-            (Server::Yours, both("glm-4.7-flash"))
-        );
-        assert!(served(ran, false, None, Some("gpt-6-luna")).is_err());
-
-        let none = served(ran, false, None, None).unwrap_err().to_string();
-        for provider in ["anthropic", "bedrock", "openrouter", "openai"] {
-            assert!(
-                none.contains(&format!("  {ran} --provider {provider} ")),
-                "{none}"
-            );
-        }
-        assert!(none.contains(&format!("  {ran} --local")), "{none}");
-    }
-
-    /// Each provider's command says whether its key is in the environment,
-    /// the ones that are set first; Bedrock's profile has a fallback, which
-    /// is said. The commands stand in a column.
-    #[test]
-    fn a_provider_s_command_says_whether_its_key_is_set() {
-        let ways = providers("tangent up", |var| var == "OPENAI_API_KEY");
-        let lines = table(&ways);
-        assert_eq!(
-            lines,
-            "  tangent up --provider openai       (OPENAI_API_KEY is set)\n\
-             \x20 tangent up --provider anthropic    (needs ANTHROPIC_API_KEY)\n\
-             \x20 tangent up --provider bedrock      (AWS_PROFILE is not set: your AWS profile `default`)\n\
-             \x20 tangent up --provider openrouter   (needs OPENROUTER_API_KEY)"
-        );
-        let ways = providers("tangent init cloud", |var| var == "AWS_PROFILE");
-        assert_eq!(
-            ways[0],
-            (
-                "tangent init cloud --provider bedrock".to_string(),
-                "AWS_PROFILE is set".to_string()
-            )
-        );
-    }
-
-    /// What was run is said back with its sources, as the flag takes them.
-    #[test]
-    fn the_command_is_said_back_with_its_sources() {
-        assert_eq!(command("init", &[]), "tangent init cloud");
-        assert_eq!(
-            command("watch", &[Source::Okta, Source::Github]),
-            "tangent watch cloud --sources okta,github"
-        );
-    }
-
-    /// The file's head and init's last lines say where the records go: a
-    /// hosted model is sent every one, by name, and a model on this machine
-    /// none.
-    #[test]
-    fn the_file_says_where_the_records_go() {
-        for server in &Server::ALL {
-            let choices = Choices::new(vec![Source::Okta], *server, None);
-            let line = format!("#   records  {}\n", choices.records());
-            assert!(choices.header().contains(&line), "{server:?}");
-            let local = matches!(server, Server::Yours | Server::Magnitude);
-            assert_eq!(line.contains("stay on this machine"), local, "{server:?}");
-            assert_eq!(
-                line.contains(&format!("are sent to {}", server.pair().host)),
-                !local,
-                "{server:?}"
-            );
-        }
-    }
-
-    /// The shell's AWS_PROFILE, or `default` when it is unset. The tests
-    /// read the variable and set nothing: it is the whole process's, and
-    /// other tests run beside these.
-    fn profile() -> Option<String> {
-        std::env::var("AWS_PROFILE")
-            .ok()
-            .filter(|p| !p.is_empty())
-            .or_else(|| Some("default".to_string()))
-    }
-
-    /// On Bedrock the source, the judge and the reviewer use one profile,
-    /// the shell's, and the models are called in a US region.
-    #[test]
-    fn on_bedrock_the_models_use_the_sources_profile() {
-        let (_dir, cfg) = written(&[Source::Cloudtrail], Server::Hosted(Provider::Bedrock));
-        let SourceConfig::Cloudtrail(source) = &cfg.sources["aws_audit"] else {
-            panic!("aws_audit is not a cloudtrail source");
-        };
-        assert_eq!(source.profile, profile());
-        for model in ["judge", "reviewer"] {
-            let aws = &cfg.models[model].aws;
-            assert_eq!(aws.profile, profile(), "{model}");
-            assert_eq!(aws.region.as_deref(), Some("us-west-2"), "{model}");
-        }
     }
 
     /// Replay reads only CloudTrail's past, and run reads CloudTrail only
@@ -1663,7 +1180,7 @@ pub(crate) mod tests {
     #[test]
     fn the_commands_are_the_ones_that_read_what_is_watched() {
         let commands = |watch: &[Source]| -> Vec<&'static str> {
-            let choices = Choices::new(watch.to_vec(), Server::Hosted(Provider::Anthropic), None);
+            let choices = Choices::new(watch.to_vec(), Server::Yours, None);
             let config = choices.config();
             let lines = choices.commands();
             for line in &lines {
@@ -1681,7 +1198,7 @@ pub(crate) mod tests {
         assert_eq!(commands(&[Source::Cloudtrail]), [REPLAY]);
         assert_eq!(commands(&[Source::Okta, Source::Github]), [RUN]);
         assert_eq!(commands(&EVERY), [REPLAY, RUN]);
-        let all = Choices::new(EVERY.to_vec(), Server::Hosted(Provider::Anthropic), None);
+        let all = Choices::new(EVERY.to_vec(), Server::Yours, None);
         assert!(
             all.commands()[1].ends_with(
                 "# GitHub, Okta, Google Workspace, Supabase, from an hour back and as it happens"
@@ -1727,32 +1244,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// The models named with a provider are the judge's and the reviewer's,
-    /// by those names, with the provider's settings around each: one name
+    /// The models named are the judge's and the reviewer's, by those names,
+    /// with the same settings around each: one name
     /// is both, and two are the judge's and then the reviewer's.
     #[test]
     fn the_models_named_are_the_judge_and_the_reviewer() {
         let named = [
-            (
-                Server::Hosted(Provider::Anthropic),
-                "claude-sonnet-5",
-                "judges and reviews",
-            ),
-            (
-                Server::Hosted(Provider::Bedrock),
-                "us.anthropic.claude-haiku-5-5",
-                "judges and reviews",
-            ),
-            (
-                Server::Hosted(Provider::Openrouter),
-                "z-ai/glm-4.7-flash",
-                "judges and reviews",
-            ),
-            (
-                Server::Hosted(Provider::Openai),
-                "gpt-6-luna, gpt-6.1-terra",
-                "gpt-6-luna judges, gpt-6.1-terra reviews",
-            ),
+            (Server::Yours, "glm-4.7-flash", "judges and reviews"),
             (
                 Server::Yours,
                 "qwen3.5:122b,glm-4.7-flash",
@@ -1803,7 +1301,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// docs/config.md holds every part a source or a provider puts in the
+    /// docs/config.md holds every part a source or a model's server puts in the
     /// file, as init writes it: the directions are for doing by hand what
     /// the flags do.
     #[test]
@@ -1863,33 +1361,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// A variable two parts read is asked for once: on Bedrock, the profile
-    /// that reads CloudTrail is the one that calls the models.
-    #[test]
-    fn a_variable_is_named_once() {
-        let choices = Choices::new(
-            vec![Source::Cloudtrail],
-            Server::Hosted(Provider::Bedrock),
-            None,
-        );
-        let vars: Vec<&str> = choices.needs().into_iter().map(|(var, _)| var).collect();
-        assert_eq!(vars, ["AWS_PROFILE"]);
-        let choices = Choices::new(
-            vec![Source::Github],
-            Server::Hosted(Provider::Anthropic),
-            None,
-        );
-        let vars: Vec<&str> = choices.needs().into_iter().map(|(var, _)| var).collect();
-        assert_eq!(vars, ["ANTHROPIC_API_KEY", "GITHUB_ORG", "GITHUB_TOKEN"]);
-    }
-
     /// A file of any of the names already there stops init before it writes
     /// one, and every file is left as it was.
     #[test]
     fn refuses_a_file_already_there_and_writes_nothing() {
         let choices = Choices::new(
             vec![Source::Cloudtrail],
-            Server::Hosted(Provider::Anthropic),
+            Server::Yours,
             None,
         );
         for (taken, _) in choices.files() {
@@ -1908,5 +1386,62 @@ pub(crate) mod tests {
                 "mine"
             );
         }
+    }
+
+    /// Each pair names the models it says it does, where they are served.
+    /// Each node names its model, and the plugin calls the reviewer.
+    #[test]
+    fn every_pair_names_its_models() {
+        for server in &Server::ALL {
+            let (_dir, cfg) = written(&[Source::Cloudtrail], *server);
+            let (judge, reviewer) = (&cfg.inference["judge"], &cfg.inference["reviewer"]);
+            let (url, name) = match server {
+                Server::Yours => ("http://localhost:8080/v1", "glm-4.7-flash"),
+                Server::Magnitude => ("http://127.0.0.1:10100/inference/v1", local::MODEL),
+            };
+            for node in [judge, reviewer] {
+                let model = &cfg.models[&node.model];
+                assert_eq!(model.url.as_deref(), Some(url), "{server:?}");
+                assert_eq!(&*model.model, name, "{server:?}");
+            }
+            assert!(
+                reviewer.inputs.is_empty(),
+                "{server:?}: the plugin calls it"
+            );
+            assert_eq!(reviewer.max_tokens, 8000, "{server:?}");
+        }
+    }
+
+    /// With no model named it is the one tangent starts, and a model named
+    /// is on a server of your own: one name judges and reviews, two are the
+    /// judge's and then the reviewer's.
+    #[test]
+    fn the_flag_says_who_judges() {
+        let both = |name: &str| Some((name.to_string(), name.to_string()));
+        assert_eq!(
+            served(Some("glm-4.7-flash")).unwrap(),
+            (Server::Yours, both("glm-4.7-flash"))
+        );
+        assert!(served(Some("a,b,c")).is_err());
+    }
+
+    /// The file's head says where the records go: nowhere, whichever
+    /// server judges them.
+    #[test]
+    fn the_file_says_where_the_records_go() {
+        for server in &Server::ALL {
+            let choices = Choices::new(vec![Source::Okta], *server, None);
+            let line = format!("#   records  {}\n", choices.records());
+            assert!(choices.header().contains(&line), "{server:?}");
+            assert!(line.contains("stay on this machine"), "{server:?}");
+        }
+    }
+
+    /// What a config needs set is what its sources read, each once.
+    #[test]
+    fn a_config_needs_what_its_sources_read() {
+        let choices = Choices::new(vec![Source::Github], Server::Yours, None);
+        let vars: Vec<&str> = choices.needs().into_iter().map(|(var, _)| var).collect();
+        assert_eq!(vars, ["GITHUB_ORG", "GITHUB_TOKEN"]);
     }
 }

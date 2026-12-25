@@ -13,7 +13,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/EthanBlackburn/tangent/
 2. Write the config, in an empty directory:
 
 ```bash
-tangent init cloud --sources cloudtrail,github --provider anthropic
+tangent init cloud --sources cloudtrail,github
 ```
 
 `--sources` is what to watch, one or more of:
@@ -28,48 +28,20 @@ tangent init cloud --sources cloudtrail,github --provider anthropic
 
 Without it, init writes the pipeline with no source yet.
 
-Two models read the records: one judges every record and flags freely, and the other reviews each actor's alerts, with the records to query, and clears what turns out to be ordinary work. You say who serves them, since every record is sent there to be judged: `--provider`, or `--local` for a model on this machine. Init picks neither for you. With no flag it writes nothing, and lists the command for each provider with whether its key is in your environment already:
-
-```
-$ tangent init cloud --sources okta
-Error: say who judges your records. A hosted provider is sent every one:
-
-  tangent init cloud --sources okta --provider openai       (OPENAI_API_KEY is set)
-  tangent init cloud --sources okta --provider anthropic    (needs ANTHROPIC_API_KEY)
-  tangent init cloud --sources okta --provider bedrock      (AWS_PROFILE is not set: your AWS profile `default`)
-  tangent init cloud --sources okta --provider openrouter   (needs OPENROUTER_API_KEY)
-  tangent init cloud --sources okta --local                 (Tangent Qwen3.6 REAP on this Mac: no record leaves it)
-```
-
-`--provider` alone is the pair measured with that provider, in the table below. `--model` with it names other models, each by the exact name the provider takes. One name judges and reviews, and two with a comma are the judge's, then the reviewer's:
+Two models read the records: one judges every record and flags freely, and the other reviews each actor's alerts, with the records to query, and clears what turns out to be ordinary work. Both are on this machine, and no record leaves it. Without `--model`, Tangent Qwen3.6 REAP is both. `--model` names a model on a server of your own, by the exact name the server takes. One name judges and reviews, and two with a comma are the judge's, then the reviewer's:
 
 ```bash
-tangent init cloud --sources okta --provider openrouter
-tangent init cloud --sources okta --provider openai --model gpt-6-luna,gpt-6.1-terra
+tangent init cloud --sources okta                         # Tangent Qwen3.6 REAP, on a server tangent starts
+tangent init cloud --sources okta --model glm-4.7-flash   # a model server of your own
+tangent init cloud --sources okta --model qwen3.5:122b,glm-4.7-flash   # its judge, then its reviewer
 ```
 
-Each provider's settings were measured with the models below, over the logs [tangent-eval](https://github.com/EthanBlackburn/tangent-eval) builds: 71 attacks, and 5,304 ordinary records a model reads.
+| | the model | it needs |
+|---|---|---|
+| without `--model` | Tangent Qwen3.6 REAP, open weights, judges and reviews, on Magnitude. `tangent watch` starts the server, waits until it answers and stops it after | a Mac with an M1 or later and 16 GB of memory (on another machine init stops and says so, before anything is downloaded). A Magnitude of tangent's own and the model (6.5 GB) are downloaded into tangent's cache, each checked, apart from any Magnitude of yours: init offers to, and `tangent model fetch` does it later |
+| with `--model` | the model a server you run gives at `http://localhost:8080/v1` (llama-server, mlx_lm.server, Ollama, vLLM), by the name it gives it | the server running before tangent |
 
-| `--provider` | its pair: judge, then reviewer, and their names for `--model` | attacks caught, of 71 | ordinary records flagged after review, of 5,304 | it needs |
-|---|---|---|---|---|
-| `anthropic` | Claude Haiku 5.5, Claude Sonnet 5, through Anthropic's API: `claude-haiku-5-5,claude-sonnet-5` | 70 (one run, Sonnet 5.5 reviewing) | 40 | `ANTHROPIC_API_KEY` |
-| `bedrock` | the same two on Amazon Bedrock: `us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5` | | | an AWS profile with Bedrock access to both models in every US region: the models are called in us-west-2, and their `us.` profiles may serve a call from another |
-| `openrouter` | DeepSeek V4 Flash, open weights, as both, through OpenRouter: `deepseek/deepseek-v4-flash-0731` | 71 (two runs) | 10 to 13 | `OPENROUTER_API_KEY` |
-| `openai` | GPT-6 Luna, GPT-6.1 Terra, through OpenAI's API: `gpt-6-luna,gpt-6.1-terra` | 71 (one run) | 20 | `OPENAI_API_KEY` |
-
-`--local` is a model on this machine, and no record leaves it:
-
-```bash
-tangent init cloud --sources okta --local                         # Tangent Qwen3.6 REAP, on a server tangent starts
-tangent init cloud --sources okta --local --model glm-4.7-flash   # a model server of your own
-```
-
-| `--local` | the model | measured | it needs |
-|---|---|---|---|
-| alone | Tangent Qwen3.6 REAP, open weights, judges and reviews, on Magnitude. `tangent watch` starts the server, waits until it answers and stops it after | not on the cloud corpus above; measured on macOS recordings | a Mac with an M1 or later and 16 GB of memory (on another machine `--local` stops and says so, before anything is downloaded). A Magnitude of tangent's own and the model (6.5 GB) are downloaded into tangent's cache, each checked, apart from any Magnitude of yours: init offers to, and `tangent model fetch` does it later |
-| with `--model` | the model a server you run gives at `http://localhost:8080/v1` (llama-server, mlx_lm.server, Ollama, vLLM), by the name it gives it | not measured | the server running before tangent |
-
-The corpus is one made-up company, and 36 of its attacks are cases the judge's brief was written against: it says nothing of how much a model flags on your logs.
+Neither has been measured on cloud audit logs.
 
 Init writes over nothing, so the flags are for a new file. [Editing tangent.yaml by hand](config.md) is how to change one already written: to add a source, or change who serves the models.
 
@@ -92,14 +64,14 @@ tangent watch --config tangent.yaml                # the other sources, from an 
 
 Replay reads a past range of CloudTrail from the account's Event history, up to 90 days back, and no other source. `tangent watch` reads the others as they happen, and CloudTrail too once `queue_url` in tangent.yaml names the SQS queue your trail's bucket notifies.
 
-The models' calls are billed to your model account: replay prints about how many records the range holds before it judges any, and Ctrl-C stops it. The reference manual's [Volume and cost](reference.md#volume-and-cost) prices a day.
+Replay prints about how many records the range holds before it judges any, and Ctrl-C stops it.
 
 What the judge flagged is in alerts.ndjson and every verdict in verdicts.ndjson. Each alert is in reviews.ndjson too, with `review`: a verdict (`malicious`, `benign` or `unresolved`), an explanation and what to check first; those are the ones to read. Tangent warns that four enrichment files are missing and runs without them; tangent.yaml says where they come from.
 
 ## `tangent watch cloud`: both steps in one
 
 ```bash
-tangent watch cloud --sources okta,github --provider anthropic
+tangent watch cloud --sources okta,github
 ```
 
 It takes init's flags, and runs the pipeline init would write for them, leaving no file where you are. The config goes to tangent's own directory, `~/.local/share/tangent/cloud` (under `$XDG_DATA_HOME` when that is set), written again at each start, and tangent runs there: the alerts, their reviews, the lake and each actor's history are kept there too, and the next start goes on from them. It prints where they are.
@@ -117,7 +89,7 @@ On a Mac, a review that upholds its alert is a notification too: `malicious` wit
 checked 41 activities · 1 flagged
 ```
 
-It starts only with what it needs. A variable from the table above that is not set stops it, with the list, where `tangent watch --config` would leave the source idle. With `--local` it downloads the model first, after asking. One `watch cloud` runs at a time.
+It starts only with what it needs. A variable from the table above that is not set stops it, with the list, where `tangent watch --config` would leave the source idle. Without `--model` it downloads the model first, after asking. One `watch cloud` runs at a time.
 
 It reads each source as it happens, from an hour back. CloudTrail is among them only when `CLOUDTRAIL_QUEUE_URL` holds its trail's queue; its last day is step 3's replay, on a config of your own.
 
@@ -132,17 +104,11 @@ tangent up              # with a Tangent icon in the menu bar
 tangent up --headless   # without one
 ```
 
-It watches the Mac it runs on, in the background: what each program runs, opens and connects to, and what you ask Claude Code, a session (a terminal tab, an app, an agent) at a time. It goes on through a closed terminal, sleep and a restart, until `tangent down`. There is nothing to choose but who judges:
+It watches the Mac it runs on, in the background: what each program runs, opens and connects to, and what you ask Claude Code, a session (a terminal tab, an app, an agent) at a time. It goes on through a closed terminal, sleep and a restart, until `tangent down`. There is nothing to choose.
 
-| | judges and reviews | where your records go | it needs |
-|---|---|---|---|
-| alone, or `--local` | Tangent Qwen3.6 REAP, on a server tangent starts | nowhere: the model runs on this Mac | a Mac with an M1 or later and 16 GB of memory. The model (6.5 GB) is downloaded first, after asking. On another Mac the first `tangent up` starts Tangent's sensor and menu bar icon and opens its window on Models & Keys, with the providers in it, for you to choose one, and remembers the choice (with `--headless` it lists the commands instead): it does not send your records to a hosted model unasked |
-| `--provider anthropic` | Claude Haiku 5.5 judges, Claude Sonnet 5 reviews, through Anthropic's API | each session's summary is sent there, with its command lines, its paths and your prompts; a review sends the records it queries and the files it reads | `ANTHROPIC_API_KEY` |
-| `--provider bedrock` | the same two on Amazon Bedrock | the same, to Bedrock | an AWS profile with Bedrock access to both models in the US regions (`AWS_PROFILE`, or `default`) |
-| `--provider openai` | GPT-6 Luna judges, GPT-6.1 Terra reviews, through OpenAI's API. Not measured on the recorded Mac attacks | the same, to OpenAI | `OPENAI_API_KEY` |
-| `--provider openrouter` | DeepSeek V4 Flash, open weights, judges and reviews, through OpenRouter. Not measured on the recorded Mac attacks | the same, to OpenRouter | `OPENROUTER_API_KEY` |
+Tangent Qwen3.6 REAP judges and reviews, on a server tangent starts, so your records go nowhere: the model runs on this Mac. It needs a Mac with an M1 or later and 16 GB of memory, and the model (6.5 GB) is downloaded first, after asking. A Mac the model is not started on is not watched, and `tangent up` says why.
 
-Tangent Qwen3.6 REAP is a REAP-pruned (`256 -> 64` experts/layer) and multi-task LoRA-healed `Qwen3.6-35B-A3B` (`Q4_K_M`, 6.5 GB) trained on real macOS Endpoint Security recordings for both JSON judging and multi-turn DataFusion SQL review. Claude Haiku 5.5 with Claude Sonnet 5.5 is the hosted pair measured on [tangent-eval](https://github.com/EthanBlackburn/tangent-eval/tree/main/macos); Sonnet 5 reviews now. OpenAI's and OpenRouter's models are each provider's cloud pair, asked with the room a session's verdict takes, and have not been run on those attacks.
+Tangent Qwen3.6 REAP is a REAP-pruned (`256 -> 64` experts/layer) and multi-task LoRA-healed `Qwen3.6-35B-A3B` (`Q4_K_M`, 6.5 GB) trained on real macOS Endpoint Security recordings for both JSON judging and multi-turn DataFusion SQL review.
 
 Two things are yours to do, once:
 
@@ -210,6 +176,6 @@ It is safe to run on the Mac you work on. The project is a directory made for th
 
 That server listens on your Mac's own address on its network and not on 127.0.0.1, since an upload to 127.0.0.1 is one that went nowhere. What is sent still goes from your Mac to your Mac, but for the few seconds the attack takes another device on that network could reach the server, to fetch the script or to send it something it throws away. So the command says so with its steps, before it runs them. Naming the attack is asking for it, and nothing is asked in the terminal. Tangent's app runs the same two from its Simulate menu: its window shows each step and what the attack cannot do, and runs it when you agree there. Activity then has it: each step as it runs, and from the moment the judge flags it, its review as that happens, the reviewer's reasoning and each thing it looks up. Over the review is how the drill ended, drawn as the verdict lands: caught and cleared, or caught and found malicious.
 
-The watch then says what it makes of it, in the app and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. With the hosted pair the judge flagged both and the reviewer then called them benign, rightly: it worked out from the records that the files were made by the command that took or changed them and went no further than this Mac. That is the two passes doing their work, and the alert is the thing to look for. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
+The watch then says what it makes of it, in the app and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. The alert is the thing to look for: the reviewer may then call it benign, rightly, when it works out from the records that the files were made by the command that took or changed them and went no further than this Mac. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
 
 `tangent init mac` writes the same pipeline where you are, to edit and to run with `tangent watch --config tangent.yaml`: tangent.yaml, the two briefs, and profiles.yaml, which says what each known program is expected to read, start and connect to. [packs/macos](../packs/macos) describes each part.

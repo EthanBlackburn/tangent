@@ -34,14 +34,11 @@ pub const FILES: &[(&str, &str)] = files![
     "enrich-ip/ingest.yaml",
     "behavior-baseline/ingest.yaml",
     "judge/ingest.yaml",
-    "judge/hosted.yaml",
     "judge/judge.md",
     "judge/judge.schema.json",
     "judge/review.yaml",
     "judge/review.md",
     "judge/reviewed.yaml",
-    "judge/anthropic.yaml",
-    "judge/openrouter.yaml",
     "cloudtrail/ingest.yaml",
     "github/ingest.yaml",
     "okta/ingest.yaml",
@@ -61,7 +58,7 @@ pub const FILES: &[(&str, &str)] = files![
 /// to include.
 const DATA: &[&str] = &["macos/profiles.yaml"];
 
-/// A file's name after `pack:`: `judge/hosted.yaml` is `judge/hosted`, and a
+/// A file's name after `pack:`: `judge/review.yaml` is `judge/review`, and a
 /// pack's ingest.yaml is the pack's own, `cloudtrail/ingest.yaml`
 /// `cloudtrail`. A file that is not YAML has none, nor has a pack's data.
 fn name_of(file: &str) -> Option<&str> {
@@ -360,8 +357,7 @@ mod tests {
             Some("behavior-baseline/ingest.yaml")
         );
         assert_eq!(path_of("judge"), Some("judge/ingest.yaml"));
-        assert_eq!(path_of("judge/hosted"), Some("judge/hosted.yaml"));
-        assert_eq!(path_of("judge/anthropic"), Some("judge/anthropic.yaml"));
+        assert_eq!(path_of("judge/review"), Some("judge/review.yaml"));
         assert_eq!(path_of("cloudtrail"), Some("cloudtrail/ingest.yaml"));
         assert_eq!(
             path_of("google_workspace"),
@@ -371,7 +367,7 @@ mod tests {
             "cloudtrails",
             "",
             "judge/ingest",
-            "judge/hosted.yaml",
+            "judge/review.yaml",
             "judge/judge.md",
             "macos/profiles",
             "cloudtrail/",
@@ -386,9 +382,6 @@ mod tests {
             "pack:github",
             "pack:google_workspace",
             "pack:judge",
-            "pack:judge/anthropic",
-            "pack:judge/hosted",
-            "pack:judge/openrouter",
             "pack:judge/review",
             "pack:judge/reviewed",
             "pack:macos",

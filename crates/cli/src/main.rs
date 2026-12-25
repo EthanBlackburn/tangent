@@ -38,50 +38,22 @@ struct Cli {
     command: Commands,
 }
 
-/// What a cloud pipeline watches and who judges it, for `tangent init
-/// cloud` and `tangent watch cloud`.
+/// What a cloud pipeline watches and the model that judges it, for
+/// `tangent init cloud` and `tangent watch cloud`.
 #[derive(clap::Args, Debug)]
 struct Cloud {
     /// What to watch, one or more: --sources cloudtrail,github. Without
     /// it init writes the pipeline with no source yet
     #[arg(long, value_enum, value_delimiter = ',')]
     sources: Vec<init::Source>,
-    /// A model on this machine, so no record leaves it: Tangent Qwen3.6
-    /// REAP judges and reviews, on a server
-    /// tangent starts with the pipeline (a Mac with an M1 or later and
-    /// 16 GB of memory). With --model, a model server of your own at
-    /// http://localhost:8080/v1 instead, which tangent does not start
+    /// A model on a server of your own at http://localhost:8080/v1,
+    /// which tangent does not start, by the exact name it takes: one
+    /// judges and reviews, and two with a comma are the judge's, then
+    /// the reviewer's (--model qwen3.5:122b,glm-4.7-flash). Without it
+    /// Tangent Qwen3.6 REAP judges and reviews, on a server tangent
+    /// starts with the pipeline (a Mac with an M1 or later and 16 GB of
+    /// memory)
     #[arg(long)]
-    local: bool,
-    /// Who serves the models: the pair measured with that provider,
-    /// a model that judges and one that reviews
-    #[arg(long, value_enum, conflicts_with = "local")]
-    provider: Option<init::Provider>,
-    /// Other models than the provider's pair, or with --local your
-    /// server's, by the exact name each takes: one judges and reviews,
-    /// and two with a comma are the judge's, then the reviewer's
-    /// (--model gpt-6-luna,gpt-6.1-terra)
-    #[arg(long)]
-    model: Option<String>,
-}
-
-/// Who judges a Mac's pipeline, for `tangent init mac` and the watch
-/// `tangent up` starts.
-#[derive(clap::Args, Debug)]
-struct Mac {
-    /// Who serves the models, in place of one on this Mac: that
-    /// provider's pair, a model that judges and one that reviews.
-    /// Each session's summary is sent there, with its command lines,
-    /// its paths and your prompts. Claude Haiku 5.5 judges and
-    /// Claude Sonnet 5 reviews (anthropic, bedrock)
-    #[arg(long, value_enum)]
-    provider: Option<init::Provider>,
-    /// Other models than the provider's pair, by the exact name each
-    /// takes: one judges and reviews, and two with a comma are the
-    /// judge's, then the reviewer's. For a model of the pair your
-    /// account is not served
-    /// (--model us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5)
-    #[arg(long, requires = "provider")]
     model: Option<String>,
 }
 
@@ -90,10 +62,8 @@ struct Mac {
 enum Written {
     /// Your cloud and SaaS audit logs (CloudTrail, GitHub, Okta, ...)
     ///
-    /// You say who judges them: --provider names who serves a hosted
-    /// pair, and is sent every record, and --local keeps the records on
-    /// this machine. With neither, it lists each and says which has its
-    /// key in the environment already.
+    /// A model on this machine judges them, so no record leaves it: the
+    /// one tangent starts, or with --model one on a server of your own.
     Cloud(Cloud),
     /// This Mac: what each program runs, opens and connects to, and what
     /// you ask Claude Code
@@ -101,8 +71,7 @@ enum Written {
     /// A model on this Mac judges it, so nothing the sensor reads leaves
     /// the machine: Tangent Qwen3.6 REAP, on a server tangent starts with
     /// the pipeline (a Mac with an M1 or later and 16 GB of memory).
-    /// --provider has a hosted pair judge it instead.
-    Mac(Mac),
+    Mac,
 }
 
 /// What `tangent watch` runs a pipeline for.
@@ -110,16 +79,14 @@ enum Written {
 enum Watch {
     /// Your cloud and SaaS audit logs (CloudTrail, GitHub, Okta, ...)
     ///
-    /// You say who judges them: --provider names who serves a hosted
-    /// pair, and is sent every record, and --local keeps the records on
-    /// this machine. With neither, it lists each and says which has its
-    /// key in the environment already.
+    /// A model on this machine judges them, so no record leaves it: the
+    /// one tangent starts, or with --model one on a server of your own.
     Cloud(Cloud),
     /// The watch of this Mac, as the job `tangent up` gives launchd runs
     /// it. A Mac is watched with `tangent up`, and this refuses anyone
     /// else
     #[command(hide = true)]
-    Mac(Mac),
+    Mac,
 }
 
 /// What `tangent model` does with the model that runs on this machine.
@@ -127,7 +94,7 @@ enum Watch {
 enum ModelCommand {
     /// Download Magnitude and Tangent Qwen3.6 REAP (6.5 GB) into tangent's cache
     ///
-    /// What `tangent init cloud --local` offers to do. A Magnitude of
+    /// What `tangent init cloud` offers to do. A Magnitude of
     /// tangent's own and the model it pulls go under ~/.cache/tangent/models,
     /// apart from any Magnitude of yours: the release is pinned and checked
     /// against its SHA-256, and the model against its digest. A fetch that
@@ -210,8 +177,8 @@ enum Commands {
     /// (~/.local/share/tangent), written again at each start, and run from
     /// there, where its alerts and reviews are written and the next start
     /// goes on from what it has learned. It starts only with what it
-    /// needs: a variable that is not set stops it, and --local downloads
-    /// the model first
+    /// needs: a variable that is not set stops it, and the model is
+    /// downloaded first
     #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Watch {
         #[command(subcommand)]
@@ -230,11 +197,6 @@ enum Commands {
         /// the alert malicious
         #[arg(long, global = true)]
         no_notify: bool,
-        /// Load saved API keys from the macOS Login Keychain (via
-        /// `Tangent.app`) and non-secret settings from `service.json` before
-        /// starting (used by `tangent up`'s LaunchAgent).
-        #[arg(long, global = true, hide = true)]
-        keychain: bool,
     },
 
     /// Start watching this Mac in the background with the native menu bar,
@@ -245,29 +207,9 @@ enum Commands {
     /// your user so watching survives terminal closes, sleep, and reboots
     /// with no daily sudo prompts.
     ///
-    /// The first one, on a Mac the model on it is not started on (one
-    /// Intel, or with under 16 GB of memory) and with no model
-    /// chosen, installs Tangent and opens its window on Models &
-    /// Keys: choose a model there, with a provider's key, and watching
-    /// starts then. With --headless it lists the commands instead.
+    /// A Mac the model is not started on (one Intel, or with under 16 GB
+    /// of memory) is not watched, and it says why.
     Up {
-        /// Who serves the models, in place of one on this Mac: that
-        /// provider's pair, a model that judges and one that reviews. Each
-        /// session's summary is sent there. It is remembered: `tangent up`
-        /// alone starts what the last one named.
-        #[arg(long, value_enum, conflicts_with = "local")]
-        provider: Option<init::Provider>,
-        /// Tangent Qwen3.6 REAP on this Mac, so no record leaves it (an M1 or
-        /// later, with 16 GB of memory). `tangent up` alone starts it on
-        /// such a Mac. The choice is remembered
-        #[arg(long)]
-        local: bool,
-        /// Other models than the provider's pair, by the exact name each
-        /// takes: the judge's, then the reviewer's, with a comma.
-        /// It is remembered with the provider, and a `--provider` without it
-        /// is that provider's pair again
-        #[arg(long, conflicts_with = "local")]
-        model: Option<String>,
         /// Without the menu bar: the watcher and the sensor run, and a
         /// review that upholds an alert is still a notification. It is of
         /// this start: a `tangent up` without it puts the menu bar back
@@ -373,7 +315,7 @@ enum Commands {
         json: bool,
     },
 
-    /// The model that runs on this machine with `--local`
+    /// The model that runs on this machine
     Model {
         #[command(subcommand)]
         command: ModelCommand,
@@ -543,49 +485,27 @@ async fn main() -> Result<()> {
         Commands::Config { config } => print!("{}", show_config(&config)?),
 
         Commands::Init {
-            watch:
-                Written::Cloud(Cloud {
-                    sources,
-                    local,
-                    provider,
-                    model,
-                }),
+            watch: Written::Cloud(Cloud { sources, model }),
         } => {
-            let command = init::command("init", &sources);
-            let (server, models) = init::served(&command, local, provider, model.as_deref())?;
+            let (server, models) = init::served(model.as_deref())?;
             init::run(Path::new("."), sources, server, models).await?
         }
         Commands::Init {
-            watch: Written::Mac(Mac { provider, model }),
-        } => {
-            let models = model.as_deref().map(init::models).transpose()?;
-            mac::run(Path::new("."), provider, models).await?
-        }
+            watch: Written::Mac,
+        } => mac::run(Path::new(".")).await?,
 
         Commands::Watch {
-            watch:
-                Some(Watch::Cloud(Cloud {
-                    sources,
-                    local,
-                    provider,
-                    model,
-                })),
+            watch: Some(Watch::Cloud(Cloud { sources, model })),
             no_notify,
-            keychain,
             ..
         } => {
-            if keychain {
-                service::load_keychain_env(&watch::data_dir("mac")?)?;
-            }
             watch::sourced(&sources)?;
-            let command = init::command("watch", &sources);
-            let (server, models) = init::served(&command, local, provider, model.as_deref())?;
+            let (server, models) = init::served(model.as_deref())?;
             watch::cloud(sources, server, models, no_notify).await?
         }
         Commands::Watch {
-            watch: Some(Watch::Mac(Mac { provider, model })),
+            watch: Some(Watch::Mac),
             no_notify,
-            keychain,
             ..
         } => {
             // launchd names the job it starts, and a terminal names none
@@ -597,28 +517,16 @@ async fn main() -> Result<()> {
             let dir = watch::data_dir("mac")?;
             std::fs::create_dir_all(&dir)?;
             service::says_in(&dir);
-            if keychain {
-                service::load_keychain_env(&dir)?;
-            }
-            // Who judges is what `tangent up` last chose, unless this says.
-            let (provider, models) = match (provider, model.as_deref()) {
-                (None, None) => service::chosen(&dir),
-                (provider, model) => (provider, model.map(init::models).transpose()?),
-            };
             // before anything connects: the clients read them once
             trust::settle(&dir);
-            watch::mac(provider, models, no_notify).await?
+            watch::mac(no_notify).await?
         }
         Commands::Watch {
             watch: None,
             config,
             once,
             no_notify,
-            keychain,
         } => {
-            if keychain {
-                service::load_keychain_env(&watch::data_dir("mac")?)?;
-            }
             // clap shows the help when neither is given.
             let Some(config) = config else {
                 anyhow::bail!("watch cloud, or watch --config <FILE>");
@@ -626,15 +534,7 @@ async fn main() -> Result<()> {
             watch::config(config, once, no_notify).await?
         }
 
-        Commands::Up {
-            provider,
-            local,
-            model,
-            headless,
-        } => {
-            let models = model.as_deref().map(init::models).transpose()?;
-            service::up(provider, local, models, headless).await?
-        }
+        Commands::Up { headless } => service::up(headless).await?,
         Commands::Down { all } => service::down(all).await?,
         Commands::Status { json, follow } => {
             service::show_status(json).await?;
@@ -825,61 +725,29 @@ mod tests {
     use super::*;
 
     /// Init's command line, and watch's, which is the same: what to watch
-    /// is its subcommand, a provider is named alone or with other models
-    /// than its pair, and a model on this machine is --local, not a
-    /// provider.
+    /// is its subcommand, and a model on a server of your own is named for
+    /// a cloud pipeline. No flag names a provider.
     #[test]
-    fn init_and_watch_take_what_to_watch_and_who_judges_it() {
+    fn init_and_watch_take_what_to_watch_and_the_model() {
         for command in ["init", "watch"] {
             let parses =
                 |args: &[&str]| Cli::try_parse_from([&["tangent", command], args].concat()).is_ok();
             assert!(!parses(&[]), "{command} alone lists what it can watch");
             assert!(parses(&["cloud"]));
             assert!(parses(&["cloud", "--sources", "okta,github"]));
-            assert!(parses(&["cloud", "--local"]));
-            assert!(parses(&["cloud", "--local", "--model", "glm-4.7-flash"]));
-            assert!(parses(&[
-                "cloud",
-                "--provider",
-                "openai",
-                "--model",
-                "gpt-6-luna"
-            ]));
-            assert!(parses(&["cloud", "--provider", "openai"]));
-            assert!(!parses(&[
-                "cloud",
-                "--local",
-                "--provider",
-                "openai",
-                "--model",
-                "gpt-6-luna"
-            ]));
-            assert!(!parses(&[
-                "cloud",
-                "--provider",
-                "local",
-                "--model",
-                "glm-4.7-flash"
-            ]));
+            assert!(parses(&["cloud", "--model", "glm-4.7-flash"]));
+            assert!(!parses(&["cloud", "--local"]), "every model is local");
+            assert!(!parses(&["cloud", "--provider", "openai"]));
             assert!(!parses(&["--sources", "okta"]), "the sources are cloud's");
             assert!(parses(&["mac"]));
-            assert!(parses(&["mac", "--provider", "bedrock"]));
-            assert!(!parses(&["mac", "--hosted"]), "a provider is named");
+            assert!(!parses(&["mac", "--provider", "bedrock"]));
             assert!(
-                parses(&["mac", "--provider", "openai", "--model", "gpt-6-luna"]),
-                "a provider's models are named where an account is not served its pair"
-            );
-            assert!(
-                !parses(&["mac", "--model", "gpt-6-luna"]),
-                "Inkling is the one model that runs here"
+                !parses(&["mac", "--model", "glm-4.7-flash"]),
+                "one model runs on a Mac"
             );
             assert!(
                 !parses(&["mac", "--sources", "okta"]),
                 "a Mac is watched whole"
-            );
-            assert!(
-                !parses(&["mac", "--local"]),
-                "a Mac is judged here unless --provider"
             );
         }
     }
@@ -932,21 +800,12 @@ mod tests {
     }
 
     #[test]
-    fn config_shows_the_default_url_only_where_it_is_read() {
+    fn config_shows_the_default_url() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("tangent.yaml");
-        std::fs::write(
-            &file,
-            "models:\n  cloud: { type: bedrock, model: m }\n  local: { type: openai, model: m }\n",
-        )
-        .unwrap();
+        std::fs::write(&file, "models:\n  local: { model: m }\n").unwrap();
         let shown = show_config(&file).unwrap();
         let value: Value = serde_yaml::from_str(&shown).unwrap();
-        assert_eq!(
-            value["models"]["cloud"].get("url"),
-            None,
-            "bedrock reads no url: {shown}"
-        );
         assert_eq!(
             value["models"]["local"]["url"],
             Value::from("http://localhost:8080/v1"),
@@ -963,7 +822,7 @@ mod tests {
         std::fs::write(
             &file,
             "sources:\n  input: { type: file, path: in.ndjson, decoding: { format: { type: ndjson } } }\n\
-             models:\n  m: { type: openai, model: m }\n\
+             models:\n  m: { model: m }\n\
              inference:\n  first: { model: m, prompt_file: p.txt, inputs: [input, second] }\n  \
              second: { model: m, prompt_file: p.txt, inputs: [first] }\n\
              sinks:\n  looped: { type: file, path: looped.ndjson, inputs: [second] }\n",
@@ -977,16 +836,16 @@ mod tests {
     fn background_service_verbs_parse() {
         let ok = |args: &[&str]| Cli::try_parse_from([&["tangent"], args].concat()).is_ok();
         assert!(ok(&["up"]));
-        assert!(ok(&["up", "--provider", "bedrock"]));
-        assert!(ok(&["up", "--local"]));
-        assert!(!ok(&["up", "--provider", "bedrock", "--local"]));
-        assert!(!ok(&["up", "--hosted"]), "a provider is named");
+        assert!(ok(&["up", "--headless"]));
+        assert!(!ok(&["up", "--provider", "bedrock"]));
+        assert!(!ok(&["up", "--local"]), "every model is local");
         assert!(ok(&["down"]));
         assert!(ok(&["down", "--all"]));
         assert!(ok(&["status"]));
         assert!(ok(&["status", "--json"]));
         assert!(ok(&["uninstall"]));
         assert!(ok(&["uninstall", "--purge"]));
-        assert!(ok(&["watch", "mac", "--provider", "anthropic", "--keychain"]));
+        assert!(ok(&["watch", "mac"]));
+        assert!(!ok(&["watch", "mac", "--keychain"]));
     }
 }

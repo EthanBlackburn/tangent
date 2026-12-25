@@ -13,9 +13,7 @@
 //!   unprivileged, connecting to the daemon's sockets.
 //! - the menu bar (user, with a screen): `tangent-sensor menubar`.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -23,7 +21,6 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::init::{self, Provider, Server};
 use crate::mac::{self, Mac};
 use crate::{fetch, local, status, watch};
 
@@ -45,58 +42,10 @@ const OLD_LABELS: [&str; 3] = [
 const OLD_DAEMON_PLIST: &str = "/Library/LaunchDaemons/com.ethanblackburn.tangent.sensor.plist";
 /// How long the switch in System Settings is waited for.
 const APPROVED_WITHIN: Duration = Duration::from_secs(300);
-const SERVICE_FILE: &str = "service.json";
 const LEGACY_ENV_FILE: &str = "env";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const FDA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
-/// A provider as `--provider` and service.json name it.
-fn provider_name(provider: Provider) -> String {
-    use clap::ValueEnum as _;
-    let value = provider.to_possible_value().expect("no provider is hidden");
-    value.get_name().to_string()
-}
-
-/// Persisted service state in `<data_dir>/service.json`: the active provider
-/// (`None` for local Inkling 2 Mini) and any non-secret environment variables
-/// (such as `AWS_PROFILE`). Secret API keys are stored exclusively in the
-/// macOS Login Keychain through `Tangent.app`.
-fn read_service_json(dir: &Path) -> Value {
-    fs::read_to_string(dir.join(SERVICE_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({}))
-}
-
-fn read_choice(dir: &Path) -> Option<Option<Provider>> {
-    use clap::ValueEnum as _;
-    let val = read_service_json(dir);
-    match val.get("provider")? {
-        Value::Null => Some(None),
-        Value::String(name) => Provider::from_str(name, false).ok().map(Some),
-        _ => None,
-    }
-}
-
-/// The models `tangent up --model` last named, the judge's and the
-/// reviewer's: service.json's `models`, which is not there for a pair.
-fn read_named(dir: &Path) -> Option<(String, String)> {
-    let val = read_service_json(dir);
-    match val.get("models")?.as_array()?.as_slice() {
-        [Value::String(judge), Value::String(reviewer)] => Some((judge.clone(), reviewer.clone())),
-        _ => None,
-    }
-}
-
-/// Who judges, as `tangent up` last left it in `dir`: the provider, none
-/// being the model on this Mac, and the models it named, if it named any.
-/// The watch's job names neither: it is one file for every Mac.
-pub fn chosen(dir: &Path) -> (Option<Provider>, Option<(String, String)>) {
-    let provider = read_choice(dir).flatten();
-    (provider, read_named(dir).filter(|_| provider.is_some()))
-}
-
 /// Has what this process prints from here on go to `dir`'s `daemon.log`:
 /// what the watch says before it has a log of its own, and a panic's last
 /// words. launchd would write them to a file its job named, and the job is
@@ -112,47 +61,6 @@ pub fn says_in(dir: &Path) {
         libc::dup2(log.as_raw_fd(), 1);
         libc::dup2(log.as_raw_fd(), 2);
     }
-}
-
-fn read_nonsecret_env(dir: &Path) -> BTreeMap<String, String> {
-    let val = read_service_json(dir);
-    let mut out = BTreeMap::new();
-    if let Some(map) = val.get("env").and_then(Value::as_object) {
-        for (k, v) in map {
-            if !is_secret_var(k) {
-                if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    out.insert(k.clone(), s.to_string());
-                }
-            }
-        }
-    }
-    out
-}
-
-fn write_service_state(
-    dir: &Path,
-    provider: Option<Provider>,
-    named: Option<&(String, String)>,
-    nonsecret_env: Option<&BTreeMap<String, String>>,
-) -> Result<()> {
-    let mut root = read_service_json(dir);
-    let map = root.as_object_mut().expect("object");
-    map.insert("provider".to_string(), json!(provider.map(provider_name)));
-    match named {
-        Some((judge, reviewer)) => map.insert("models".to_string(), json!([judge, reviewer])),
-        None => map.remove("models"),
-    };
-    if let Some(env) = nonsecret_env {
-        let filtered: serde_json::Map<String, Value> = env
-            .iter()
-            .filter(|(k, v)| !is_secret_var(k) && !v.trim().is_empty())
-            .map(|(k, v)| (k.clone(), Value::String(v.trim().to_string())))
-            .collect();
-        map.insert("env".to_string(), Value::Object(filtered));
-    }
-    let body = serde_json::to_string_pretty(&root)?;
-    fs::write(dir.join(SERVICE_FILE), format!("{body}\n"))
-        .with_context(|| format!("writing {}", dir.join(SERVICE_FILE).display()))
 }
 
 /// Locates `Tangent.app/Contents/MacOS/tangent-sensor` to broker macOS Login
@@ -172,57 +80,6 @@ fn keychain_broker() -> Option<PathBuf> {
     None
 }
 
-/// Lists stored secret variable names from the macOS Login Keychain without
-/// decrypting any secret values (never prompts for Keychain unlock).
-fn keychain_list() -> BTreeSet<String> {
-    let Some(app) = keychain_broker() else {
-        return BTreeSet::new();
-    };
-    let Ok(out) = Command::new(&app)
-        .args(["key", "list"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return BTreeSet::new();
-    };
-    if !out.status.success() {
-        return BTreeSet::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// Stores one secret in the macOS Login Keychain via stdin to `Tangent.app`
-/// (the value never appears in argv, `ps`, or on disk).
-fn keychain_set(name: &str, value: &str) -> Result<()> {
-    let app = keychain_broker()
-        .context("Tangent.app is not installed, so API keys cannot be stored in the Keychain")?;
-    let mut child = Command::new(&app)
-        .args(["key", "set", name])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting {} key set", app.display()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(value.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        bail!(
-            "storing {name} in macOS Keychain failed{}",
-            if err.is_empty() { String::new() } else { format!(": {err}") }
-        );
-    }
-    Ok(())
-}
-
 /// Removes every Tangent entry from the macOS Login Keychain (called by
 /// `tangent uninstall` before `/Applications/Tangent.app` is deleted).
 fn keychain_clear_all() {
@@ -237,64 +94,9 @@ fn keychain_clear_all() {
         .status();
 }
 
-/// Loads non-secret settings from `<dir>/service.json` and secret API keys
-/// from the macOS Login Keychain into this process's environment when not
-/// already set (used by `tangent watch mac --keychain` under launchd).
-pub fn load_keychain_env(dir: &Path) -> Result<()> {
-    for (key, value) in read_nonsecret_env(dir) {
-        if std::env::var_os(&key).is_none() {
-            std::env::set_var(&key, &value);
-        }
-    }
-    let app = keychain_broker()
-        .context("Tangent.app is not installed, so API keys cannot be read from the Keychain")?;
-    let out = Command::new(&app)
-        .args(["key", "dump"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .with_context(|| format!("running {} key dump", app.display()))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        bail!(
-            "reading API keys from macOS Keychain failed{}",
-            if err.is_empty() { String::new() } else { format!(": {err}") }
-        );
-    }
-    for (key, value) in parse_env(&String::from_utf8_lossy(&out.stdout)) {
-        if std::env::var_os(&key).is_none() {
-            std::env::set_var(&key, &value);
-        }
-    }
-    Ok(())
-}
-
-fn parse_env(text: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            let key = k.trim();
-            if !key.is_empty() {
-                map.insert(key.to_string(), v.trim().to_string());
-            }
-        }
-    }
-    map
-}
-
-/// `tangent up [--provider <name> | --local]`: installs the privileged
-/// sensor daemon if needed (one sudo prompt) and starts the unprivileged Mac
-/// watcher + native menu bar in the background.
-pub async fn up(
-    provider_flag: Option<Provider>,
-    local_flag: bool,
-    model_flag: Option<(String, String)>,
-    headless: bool,
-) -> Result<()> {
+/// `tangent up`: has the app register its jobs and starts the unprivileged
+/// Mac watcher and the native menu bar in the background.
+pub async fn up(headless: bool) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("`tangent up` manages the macOS background watcher and menu bar, and this machine is not a Mac");
     }
@@ -307,126 +109,37 @@ pub async fn up(
     let dir = watch::data_dir("mac")?;
     fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
 
-    // What this one says, or what the last one did. Nothing hosted is
-    // picked for whoever has named none: that is the model on this Mac,
-    // where it has the memory to be started unasked, and where it has not
-    // the choice is theirs to make.
-    let provider = match (provider_flag, local_flag) {
-        (Some(provider), _) => Some(provider),
-        (None, true) => None,
-        (None, false) => match read_choice(&dir) {
-            Some(last) => last,
-            None => match mac::say_who("tangent up") {
-                // Nobody to ask but the terminal, without the app
-                Some(say) if headless => bail!("{say}"),
-                Some(say) => return choose_in_the_app(&dir, &say).await,
-                None => None,
-            },
-        },
-    };
-    // The models go with the provider they were named for: naming a
-    // provider again is its pair again, and `tangent up` alone is what the
-    // last one started.
-    let named = match (model_flag, provider_flag, local_flag) {
-        (Some(models), _, _) => Some(models),
-        (None, None, false) => read_named(&dir).filter(|_| provider.is_some()),
-        (None, _, _) => None,
-    };
-
-    // Validate host eligibility (an M1 or later with 16 GB, for local).
-    let mac = Mac::new(provider).naming(named.clone())?.watched();
-    mac::runs_here_as(&mac, "tangent up")?;
-
-    // Gather provider secrets (from current shell or already in macOS Keychain)
-    // and non-secret settings (like AWS_PROFILE, kept in service.json).
-    let mut pending_secrets: Vec<(String, String)> = Vec::new();
-    let mut nonsecret_env = read_nonsecret_env(&dir);
-    if provider.is_some() {
-        let in_keychain = keychain_list();
-        let mut available = BTreeSet::new();
-        for key in &in_keychain {
-            available.insert(key.clone());
-        }
-        for key in nonsecret_env.keys() {
-            available.insert(key.clone());
-        }
-        for (var, _) in mac.needs() {
-            if let Some(val) = std::env::var(var).ok().filter(|v| !v.trim().is_empty()) {
-                available.insert(var.to_string());
-                if is_secret_var(var) {
-                    pending_secrets.push((var.to_string(), val));
-                } else {
-                    nonsecret_env.insert(var.to_string(), val);
-                }
-            }
-        }
-        // As the watch asks it: a variable the file has a fallback
-        // for, as Bedrock's profile has `default`, is not missing.
-        let missing = watch::unset(&mac.config(), &mac.needs(), |name| {
-            available
-                .contains(name)
-                .then(|| std::ffi::OsString::from("set"))
-        });
-        if !missing.is_empty() {
-            let lines: Vec<String> = missing
-                .iter()
-                .map(|(v, d)| format!("  {v}  ({d})"))
-                .collect();
-            bail!(
-                "it reads these from the environment or macOS Keychain, and they are not set:\n{}",
-                lines.join("\n")
-            );
-        }
-        if provider == Some(Provider::Bedrock)
-            && init::set("AWS_ACCESS_KEY_ID")
-            && !nonsecret_env.contains_key("AWS_PROFILE")
-        {
-            println!(
-                "This shell's AWS keys are not kept: the background watcher signs in with the profile `default` in ~/.aws. Set AWS_PROFILE to name another."
-            );
-        }
-    }
+    // The model runs on this Mac, or nothing judges it.
+    mac::runs_here()?;
+    let mac = Mac::new().watched();
 
     // Write pipeline config & fetch plugins + sensor + local model if needed.
     crate::init::place(&dir, &mac.files())?;
     let config = dir.join("tangent.yaml");
     fetch::missing(&config).await?;
 
-    if mac.server() == Server::Magnitude {
-        let root = local::root()?;
-        let missing = local::missing(&root);
-        if !missing.nothing() {
-            if !crate::init::ask_to_fetch(&missing, &root) {
-                bail!(
-                    "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it"
-                );
-            }
-            local::fetch(&root).await?;
+    let root = local::root()?;
+    let missing = local::missing(&root);
+    if !missing.nothing() {
+        if !crate::init::ask_to_fetch(&missing, &root) {
+            bail!(
+                "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it"
+            );
         }
+        local::fetch(&root).await?;
     }
-
-    // 1. The keys, kept under the app's signature.
-    for (var, val) in &pending_secrets {
-        keychain_set(var, val)?;
-    }
-    write_service_state(
-        &dir,
-        provider,
-        named.as_ref(),
-        provider.is_some().then_some(&nonsecret_env),
-    )?;
-    // Remove any legacy plaintext `env` file now that secrets live in Keychain.
+    // A file of keys an earlier tangent left in the clear.
     let _ = fs::remove_file(dir.join(LEGACY_ENV_FILE));
 
-    // 2. The jobs. The watch reads who judges from service.json, so one that
-    //    is up already is started again to read this choice.
+    // The jobs. A watch that is up already is started again, to run the
+    // files just written.
     let watching = is_agent_loaded(WATCH_LABEL);
     // What the last watch left is not this one's: without this, the wait
     // below reads yesterday's error as today's.
     let _ = fs::remove_file(dir.join(status::FILE));
     let wanted: &[&str] = if headless {
         // No menu bar now, and none at the next login. The app stays where
-        // it is, for the watch's notifications and its keys.
+        // it is, for the watch's notifications.
         service(&app, &["unregister", "app"])?;
         &["sensor", "watch"]
     } else {
@@ -441,7 +154,7 @@ pub async fn up(
         kickstart(WATCH_LABEL)?;
     }
 
-    // 3. Wait briefly for watcher startup to confirm watching vs missing FDA.
+    // Wait briefly for watcher startup to confirm watching vs missing FDA.
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut final_snap = None;
     while Instant::now() < deadline {
@@ -454,8 +167,8 @@ pub async fn up(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
-    let (who, pair) = mac::brief_of(provider, named.as_ref());
-    let model_label = format!("{pair} · {who}");
+    let (who, model) = mac::BRIEF;
+    let model_label = format!("{model} · {who}");
 
     if let Some(snap) = &final_snap {
         if snap.needs_fda {
@@ -562,22 +275,6 @@ fn counted(n: f64) -> String {
     }
 }
 
-/// What stands where a figure will be while too little has been measured
-/// to work it out, with how long that is.
-fn measuring(seconds_left: f64) -> String {
-    let minutes = (seconds_left / 60.0).ceil().max(1.0);
-    format!("measuring, ready in about {minutes:.0} min")
-}
-
-/// USD as it is read: cents when there are some, else to four places.
-fn dollars(usd: f64) -> String {
-    if usd >= 0.1 {
-        format!("${usd:.2}")
-    } else {
-        format!("${usd:.4}")
-    }
-}
-
 /// What `tangent health` says, and whether all of it is well: each line a
 /// name and its value, a line that needs attention marked.
 fn health_lines(
@@ -643,8 +340,7 @@ fn health_lines(
         spoken(behind_by as f64)
     );
     // not answering, and then answering too slowly for what comes in
-    let trouble = (s.auth_error.clone())
-        .or_else(|| s.model_down.as_ref().map(|why| format!("not responding: {why}")))
+    let trouble = (s.model_down.as_ref().map(|why| format!("not responding: {why}")))
         .or_else(|| {
             (flow("behind").and_then(Value::as_bool) == Some(true))
                 .then(|| format!("not keeping up: {with_the_judge}"))
@@ -699,29 +395,6 @@ fn health_lines(
         if let Some(v) = n("/tokens_per_activity") {
             lines.push(("Tokens per activity", counted(v), false));
         }
-        let unpriced = || "unknown: a model has no listed price".to_string();
-        lines.push((
-            "Cost per activity",
-            match (n("/cost_per_activity"), n("/measuring_seconds_left")) {
-                (Some(v), _) => dollars(v),
-                (None, Some(left)) => measuring(left),
-                _ => unpriced(),
-            },
-            false,
-        ));
-        lines.push((
-            "Cost per day",
-            match (n("/cost_per_day"), n("/measuring_seconds_left")) {
-                (Some(v), _) => format!(
-                    "{} from the last {:.1} h measured",
-                    dollars(v),
-                    n("/measured_hours").unwrap_or(0.0)
-                ),
-                (None, Some(left)) => measuring(left),
-                _ => unpriced(),
-            },
-            false,
-        ));
         if let (Some(second), Some(day)) = (n("/activities_per_second"), n("/activities_per_day")) {
             lines.push(("Activities", format!("{second:.2}/s · {}/day", counted(day)), false));
         }
@@ -757,7 +430,6 @@ pub fn health(as_json: bool) -> Result<bool> {
             "watching": alive,
             "sensor_connected": sensor,
             "needs_fda": s.is_some_and(|s| s.needs_fda),
-            "auth_error": s.and_then(|s| s.auth_error.clone()),
             "model_down": s.and_then(|s| s.model_down.clone()),
             "flow": s.and_then(|s| s.flow.clone()),
             "started_at": s.and_then(|s| s.started_at.clone()),
@@ -800,29 +472,17 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     };
 
     if as_json {
-        let nonsecret = read_nonsecret_env(&dir);
-        let in_keychain = keychain_list();
-        let named = read_named(&dir);
-        let choices = choices(read_choice(&dir), named.as_ref(), init::no_inkling(), |var| {
-            if is_secret_var(var) {
-                (init::set(var) || in_keychain.contains(var)).then(|| "set".to_string())
-            } else {
-                std::env::var(var)
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-                    .or_else(|| nonsecret.get(var).cloned())
-            }
-        });
-        let auth_error = if alive {
-            snap.as_ref().and_then(|s| s.auth_error.clone())
-        } else {
-            None
-        };
+        let unfit = crate::init::no_inkling();
+        let (name, models) = mac::BRIEF;
         let out = json!({
-            "choices": choices,
+            "model": {
+                "name": name,
+                "models": models,
+                "ready": unfit.is_none(),
+                "note": unfit,
+            },
             "state": effective_state,
             "alive": alive,
-            "auth_error": auth_error,
             "daemon_socket": daemon_socket,
             "daemon_socket_path": es_sock.display().to_string(),
             "app_installed": app_installed,
@@ -834,10 +494,6 @@ pub async fn show_status(as_json: bool) -> Result<()> {
         return Ok(());
     }
 
-    // Installed, with no model chosen yet
-    let unset = effective_state == "stopped"
-        && read_choice(&dir).is_none()
-        && mac::say_who("tangent up").is_some();
     let state_line = match effective_state {
         "watching" => {
             let pid = snap.as_ref().and_then(|s| s.pid).unwrap_or(0);
@@ -851,9 +507,6 @@ pub async fn show_status(as_json: bool) -> Result<()> {
                 .and_then(|s| s.error.as_deref())
                 .unwrap_or("unknown error");
             format!("error: {msg}")
-        }
-        _ if unset => {
-            "needs configuration (choose a model in the app's Models & Keys, or with `tangent up --provider`)".to_string()
         }
         _ => "paused / not running (run `tangent up` to start)".to_string(),
     };
@@ -870,14 +523,10 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     };
     println!("  Sensor   {sensor_line}");
     if let Some(s) = &snap {
-        // an earlier watch's models are not this one's
-        if !s.models.is_empty() && !unset {
+        if !s.models.is_empty() {
             println!("  Models   {}", s.models);
         }
         if alive {
-            if let Some(auth_err) = &s.auth_error {
-                println!("  Auth     {auth_err}");
-            }
             let mut line = format!("{} sessions checked · {} flagged", s.checked, s.flagged);
             if s.pending > 0 {
                 line.push_str(&format!(" · {} reviewing", s.pending));
@@ -899,88 +548,9 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Whether an environment variable holds a secret (never echoed in
-/// `status --json`).
-fn is_secret_var(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper.contains("KEY") || upper.contains("TOKEN") || upper.contains("SECRET")
-}
-
-/// Who can judge this Mac, for the menu bar's Models menu and companion window:
-/// the model on this Mac and each provider's pair, in `--provider`'s order.
-/// Each has the arguments `tangent up` starts it with, whether it is the one
-/// `up` last started, whether it can be started from where there is nobody to
-/// ask, its configurable environment variables (secrets as booleans only, never
-/// values), and when it cannot start yet, why.
-fn choices(
-    chosen: Option<Option<Provider>>,
-    named: Option<&(String, String)>,
-    no_inkling: Option<String>,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> Vec<Value> {
-    use clap::ValueEnum as _;
-    let (name, models) = mac::brief(None);
-    let mut choices = vec![json!({
-        "provider": "local",
-        "name": name,
-        "models": models,
-        "args": ["up", "--local"],
-        "current": chosen == Some(None),
-        "ready": no_inkling.is_none(),
-        "note": no_inkling.map(|_| init::inkling_needs()),
-        "env_vars": [],
-    })];
-    for provider in Provider::value_variants() {
-        let mac = Mac::new(Some(*provider)).watched();
-        let config = mac.config();
-        let needs = mac.needs();
-        let missing = watch::unset(&config, &needs, |name| {
-            lookup(name).map(std::ffi::OsString::from)
-        });
-        let note = (!missing.is_empty()).then(|| {
-            let vars: Vec<&str> = missing.iter().map(|(var, _)| *var).collect();
-            format!("Needs {}", vars.join(", "))
-        });
-        let env_vars: Vec<Value> = needs
-            .iter()
-            .map(|(var, desc)| {
-                let required = config.contains(&format!("${{{var}}}"));
-                let secret = is_secret_var(var);
-                let val = lookup(var);
-                let mut item = json!({
-                    "name": var,
-                    "description": desc,
-                    "required": required,
-                    "secret": secret,
-                    "set": val.is_some(),
-                });
-                if !secret {
-                    item["value"] = json!(val);
-                }
-                item
-            })
-            .collect();
-        // the one that is running says the models it runs with
-        let named = named.filter(|_| chosen == Some(Some(*provider)));
-        let (name, models) = mac::brief_of(Some(*provider), named);
-        let prov = provider_name(*provider);
-        choices.push(json!({
-            "provider": prov,
-            "name": name,
-            "models": models,
-            "args": ["up", "--provider", prov],
-            "current": chosen == Some(Some(*provider)),
-            "ready": missing.is_empty(),
-            "note": note,
-            "env_vars": env_vars,
-        }));
-    }
-    choices
-}
-
 /// `tangent uninstall [--purge]`: cleanly stops and removes the user
 /// LaunchAgents, root LaunchDaemon, `/var/run/tangent`, both copies of
-/// `Tangent.app`, and the API keys `tangent up --provider` kept. Keeps the rest
+/// `Tangent.app`, and the API keys an earlier tangent kept. Keeps the rest
 /// of `~/.local/share/tangent/mac` unless `--purge` is passed.
 pub async fn uninstall(purge: bool) -> Result<()> {
     if !cfg!(target_os = "macos") {
@@ -995,7 +565,8 @@ pub async fn uninstall(purge: bool) -> Result<()> {
     if let Some(app) = &app {
         service(app, &["unregister", "watch", "sensor", "app"])?;
     }
-    // Remove API keys from the macOS Login Keychain before Tangent.app goes.
+    // The API keys an earlier tangent kept in the Login Keychain, before
+    // Tangent.app goes.
     keychain_clear_all();
 
     if let Ok(dir) = watch::data_dir("mac") {
@@ -1021,7 +592,7 @@ pub async fn uninstall(purge: bool) -> Result<()> {
 
 // MARK: the app and its jobs
 
-/// The sensor in an app: what registers the app's jobs and keeps its keys.
+/// The sensor in an app: what registers the app's jobs.
 const SENSOR_IN_APP: &str = "Contents/MacOS/tangent-sensor";
 
 /// The Tangent.app this tangent goes with: the one it is inside, as
@@ -1170,36 +741,6 @@ async fn registered(app: &Path, wanted: &[&str]) -> Result<bool> {
     Ok(false)
 }
 
-/// `tangent up` for whoever has named nobody to judge, on a Mac where
-/// Inkling is not started unasked: the sensor and the menu bar are
-/// registered, and the app's window opens on its models, where a provider's
-/// key is set and a pair is picked. Nothing is judged until one is, and
-/// nothing is remembered, so the next `tangent up` is this one again. `ways`
-/// is each way to say it in a terminal instead.
-async fn choose_in_the_app(_dir: &Path, ways: &str) -> Result<()> {
-    let app = app()?;
-    before_the_app()?;
-    let was_running = is_agent_loaded(APP_LABEL);
-    if !registered(&app, &["sensor", "app"]).await? {
-        println!("Tangent's switch in System Settings is still off: General -> Login Items & Extensions -> Tangent. Then `tangent up` again.");
-        return Ok(());
-    }
-    // One that starts now opens its window itself, having found nobody
-    // chosen; one that was up is asked to, as opening the app again does.
-    if was_running {
-        let _ = Command::new("/usr/bin/open").arg(&app).status();
-    }
-
-    println!("Tangent needs configuration.");
-    println!("  Choose a model in the window that opened, under Models & Keys. Watching starts once you do.");
-    println!("  Or choose one here:\n");
-    // the reason first, then the commands
-    for line in ways.lines() {
-        println!("  {line}");
-    }
-    Ok(())
-}
-
 fn launch_agents_dir() -> Result<PathBuf> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1283,19 +824,6 @@ mod tests {
         assert_eq!(Jobs::read("nothing of the kind"), None);
     }
 
-    /// The watch's job names nobody: who judges is what `tangent up` left,
-    /// and models are a provider's.
-    #[test]
-    fn the_watch_reads_who_was_chosen() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(chosen(dir.path()), (None, None));
-        let named = ("j".to_string(), "r".to_string());
-        write_service_state(dir.path(), Some(Provider::Anthropic), Some(&named), None).unwrap();
-        assert_eq!(chosen(dir.path()), (Some(Provider::Anthropic), Some(named.clone())));
-        write_service_state(dir.path(), None, None, None).unwrap();
-        assert_eq!(chosen(dir.path()), (None, None));
-    }
-
     #[test]
     fn health_is_well_only_when_every_line_is() {
         let snap = |edit: &dyn Fn(&mut Value)| {
@@ -1312,15 +840,11 @@ mod tests {
         assert_eq!(said("First pass"), "2.3s median · 4.5s 95th percentile");
         assert_eq!(said("Flagged to verdict"), "none yet");
 
-        // a watcher that is not running, a sensor that is not there, a
-        // model that is refused: each is not well
+        // a watcher that is not running, a sensor that is not there: each
+        // is not well
         assert!(!health_lines(Some(&well), false, true).0);
         assert!(!health_lines(Some(&well), true, false).0);
         assert!(!health_lines(None, false, true).0);
-        let refused = snap(&|v| v["auth_error"] = json!("Your AWS sign-in has expired."));
-        let (healthy, lines) = health_lines(Some(&refused), true, true);
-        assert!(!healthy);
-        assert!(lines.iter().any(|l| l.0 == "Models" && l.2));
         assert_eq!((spoken(48.4), spoken(85.0)), ("48s".into(), "1m 25s".into()));
 
         // each of the three says healthy or not, and why
@@ -1413,25 +937,13 @@ mod tests {
 
         let used = snap(&|v| {
             v["usage"] = json!({"output_tokens_per_second": {"judge": 84.6}, "tokens_per_activity": 5234.0,
-                "cost_per_activity": 0.0041, "cost_per_day": 2.4, "measured_hours": 6.25,
                 "activities_per_second": 0.118, "activities_per_day": 10195.0})
         });
         let (_, lines) = health_lines(Some(&used), true, true);
         let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
         assert_eq!(said("Output speed"), "judge 85 tok/s");
         assert_eq!(said("Tokens per activity"), "5.2k");
-        assert_eq!(said("Cost per activity"), "$0.0041");
-        assert_eq!(said("Cost per day"), "$2.40 from the last 6.2 h measured");
         assert_eq!(said("Activities"), "0.12/s · 10.2k/day");
-
-        let young = snap(&|v| {
-            v["usage"] = json!({"output_tokens_per_second": {"judge": 84.6},
-                "measured_hours": 0.03, "measuring_seconds_left": 192.0})
-        });
-        let (_, lines) = health_lines(Some(&young), true, true);
-        let said = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
-        assert_eq!(said("Cost per day"), "measuring, ready in about 4 min");
-        assert_eq!(said("Cost per activity"), "measuring, ready in about 4 min");
     }
 
     /// A watch has its sensor once it is watching, and no watch has none:
@@ -1446,97 +958,4 @@ mod tests {
         assert!(!has_its_sensor(None));
     }
 
-    #[test]
-    fn service_json_stores_nonsecret_env_and_refuses_secrets() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut vars = BTreeMap::new();
-        vars.insert("AWS_PROFILE".to_string(), "prod".to_string());
-        vars.insert("ANTHROPIC_API_KEY".to_string(), "sk-ant-never-on-disk".to_string());
-        write_service_state(dir.path(), Some(Provider::Bedrock), None, Some(&vars)).unwrap();
-
-        let text = fs::read_to_string(dir.path().join(SERVICE_FILE)).unwrap();
-        assert!(!text.contains("sk-ant-never-on-disk"), "secrets must never touch service.json");
-        assert_eq!(read_choice(dir.path()), Some(Some(Provider::Bedrock)));
-        assert_eq!(
-            read_nonsecret_env(dir.path()).get("AWS_PROFILE").map(String::as_str),
-            Some("prod")
-        );
-    }
-
-    /// The menu bar is given each way to judge this Mac: the one in use,
-    /// and for one that cannot be started from there, why.
-    #[test]
-    fn the_menu_bar_is_told_who_can_judge() {
-        let small = Some("this Mac has 16 GB of memory".to_string());
-        let said = choices(Some(Some(Provider::Bedrock)), None, small, |var| match var {
-            "OPENAI_API_KEY" => Some("sk-secret-do-not-leak".to_string()),
-            "AWS_PROFILE" => Some("prod".to_string()),
-            _ => None,
-        });
-        assert_eq!(said.len(), 5, "this Mac, and four providers");
-        assert_eq!(said[0]["provider"], "local");
-        assert_eq!(said[0]["args"], json!(["up", "--local"]));
-        assert_eq!(said[0]["ready"], false);
-        assert_eq!(said[0]["name"], "This Mac");
-        assert_eq!(said[0]["note"], "Needs a Mac with an M1 or later and 16 GB of memory");
-        let by = |name: &str| {
-            said.iter()
-                .find(|c| c["args"] == json!(["up", "--provider", name]))
-                .unwrap()
-                .clone()
-        };
-        // Bedrock's profile has `default` to fall back on, and is non-secret.
-        assert_eq!(by("bedrock")["current"], true);
-        assert_eq!(by("bedrock")["ready"], true);
-        assert_eq!(by("bedrock")["name"], "Bedrock");
-        assert_eq!(by("bedrock")["models"], "Claude Haiku 5.5 + Sonnet 5");
-        assert_eq!(by("bedrock")["note"], Value::Null);
-        assert_eq!(by("bedrock")["env_vars"][0]["name"], "AWS_PROFILE");
-        assert_eq!(by("bedrock")["env_vars"][0]["secret"], false);
-        assert_eq!(by("bedrock")["env_vars"][0]["value"], "prod");
-
-        // Secret API keys report `set: true` but never echo the secret value.
-        let openai = by("openai");
-        assert_eq!(openai["ready"], true);
-        assert_eq!(openai["env_vars"][0]["name"], "OPENAI_API_KEY");
-        assert_eq!(openai["env_vars"][0]["secret"], true);
-        assert_eq!(openai["env_vars"][0]["set"], true);
-        assert!(openai["env_vars"][0].get("value").is_none());
-        assert!(!serde_json::to_string(&said).unwrap().contains("sk-secret"));
-
-        assert_eq!(by("anthropic")["current"], false);
-        assert_eq!(by("anthropic")["ready"], false);
-        assert_eq!(by("anthropic")["note"], "Needs ANTHROPIC_API_KEY");
-        assert_eq!(by("anthropic")["env_vars"][0]["set"], false);
-    }
-
-    /// Before anybody is chosen no way is the one in use, the model on
-    /// this Mac included, and the app is told so; once it is chosen it is.
-    #[test]
-    fn nobody_is_in_use_until_somebody_is_chosen() {
-        let said = choices(None, None, None, |_| None);
-        assert!(said.iter().all(|c| c["current"] == false), "{said:?}");
-        assert_eq!(said[0]["ready"], true);
-        assert_eq!(said[0]["note"], Value::Null);
-        let said = choices(Some(None), None, None, |_| None);
-        assert_eq!(said[0]["current"], true);
-        assert_eq!(said[0]["note"], Value::Null);
-        assert!(said[1..].iter().all(|c| c["current"] == false));
-    }
-
-    #[test]
-    fn who_judges_persists_in_service_json() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_choice(dir.path()), None);
-        write_service_state(dir.path(), Some(Provider::Bedrock), None, None).unwrap();
-        assert_eq!(read_choice(dir.path()), Some(Some(Provider::Bedrock)));
-        // the models named go with the provider, and a pair has none
-        let named = ("a".to_string(), "b".to_string());
-        write_service_state(dir.path(), Some(Provider::Bedrock), Some(&named), None).unwrap();
-        assert_eq!(read_named(dir.path()), Some(named));
-        write_service_state(dir.path(), Some(Provider::Bedrock), None, None).unwrap();
-        assert_eq!(read_named(dir.path()), None);
-        write_service_state(dir.path(), None, None, None).unwrap();
-        assert_eq!(read_choice(dir.path()), Some(None));
-    }
 }

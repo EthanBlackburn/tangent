@@ -106,14 +106,12 @@ inference:
     group_by: [_norm.org, _norm.actor]
     batch_bytes: {{batch_bytes}}
     encoding: { type: ndjson }   # a summary is sent as it is, a JSON line
-    unreached: hold              # a model that is not reached, or will not serve the key: its sessions wait and are asked again
-    cache: true                  # the brief is kept by the provider between requests, and read back at a tenth of its price or less
+    unreached: hold              # a model that is not reached: its sessions wait and are asked again
 
   # The reviewer settles what the judge marked. It has no inputs: plugin
   # macos_review holds the conversation with it.
   reviewer:
     model: {{reviewer_entry}}
-{{reviewer}}
     prompt_file: review.md
     max_tokens: 8000             # a turn: its thinking, and a query or the report
 
