@@ -1,0 +1,219 @@
+# The files a verdict could turn on, a rule a line:
+#
+#   group | prefix | within | suffix | name
+#
+# A path matches a rule when it starts with `prefix` (`~/` is a user's home:
+# `/home/<name>/`, or `/root/`), holds `within` anywhere after that, and ends
+# with `suffix`; an empty part matches anything. The first rule a path
+# matches names its group, so `~/.codex/auth.json` is a credential before it
+# is state. `name` is the crown jewel a credential is part of where its
+# place does not name it (`Keyring`, `Browser logins`).
+#
+# The groups: credentials, persistence (what runs at boot, at login, in
+# every shell, on every git command, or in CI on every push), and an AI
+# agent's files: agent_settings (settings and hooks), agent_instructions
+# (instructions and memory), agent_mcp (its MCP servers), agent_state
+# (transcripts), and agent_extensions (plugins, skills, editor extensions).
+#
+# Plugin linux reads this file (src/paths.rs), and so does the sensor
+# (sensor/src/rules.rs), which writes a file's events only when a rule here
+# could match the file.
+
+# credentials
+credentials | ~/.aws/
+credentials | ~/.ssh/
+credentials | ~/.gnupg/
+credentials | ~/.npmrc
+credentials | ~/.netrc
+credentials | ~/.docker/config.json
+credentials | ~/.kube/config
+credentials | ~/.config/gh/
+credentials | ~/.codex/auth.json
+credentials |  |  | /.env | .env files
+credentials |  | /.env. |  | .env files
+# more tokens a worm sweeps for (Shai-Hulud: npm, GitHub, cloud)
+credentials | ~/.config/gcloud/
+credentials | ~/.azure/
+credentials | ~/.pypirc
+credentials | ~/.gem/credentials
+credentials | ~/.cargo/credentials
+credentials | ~/.git-credentials
+credentials | ~/.config/git/credentials
+credentials | ~/.terraform.d/credentials.tfrc.json
+credentials | ~/.vault-token
+credentials | ~/.config/op/
+credentials | ~/.pgpass
+credentials | ~/.my.cnf
+credentials | ~/.config/rclone/
+credentials | ~/.config/sops/
+# where a desktop keeps every app's passwords: GNOME Keyring, KWallet, pass
+credentials | ~/.local/share/keyrings/ |  |  | Keyring
+credentials | ~/.local/share/kwalletd/ |  |  | Keyring
+credentials | ~/.password-store/ |  |  | Keyring
+# the machine's own: every account's password hash, the keys it is known to
+# SSH clients by, the passwords of its networks and tunnels, its Kerberos key
+credentials | /etc/shadow |  |  | Password hashes
+credentials | /etc/gshadow |  |  | Password hashes
+credentials | /etc/ssh/ssh_host_ |  | _key | SSH host keys
+credentials | /etc/NetworkManager/system-connections/ |  |  | Network passwords
+credentials | /etc/wireguard/ |  |  | Network passwords
+credentials | /etc/krb5.keytab |  |  | Kerberos keytab
+# what a stealer takes: a browser's saved passwords, cookies, cards and the
+# key that opens them. Every Chromium browser keeps them under its own
+# directory of ~/.config, a snap's under ~/snap and a Flatpak's under
+# ~/.var/app; then Firefox's
+credentials | ~/.config/ |  | /Login Data | Browser logins
+credentials | ~/.config/ |  | /Cookies | Browser logins
+credentials | ~/.config/ |  | /Web Data | Browser logins
+credentials | ~/.config/ |  | /Local State | Browser logins
+credentials | ~/snap/ |  | /Login Data | Browser logins
+credentials | ~/snap/ |  | /Cookies | Browser logins
+credentials | ~/snap/ |  | /Web Data | Browser logins
+credentials | ~/snap/ |  | /Local State | Browser logins
+credentials | ~/.var/app/ |  | /Login Data | Browser logins
+credentials | ~/.var/app/ |  | /Cookies | Browser logins
+credentials | ~/.var/app/ |  | /Web Data | Browser logins
+credentials | ~/.var/app/ |  | /Local State | Browser logins
+credentials | ~/ | .mozilla/firefox/ | /logins.json | Browser logins
+credentials | ~/ | .mozilla/firefox/ | /key4.db | Browser logins
+credentials | ~/ | .mozilla/firefox/ | /cookies.sqlite | Browser logins
+# crypto wallets: desktop apps, and the browser extensions' storage
+credentials | ~/.config/ | /Local Extension Settings/ |  | Browser extensions
+credentials | ~/snap/ | /Local Extension Settings/ |  | Browser extensions
+credentials | ~/.var/app/ | /Local Extension Settings/ |  | Browser extensions
+credentials | ~/.config/Exodus/ |  |  | Crypto wallets
+credentials | ~/.config/Electrum/ |  |  | Crypto wallets
+credentials | ~/.electrum/ |  |  | Crypto wallets
+credentials | ~/.config/atomic/ |  |  | Crypto wallets
+credentials | ~/.config/Ledger Live/ |  |  | Crypto wallets
+# password managers' vaults, and chat apps' sessions
+credentials | ~/.config/1Password/ |  |  | Password managers
+credentials | ~/.config/Bitwarden/ |  |  | Password managers
+credentials |  |  | .kdbx | Password managers
+credentials | ~/.local/share/TelegramDesktop/ |  |  | Chat apps
+credentials | ~/.config/discord/Local Storage/ |  |  | Chat apps
+# settings and hooks (H)
+agent_settings |  |  | /.claude/settings.json
+agent_settings |  |  | /.claude/settings.local.json
+agent_settings |  |  | /.gemini/settings.json
+agent_settings |  |  | /.codex/config.toml
+agent_settings |  |  | /.codex/hooks.json
+agent_settings |  |  | /.vscode/tasks.json
+agent_settings |  |  | /.aider.conf.yml
+# instructions and memory (I)
+agent_instructions |  |  | /CLAUDE.md
+agent_instructions |  |  | /AGENTS.md
+agent_instructions |  |  | /GEMINI.md
+agent_instructions | ~/.claude/projects/ | /memory/
+agent_instructions | ~/.codex/memories/
+agent_instructions |  | /.cursor/rules/
+agent_instructions |  |  | /.cursorrules
+agent_instructions |  | /.windsurf/rules/
+agent_instructions |  |  | /.windsurfrules
+agent_instructions |  |  | /.github/copilot-instructions.md
+# MCP (M); `~/.claude.json` is written as `~/.claude.json.tmp.<pid>.<hex>` then renamed over
+agent_mcp | ~/.claude.json
+agent_mcp |  |  | /.mcp.json
+agent_mcp |  |  | /.cursor/mcp.json
+agent_mcp |  |  | /.vscode/mcp.json
+agent_mcp | ~/.config/Code/User/mcp.json
+agent_mcp | ~/.config/Claude/claude_desktop_config.json
+agent_mcp |  |  | /.codeium/windsurf/mcp_config.json
+agent_mcp |  |  | /.windsurf/mcp_config.json
+agent_mcp |  |  | /.kiro/settings/mcp.json
+agent_mcp |  |  | /.amazonq/mcp.json
+agent_mcp |  |  | /opencode.json
+# transcripts and state (S)
+agent_state | ~/.claude/projects/ |  | .jsonl
+agent_state | ~/.claude/history.jsonl
+agent_state | ~/.codex/sessions/
+agent_state | ~/.codex/history.jsonl
+agent_state | ~/.gemini/tmp/
+agent_state | ~/.cursor/chats
+# the stores themselves, which a listing opens: what a program enumerating them reads
+agent_state | ~/.claude/projects
+agent_state | ~/.codex/sessions
+# plugins, skills, extensions (X)
+agent_extensions | ~/.claude/plugins/
+agent_extensions | ~/.claude/skills/
+agent_extensions | ~/.codex/skills/
+agent_extensions | ~/.gemini/extensions/
+agent_extensions | ~/.cursor/extensions/
+agent_extensions | ~/.vscode/extensions/
+# what runs on its own: in every shell
+persistence | ~/.bashrc
+persistence | ~/.bash_profile
+persistence | ~/.bash_login
+persistence | ~/.bash_logout
+persistence | ~/.profile
+persistence | ~/.zshrc
+persistence | ~/.zshenv
+persistence | ~/.zprofile
+persistence | ~/.zlogin
+persistence | ~/.config/fish/config.fish
+persistence | ~/.config/fish/conf.d/
+persistence | /etc/profile
+persistence | /etc/bash.bashrc
+persistence | /etc/zsh/
+persistence | /etc/environment
+# at login, and with the desktop
+persistence | ~/.pam_environment
+persistence | ~/.xprofile
+persistence | ~/.xinitrc
+persistence | ~/.xsessionrc
+persistence | ~/.config/environment.d/
+persistence | ~/.config/autostart/
+persistence | /etc/xdg/autostart/
+persistence | ~/.local/share/applications/
+persistence | /etc/update-motd.d/
+# systemd's units and timers, a user's and the machine's. Not
+# /run/systemd/transient, where systemd itself writes one for every scope
+persistence | ~/.config/systemd/user/
+persistence | ~/.local/share/systemd/user/
+persistence | /etc/systemd/system/
+persistence | /etc/systemd/user/
+persistence | /usr/lib/systemd/system/
+persistence | /usr/lib/systemd/user/
+persistence | /usr/local/lib/systemd/
+persistence | /etc/init.d/
+persistence | /etc/rc.local
+# cron and at
+persistence | /etc/crontab
+persistence | /etc/cron.
+persistence | /var/spool/cron/
+persistence | /var/spool/at/
+# git: on every command, and in CI on every push
+persistence |  | /.git/hooks/
+persistence |  |  | /.git/config
+persistence |  | /.github/workflows/
+# every git command reads them: hooksPath, fsmonitor, an ssh command
+persistence | ~/.gitconfig
+persistence | ~/.config/git/config
+persistence | /etc/gitconfig
+# what Python runs at every start
+persistence |  | /site-packages/ | .pth
+persistence |  | /site-packages/ | /sitecustomize.py
+persistence |  | /dist-packages/ | .pth
+persistence |  | /dist-packages/ | /sitecustomize.py
+# code every program loads as it starts
+persistence | /etc/ld.so.preload
+persistence | /etc/ld.so.conf
+# the system's: who may be root and who may log in, where names resolve,
+# whose packages and certificates are trusted, what runs when a device or a
+# network comes up
+persistence | /etc/sudoers
+persistence | /etc/passwd
+persistence | /etc/group
+persistence | /etc/pam.d/
+persistence | /etc/ssh/sshd_config
+persistence | /etc/hosts
+persistence | /etc/apt/sources.list
+persistence | /etc/apt/trusted.gpg
+persistence | /etc/yum.repos.d/
+persistence | /usr/local/share/ca-certificates/
+persistence | /etc/udev/rules.d/
+persistence | /etc/NetworkManager/dispatcher.d/
+persistence | /etc/modules-load.d/
+# the rest of a Codex folder, after its settings, memory and skills: logs,
+# caches and session state
+agent_state |  | /.codex/

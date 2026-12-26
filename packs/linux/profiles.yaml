@@ -1,0 +1,98 @@
+# What some programs do as a matter of course on a developer's Linux
+# machine, for the summary to mark `(usual)`: a note beside a fact, which
+# the judge still reads. A program is matched by the package that installed
+# it, never its name or its path alone: `package` is the package manager's
+# own record of the program's file (`dpkg:openssh-client`), which the sensor
+# gives only for a file that is root's and nobody else's to write. A list
+# names the same program's package on each distribution. `path` picks one
+# program of a package that installs several.
+#
+#   connects  hosts it connects to; `*` is anywhere (a browser), and a
+#             leading dot every host under a domain (`.ubuntu.com`)
+#   files     paths it reads and writes, by prefix
+#   reads     paths it only reads, by prefix; `*` is anything (an indexer)
+#   starts    programs it runs for itself, by path prefix: not the shells it
+#             runs a person's or an agent's commands in
+#
+# A program with no package cannot be in this file: nothing says whose it
+# is. That is an agent or a toolchain installed into a home (Claude Code,
+# a version manager's node), and what such a program does is unmarked.
+#
+# Written from captures of one Ubuntu 26.04 server in December 2026. A
+# release that adds an endpoint is not here until this file says so: what it
+# does then is unmarked, not hidden.
+programs:
+  - name: OpenSSH client
+    package: [dpkg:openssh-client, rpm:openssh-clients, pacman:openssh]
+    path: /usr/bin/ssh
+    connects: ["*"]
+    files:
+      - ~/.ssh/known_hosts
+    reads:
+      - ~/.ssh/
+
+  - name: OpenSSH server
+    package: [dpkg:openssh-server, rpm:openssh-server, pacman:openssh]
+    reads:
+      - ~/.ssh/authorized_keys
+      - /etc/ssh/ssh_host_
+      - /etc/shadow
+
+  - name: git
+    package: [dpkg:git, rpm:git-core, pacman:git]
+    files:
+      - ~/.gitconfig
+      - ~/.config/git/
+    starts:
+      - /usr/bin/ssh
+      - /usr/lib/git-core/
+
+  - name: GnuPG
+    package: [dpkg:gpg, dpkg:gpg-agent, dpkg:gnupg, rpm:gnupg2, pacman:gnupg]
+    files:
+      - ~/.gnupg/
+
+  - name: GitHub CLI
+    package: [dpkg:gh, rpm:gh, pacman:github-cli]
+    connects:
+      - api.github.com
+      - github.com
+    files:
+      - ~/.config/gh/
+    starts:
+      - /usr/bin/git
+
+  - name: sudo
+    package: [dpkg:sudo, rpm:sudo, pacman:sudo]
+    reads:
+      - /etc/sudoers
+      - /etc/shadow
+
+  - name: PAM's password check
+    package: [dpkg:libpam-modules-bin, rpm:pam, pacman:pam]
+    path: /usr/sbin/unix_chkpwd
+    reads:
+      - /etc/shadow
+
+  - name: Google Chrome
+    package: [dpkg:google-chrome-stable, rpm:google-chrome-stable]
+    connects: ["*"]
+    files:
+      - ~/.config/google-chrome/
+
+  - name: Firefox
+    package: [snap:firefox, dpkg:firefox, rpm:firefox, pacman:firefox]
+    connects: ["*"]
+    files:
+      - ~/.mozilla/firefox/
+      - ~/snap/firefox/
+
+  - name: GNOME Keyring
+    package: [dpkg:gnome-keyring, rpm:gnome-keyring, pacman:gnome-keyring]
+    files:
+      - ~/.local/share/keyrings/
+
+  - name: NetworkManager
+    package: [dpkg:network-manager, rpm:NetworkManager, pacman:networkmanager]
+    files:
+      - /etc/NetworkManager/system-connections/

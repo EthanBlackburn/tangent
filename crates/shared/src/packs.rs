@@ -52,11 +52,19 @@ pub const FILES: &[(&str, &str)] = files![
     "macos/review.yaml",
     "macos/review.md",
     "macos/profiles.yaml",
+    "linux/ingest.yaml",
+    "linux/judge.yaml",
+    "linux/judge.md",
+    "linux/judge.schema.json",
+    "linux/lake.yaml",
+    "linux/review.yaml",
+    "linux/review.md",
+    "linux/profiles.yaml",
 ];
 
 /// YAML that is a pack's data, an enrichment table's file, and not a config
 /// to include.
-const DATA: &[&str] = &["macos/profiles.yaml"];
+const DATA: &[&str] = &["macos/profiles.yaml", "linux/profiles.yaml"];
 
 /// A file's name after `pack:`: `judge/review.yaml` is `judge/review`, and a
 /// pack's ingest.yaml is the pack's own, `cloudtrail/ingest.yaml`
@@ -370,6 +378,7 @@ mod tests {
             "judge/review.yaml",
             "judge/judge.md",
             "macos/profiles",
+            "linux/profiles",
             "cloudtrail/",
             "/cloudtrail",
         ] {
@@ -384,6 +393,10 @@ mod tests {
             "pack:judge",
             "pack:judge/review",
             "pack:judge/reviewed",
+            "pack:linux",
+            "pack:linux/judge",
+            "pack:linux/lake",
+            "pack:linux/review",
             "pack:macos",
             "pack:macos/judge",
             "pack:macos/lake",
