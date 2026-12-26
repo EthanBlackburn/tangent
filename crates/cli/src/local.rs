@@ -29,13 +29,35 @@ use tokio::io::AsyncWriteExt as _;
 /// A file to fetch: its name, its size in bytes and its SHA-256.
 type File = (&'static str, u64, &'static str);
 
-/// Magnitude, and its CLI-only release archive for an Apple Silicon Mac.
+/// Magnitude, and its CLI-only release archive for this machine: an Apple
+/// Silicon Mac's, or a Linux machine's by its chip. (On anything else there
+/// is nothing to fetch, and [`fetch`] says so; the Mac's stands in so that
+/// this still builds there.)
 const MAGNITUDE: &str = "0.3.50";
+#[cfg(not(target_os = "linux"))]
 const ARCHIVE: File = (
     "magnitude-cli-only-darwin-arm64.tar.gz",
     143_242_284,
     "49c1f907fe5784ad6d76c3f6469e5a50a95c4331b473f8a837cf18710833435c",
 );
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+const ARCHIVE: File = (
+    "magnitude-cli-only-linux-x64-gnu.tar.gz",
+    163_636_611,
+    "602f119f17ed534896274a3d560e3aa35c4b2bccc006f05f37433040c6c5b3b0",
+);
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const ARCHIVE: File = (
+    "magnitude-cli-only-linux-arm64-gnu.tar.gz",
+    164_170_860,
+    "00aedb0bdc9c31770d60e5f1ce190fa9a7794301ce838b348c9b213d43c7ee5c",
+);
+
+/// Whether tangent has a Magnitude to fetch for this machine.
+pub const SERVED_HERE: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+));
 
 /// The model as Magnitude's OpenAI API names it once pulled from Hugging Face:
 /// Tangent's REAP-pruned + multi-task LoRA-healed Qwen3.6-35B-A3B (`K=64`, Q4_K_M).
@@ -190,9 +212,9 @@ pub fn missing(root: &Path) -> Missing {
 
 /// Fetches what is missing under `root`: Magnitude, then the model.
 pub async fn fetch(root: &Path) -> Result<()> {
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    if !SERVED_HERE {
         bail!(
-            "tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs only, so there is nothing to fetch for this machine"
+            "tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs and on Linux (x86-64 and arm64) only, so there is nothing to fetch for this machine"
         );
     }
     std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
@@ -276,6 +298,20 @@ async fn install(root: &Path, http: &reqwest::Client) -> Result<()> {
         std::os::unix::fs::symlink("../cli/current/magnitude", &link)
             .with_context(|| format!("linking {}", link.display()))?;
     }
+    // On Linux, Magnitude is kept at the release checked here. Left to
+    // itself it installs a newer one of its own within a minute of its first
+    // start and starts again, which ends a download under way; and what
+    // then serves the model is not what the SHA-256 above is of.
+    if cfg!(target_os = "linux") {
+        run(
+            tokio::process::Command::new(dir.join("magnitude"))
+                .args(["update", "pin", MAGNITUDE])
+                .env("HOME", home(root))
+                .stdout(Stdio::null()),
+            "keeping Magnitude at this release",
+        )
+        .await?;
+    }
     std::fs::write(installed(root), format!("magnitude {MAGNITUDE}\n"))?;
     Ok(())
 }
@@ -321,21 +357,55 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
         size(MODEL_BYTES),
         store.display()
     );
-    run(
-        tokio::process::Command::new(&program)
-            .args([
-                "models",
-                "pull",
-                PULL,
-                "--context",
-                CONTEXT,
-                "--drafter",
-                "none",
-            ])
-            .envs(env),
-        "downloading the model",
-    )
-    .await?;
+    let no_drafter = [
+        "models",
+        "pull",
+        PULL,
+        "--context",
+        CONTEXT,
+        "--drafter",
+        "none",
+    ];
+    // On Linux, a machine whose GPU can run a drafter for the model is
+    // refused the pull with `--drafter none`: Magnitude says to set the
+    // drafter with `models drafter` instead. There, and for that refusal
+    // only, the model is pulled as it comes and its drafter turned off once
+    // it is here. Any other failure is the pull's, and is said as it is.
+    let mut drafter_after = false;
+    if cfg!(target_os = "linux") {
+        let tried = tokio::process::Command::new(&program)
+            .args(no_drafter)
+            .envs(env)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .with_context(|| format!("downloading the model: starting {}", program.display()))?;
+        if !tried.status.success() {
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&tried.stdout),
+                String::from_utf8_lossy(&tried.stderr)
+            );
+            if !said.contains("models drafter") {
+                bail!("downloading the model failed ({}): {}", tried.status, said.trim());
+            }
+            drafter_after = true;
+            run(
+                tokio::process::Command::new(&program)
+                    .args(["models", "pull", PULL, "--context", CONTEXT])
+                    .envs(env)
+                    .stdout(Stdio::null()),
+                "downloading the model",
+            )
+            .await?;
+        }
+    } else {
+        run(
+            tokio::process::Command::new(&program).args(no_drafter).envs(env),
+            "downloading the model",
+        )
+        .await?;
+    }
 
     // Magnitude's pull returns asynchronously; poll `models list --json` until Installed.
     loop {
@@ -366,6 +436,17 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
             }
             _ => tokio::time::sleep(POLL).await,
         }
+    }
+
+    if drafter_after {
+        run(
+            tokio::process::Command::new(&program)
+                .args(["models", "drafter", PULL, "none"])
+                .envs(env)
+                .stdout(Stdio::null()),
+            "turning the model's drafter off",
+        )
+        .await?;
     }
 
     let gguf = find_file(&store, MODEL_FILE).with_context(|| {

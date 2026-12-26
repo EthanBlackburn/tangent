@@ -179,3 +179,26 @@ That server listens on your Mac's own address on its network and not on 127.0.0.
 The watch then says what it makes of it, in the app and in a terminal with `tangent status --follow`: the session is flagged about half a minute later (up to five minutes in a busy terminal) and reviewed in the half minute or so after that. The alert is the thing to look for: the reviewer may then call it benign, rightly, when it works out from the records that the files were made by the command that took or changed them and went no further than this Mac. A drill's review is a notification whatever it found, and says it was the drill and with what verdict; it is not counted among the alerts to answer.
 
 `tangent init mac` writes the same pipeline where you are, to edit and to run with `tangent watch --config tangent.yaml`: tangent.yaml, the two briefs, and profiles.yaml, which says what each known program is expected to read, start and connect to. [packs/macos](../packs/macos) describes each part.
+
+## This Linux machine: `tangent up`
+
+```bash
+sudo apt install ./tangent_0.6.0_amd64.deb   # tangent, its sensor, and the units systemd starts them by
+tangent up
+```
+
+It watches the Linux machine it runs on, in the background: what each program runs, opens and connects to, and what you ask Claude Code, a session (a terminal tab, a remote shell, an app, an agent, a systemd unit's run) at a time. It goes on through a closed terminal and a restart, until `tangent down`. There is no window and no menu bar: a machine reached over SSH is watched as a desktop is.
+
+Tangent Qwen3.6 REAP judges and reviews, on a server tangent starts, so your records go nowhere: the model runs on this machine, on its GPU where Magnitude finds one. It needs 16 GB of memory, and the model (6.5 GB) is downloaded first, after asking. The model was trained on recordings of Macs: on a Linux machine's records it has caught the drills it was given, and it has not been measured.
+
+One thing is yours to do, once: **your password, for `sudo`.** The sensor reads the kernel as root (eBPF: no kernel module, and nothing to ask of anyone), and root says who may read the sensor. `tangent up` prints the commands before it runs them: `systemctl enable --now tangent-sensor@<your uid>.socket`, which has systemd hold a socket that is yours alone to open and start the sensor when your tangent connects to it. After it, you may read what every program on the machine does, which on a machine others use is theirs too. Nothing of the sensor runs while nothing watches.
+
+The watch itself is a unit of your own systemd (`systemctl --user status tangent`), and runs as you. It starts when you log in; `sudo loginctl enable-linger $USER` has it start with the machine, and `tangent up` says so where it could not arrange that itself.
+
+It needs a kernel of 5.11 or later built with BTF, which every distribution's since 2021 is, and systemd. It has been run on Ubuntu 26.04 (x86-64, kernel 7.0). A program's `package` is read from dpkg, so on Fedora, RHEL or Arch every program is `unpackaged` until the sensor reads their package managers ([packs/linux](/packs/linux/README.md#whose-a-program-is)).
+
+It keeps its pipeline in `~/.local/share/tangent/linux`. `tangent status --follow` says each alert as the judge marks a session `look` or `flag`, and each review as soon as the reviewer has settled it; `tangent status` and `tangent health` say how the watch is doing, `tangent down` stops it, and `tangent uninstall` takes it out. `tangent init linux` writes the same pipeline into the current directory, to edit and run with `tangent watch --config tangent.yaml`.
+
+A review that upholds an alert is a desktop notification where there is a desktop to show it (through `notify-send`), with the three buttons, "Not me", "Not sure" and "That was me", and the answer kept in `feedback.ndjson`. It has not been seen on a desktop yet: it was written on a machine without one.
+
+Not on Linux yet: `tangent report`, `tangent session` and `tangent simulate`.

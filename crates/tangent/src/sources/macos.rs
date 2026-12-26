@@ -47,7 +47,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
 mod net;
-mod transcripts;
+pub(super) mod transcripts;
 
 use crate::router::Router;
 use crate::sources::socket::drain_ndjson_lines;
@@ -185,7 +185,7 @@ async fn run_daemon_consumer(
 /// Reads the daemon's initial control line (`daemon_ready` or `daemon_error`)
 /// from `stream`, leaving any subsequent ES frames untouched in `buf`.
 #[cfg(unix)]
-async fn daemon_handshake<R: AsyncRead + Unpin>(
+pub(super) async fn daemon_handshake<R: AsyncRead + Unpin>(
     name: &str,
     stream: &mut R,
     buf: &mut BytesMut,
@@ -234,7 +234,7 @@ async fn daemon_handshake<R: AsyncRead + Unpin>(
 /// itself on its stderr, which under the daemon is a log of root's that a
 /// watch does not read.
 #[derive(Default)]
-struct Gaps {
+pub(super) struct Gaps {
     /// By `event_type`, the last `seq_num` read.
     last: std::collections::HashMap<u64, u64>,
 }
@@ -258,7 +258,7 @@ impl Gaps {
 
     /// Counts what went missing before each of `frames`
     /// ([`crate::SENSOR_DROPPED_TOTAL`]).
-    fn count(&mut self, frames: &[BytesMut]) {
+    pub(super) fn count(&mut self, frames: &[BytesMut]) {
         let dropped: u64 = frames.iter().map(|line| self.before(line)).sum();
         if dropped > 0 {
             crate::SENSOR_DROPPED_TOTAL.inc_by(dropped);
@@ -368,7 +368,7 @@ async fn checked(name: &str, dir: PathBuf) -> Result<()> {
 
 /// A program started as root, for its output: `sudo -n`, which asks
 /// nothing, since [`allow_root`] has asked.
-fn as_root(program: &OsStr, arguments: &[String]) -> std::io::Result<Child> {
+pub(super) fn as_root(program: &OsStr, arguments: &[String]) -> std::io::Result<Child> {
     Command::new("sudo")
         .arg("-n")
         .arg("--")
@@ -487,7 +487,7 @@ async fn allow_root(name: &str) -> Result<()> {
 /// What Claude Code is asked, until `stop`: each prompt as it is typed or
 /// sent, read from the transcripts under `~/.claude` as you. An error here
 /// is logged and ends the prompts only.
-async fn prompts(name: Arc<str>, router: Arc<Router>, stop: CancellationToken) {
+pub(super) async fn prompts(name: Arc<str>, router: Arc<Router>, stop: CancellationToken) {
     let Some(home) = std::env::var_os("HOME") else {
         tracing::warn!(source = %name, "no HOME, so Claude Code's prompts are not read");
         return;
@@ -529,7 +529,7 @@ async fn prompts(name: Arc<str>, router: Arc<Router>, stop: CancellationToken) {
 
 /// A program's stderr: the last few lines, kept for when it stops, and
 /// each line logged as a warning from `who` when there is one to name.
-async fn said(
+pub(super) async fn said(
     name: Arc<str>,
     who: Option<&'static str>,
     err: tokio::process::ChildStderr,
@@ -562,7 +562,7 @@ fn why(last: &[String]) -> String {
 
 /// The line that names `pid` as the capture: the plugin leaves out what it
 /// and the programs under it do from here on.
-fn monitor(pid: u32, now: DateTime<Utc>) -> BytesMut {
+pub(super) fn monitor(pid: u32, now: DateTime<Utc>) -> BytesMut {
     line(&json!({"time": stamp(now), "monitor": {"pid": pid}}))
 }
 

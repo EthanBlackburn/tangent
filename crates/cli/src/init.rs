@@ -678,6 +678,13 @@ const INKLING_MEMORY: u64 = 16;
 /// The first of Apple's chips tangent starts the local model on: any Apple Silicon (M1+).
 const INKLING_CHIP: u32 = 1;
 
+/// The machine tangent runs on, as a message names it.
+pub const HERE: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this machine"
+};
+
 /// Who serves the models for `tangent init cloud`'s flags, and the models
 /// named. With `--model` it is a server of your own, and its models by
 /// name; without, Tangent Qwen3.6 REAP on a server tangent starts.
@@ -718,9 +725,9 @@ pub fn ask_to_fetch(missing: &local::Missing, root: &Path) -> bool {
     println!(
         "\nTangent Qwen3.6 REAP runs on Magnitude, one of tangent's own, and {}: {} to download, into {}.",
         match (missing.engine, missing.model > 0) {
-            (true, true) => "neither is on this Mac yet",
-            (true, false) => "that Magnitude is not on this Mac yet",
-            _ => "the model is not all on this Mac yet",
+            (true, true) => format!("neither is on {HERE} yet"),
+            (true, false) => format!("that Magnitude is not on {HERE} yet"),
+            _ => format!("the model is not all on {HERE} yet"),
         },
         local::size(missing.bytes()),
         root.display()
@@ -735,7 +742,25 @@ pub fn ask_to_fetch(missing: &local::Missing, root: &Path) -> bool {
     matches!(answer.trim(), "y" | "Y" | "yes")
 }
 
+/// This machine's memory in GiB, where it says: Linux's `MemTotal`, which is
+/// what the kernel left of it, so 16 GB reads as 15 and a little and is
+/// taken up to the whole number.
+#[cfg(target_os = "linux")]
+fn memory_gib() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib: u64 = info
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .strip_suffix("kB")?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kib.div_ceil(1 << 20))
+}
+
 /// This machine's memory in GiB, where it says: a Mac's `hw.memsize`.
+#[cfg(not(target_os = "linux"))]
 fn memory_gib() -> Option<u64> {
     let out = std::process::Command::new("/usr/sbin/sysctl")
         .args(["-n", "hw.memsize"])
@@ -781,7 +806,7 @@ pub fn local_needs(server: Server) -> Vec<String> {
                 let missing = local::missing(&root);
                 if !missing.nothing() {
                     lines.push(format!(
-                        "It is not all on this Mac yet: `tangent model fetch` downloads it ({}), and goes on where a fetch was stopped.",
+                        "It is not all on {HERE} yet: `tangent model fetch` downloads it ({}), and goes on where a fetch was stopped.",
                         local::size(missing.bytes())
                     ));
                 }
@@ -802,8 +827,10 @@ pub fn no_inkling() -> Option<String> {
 /// or one that does not say either: it is taken at its word for what it
 /// does say.
 fn unfit(chip: Option<u32>, memory: Option<u64>) -> Option<String> {
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        return Some("tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs only".to_string());
+    if !local::SERVED_HERE {
+        return Some(
+            "tangent starts Tangent Qwen3.6 REAP on Apple Silicon Macs and on Linux only".to_string(),
+        );
     }
     if let Some(chip) = chip.filter(|number| *number < INKLING_CHIP) {
         return Some(format!(
@@ -812,7 +839,7 @@ fn unfit(chip: Option<u32>, memory: Option<u64>) -> Option<String> {
     }
     let memory = memory.filter(|gib| *gib < INKLING_MEMORY)?;
     Some(format!(
-        "this Mac has {memory} GB of memory, and Tangent Qwen3.6 REAP needs {INKLING_MEMORY}"
+        "{HERE} has {memory} GB of memory, and Tangent Qwen3.6 REAP needs {INKLING_MEMORY}"
     ))
 }
 

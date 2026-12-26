@@ -936,6 +936,16 @@ fn spawn_consumers(
                     }
                 }));
             }
+            (name, SourceConfig::Linux(lc)) => {
+                let router = router.clone();
+                handles.push(tokio::spawn(async move {
+                    if let Err(e) =
+                        sources::linux::run_consumer(name, lc, router, shutdown.clone()).await
+                    {
+                        tracing::error!("linux source error: {e:#}");
+                    }
+                }));
+            }
         }
     }
 

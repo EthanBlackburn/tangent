@@ -107,6 +107,17 @@ sudo ln -sf /Applications/Tangent.app/Contents/MacOS/tangent /usr/local/bin/tang
 
 Want to edit the prompts, route alerts to Slack, or change the pipeline? `tangent init mac` writes a standalone `tangent.yaml` and its prompt files into your current directory. See [docs/try-it.md](/docs/try-it.md#this-mac-tangent-up) for details.
 
+## On Linux
+
+Tangent watches a Linux machine the same way, without the app: a sensor in the kernel (eBPF) in place of Endpoint Security, the same model on the machine, and the watch as a unit of your own systemd, on a laptop or on a box you reach over SSH.
+
+```bash
+sudo apt install ./tangent_0.6.0_amd64.deb
+tangent up
+```
+
+`tangent up` asks for your password once, so that root lets you read the sensor, and then watches in the background; `tangent status --follow` says what it finds. It needs a kernel of 5.11 or later, systemd and 16 GB of memory. [What it does, and what is not there yet](/docs/try-it.md#this-linux-machine-tangent-up): it has been run on one distribution, and the model has not been measured on a Linux machine's records.
+
 ## What an alert actually looks like
 
 Not a cryptic rule ID and a severity score. Here is Tangent's review of a recreated trojanised Claude Code extension run on a Mac (shortened):

@@ -412,10 +412,35 @@ fn has_its_sensor(running: Option<&status::Snapshot>) -> bool {
     running.is_some_and(|watch| watch.state == "watching")
 }
 
-/// `tangent health`: says whether the Mac's watch is working and how fast,
+/// The sensor daemon's socket where this runs: the Mac's, or on Linux this
+/// user's own.
+fn sensor_socket() -> PathBuf {
+    if cfg!(target_os = "linux") {
+        return tangent_shared::sensor::linux_socket(current_uid().unwrap_or(0));
+    }
+    tangent_shared::sensor::es_socket(&tangent_shared::sensor::daemon_dir())
+}
+
+/// Whether the sensor is installed where this system keeps it.
+fn sensor_installed() -> bool {
+    if cfg!(target_os = "linux") {
+        return Path::new(tangent_shared::sensor::LINUX_INSTALLED).is_file();
+    }
+    tangent_shared::sensor::installed_binary().is_file()
+}
+
+/// Who judges, in a few words: where the model runs, and the model.
+fn brief() -> (&'static str, &'static str) {
+    if cfg!(target_os = "linux") {
+        return crate::linux::BRIEF;
+    }
+    mac::BRIEF
+}
+
+/// `tangent health`: says whether the watch is working and how fast,
 /// and whether all of it is well.
 pub fn health(as_json: bool) -> Result<bool> {
-    let dir = watch::data_dir("mac")?;
+    let dir = watch::data_dir(watch::HOST)?;
     let snap = status::read(&dir);
     let alive = snap.as_ref().is_some_and(|s| {
         (s.state == "watching" || s.state == "starting") && s.pid.is_some_and(pid_alive)
@@ -452,12 +477,11 @@ pub fn health(as_json: bool) -> Result<bool> {
 }
 
 pub async fn show_status(as_json: bool) -> Result<()> {
-    let dir = watch::data_dir("mac")?;
+    let dir = watch::data_dir(watch::HOST)?;
     let snap = status::read(&dir);
-    let sock_dir = tangent_shared::sensor::daemon_dir();
-    let es_sock = tangent_shared::sensor::es_socket(&sock_dir);
+    let es_sock = sensor_socket();
     let daemon_socket = es_sock.exists();
-    let app_installed = tangent_shared::sensor::installed_binary().is_file();
+    let app_installed = sensor_installed();
     let alive = snap
         .as_ref()
         .and_then(|s| s.pid)
@@ -473,7 +497,7 @@ pub async fn show_status(as_json: bool) -> Result<()> {
 
     if as_json {
         let unfit = crate::init::no_inkling();
-        let (name, models) = mac::BRIEF;
+        let (name, models) = brief();
         let out = json!({
             "model": {
                 "name": name,
@@ -497,7 +521,7 @@ pub async fn show_status(as_json: bool) -> Result<()> {
     let state_line = match effective_state {
         "watching" => {
             let pid = snap.as_ref().and_then(|s| s.pid).unwrap_or(0);
-            format!("watching this Mac (pid {pid})")
+            format!("watching {} (pid {pid})", crate::init::HERE)
         }
         "starting" => "starting...".to_string(),
         "needs_fda" => "needs Full Disk Access (System Settings -> Privacy & Security -> Full Disk Access -> Tangent)".to_string(),
@@ -540,10 +564,12 @@ pub async fn show_status(as_json: bool) -> Result<()> {
             }
         }
     }
-    println!(
-        "  Menu bar {}",
-        if menubar_running { "running" } else { "stopped" }
-    );
+    if cfg!(target_os = "macos") {
+        println!(
+            "  Menu bar {}",
+            if menubar_running { "running" } else { "stopped" }
+        );
+    }
     println!("  Logs     {}", dir.join("watch.log").display());
     Ok(())
 }

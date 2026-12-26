@@ -6,6 +6,7 @@ use crate::sources::file::FileConfig;
 use crate::sources::github_audit::GithubAuditConfig;
 use crate::sources::github_webhook::GithubWebhookConfig;
 use crate::sources::google_workspace::GoogleWorkspaceConfig;
+use crate::sources::linux::LinuxConfig;
 use crate::sources::macos::MacosConfig;
 use crate::sources::okta::OktaConfig;
 use crate::sources::socket::SocketConfig;
@@ -44,6 +45,9 @@ pub enum SourceConfig {
     /// The Mac tangent runs on, through its Endpoint Security sensor.
     #[serde(rename = "macos")]
     Macos(MacosConfig),
+    /// The Linux machine tangent runs on, through its eBPF sensor.
+    #[serde(rename = "linux")]
+    Linux(LinuxConfig),
 }
 
 impl SourceConfig {
@@ -63,7 +67,8 @@ impl SourceConfig {
             | SourceConfig::GithubWebhook(_)
             | SourceConfig::Cloudtrail(_)
             | SourceConfig::Sqlite(_)
-            | SourceConfig::Macos(_) => false,
+            | SourceConfig::Macos(_)
+            | SourceConfig::Linux(_) => false,
         }
     }
 }
