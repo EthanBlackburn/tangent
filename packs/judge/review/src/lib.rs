@@ -280,10 +280,11 @@ const ASKED: &str = "You have run this query already, and what it gave is above.
 /// than the model reads.
 const NO_ROOM: &str = "error: this result is not shown: with it, this review is longer than you can read. Call `report` with what you have.";
 
-/// Whether the model refused the conversation for its length, by the code
-/// OpenAI's API gives and servers that speak it repeat.
+/// Whether the model refused the conversation for its length: by the code
+/// OpenAI's API gives and servers that speak it repeat, or by the error
+/// type llama.cpp's server gives in its place.
 fn too_long(error: &str) -> bool {
-    error.contains("context_length_exceeded")
+    error.contains("context_length_exceeded") || error.contains("exceed_context_size_error")
 }
 
 /// Takes back the results the model was last given, each for [`NO_ROOM`];
@@ -1042,5 +1043,14 @@ mod tests {
         assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
         assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
         assert_eq!(shown("| n |".into()), ("| n |".into(), true));
+    }
+
+    #[test]
+    fn llama_cpps_refusal_for_length_is_known() {
+        // as llama.cpp's server answered a review 35,560 tokens long
+        assert!(too_long(
+            r#"status 400 Bad Request: {"error":{"code":400,"message":"request (35560 tokens) exceeds the available context size (32768 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":35560,"n_ctx":32768}}"#
+        ));
+        assert!(!too_long("status 500 Internal Server Error: the model is loading"));
     }
 }
