@@ -104,6 +104,8 @@ fn pipelines_validate_with_and_without_the_judge() {
         "examples/cloud-infra/tangent.yaml",
         "examples/macos/tangent.yaml",
         "examples/macos/review.yaml",
+        "examples/linux/tangent.yaml",
+        "examples/linux/review.yaml",
     ] {
         let cfg = Config::load(&repo.join(example))
             .unwrap_or_else(|e| panic!("{example}: {e:#}"))

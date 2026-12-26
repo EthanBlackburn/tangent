@@ -57,7 +57,17 @@ pub struct Note {
 /// nobody is at the Mac's screen. When there should be one and is not, it
 /// says why, and the watch goes on without.
 pub async fn app(config: &Path, off: bool) -> Option<PathBuf> {
-    if off || !cfg!(target_os = "macos") || std::env::var_os("SSH_CONNECTION").is_some() {
+    if off || std::env::var_os("SSH_CONNECTION").is_some() {
+        return None;
+    }
+    // On Linux tangent shows them itself (`tangent notify`, desktop.rs),
+    // through the desktop's notification service, where its tool is
+    // installed: [`Notifier`] starts this program as it starts the app.
+    if cfg!(target_os = "linux") {
+        crate::desktop::notify_send()?;
+        return std::env::current_exe().ok();
+    }
+    if !cfg!(target_os = "macos") {
         return None;
     }
     match find(config).await {

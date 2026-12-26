@@ -1,0 +1,13 @@
+plugins/
+state.sqlite*
+alerts.ndjson
+verdicts.ndjson
+lake/
+# a kept capture (packs/linux/README.md), which holds every command line
+raw.ndjson.zst
+reviews.ndjson
+feedback.ndjson
+agent.ndjson
+watch.log
+# a config of your own, with your sensor and your model
+live.yaml

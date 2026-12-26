@@ -184,6 +184,7 @@ pub async fn run_one_payload(
                         SourceConfig::File(_) => undriven(name, "file"),
                         SourceConfig::Sqlite(_) => undriven(name, "sqlite"),
                         SourceConfig::Macos(_) => undriven(name, "macos"),
+                        SourceConfig::Linux(_) => undriven(name, "linux"),
                         SourceConfig::Cloudtrail(_)
                         | SourceConfig::GithubAudit(_)
                         | SourceConfig::Okta(_)

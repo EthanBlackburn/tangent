@@ -8,9 +8,11 @@ use tracing_subscriber::EnvFilter;
 use tangent_bench::BenchOptions;
 
 mod attest;
+mod desktop;
 mod fetch;
 mod follow;
 mod init;
+mod linux;
 mod local;
 mod mac;
 mod notify;
@@ -22,6 +24,7 @@ mod session;
 mod simulate;
 mod state;
 mod status;
+mod systemd;
 mod tables;
 mod trust;
 mod test;
@@ -51,8 +54,8 @@ struct Cloud {
     /// judges and reviews, and two with a comma are the judge's, then
     /// the reviewer's (--model qwen3.5:122b,glm-4.7-flash). Without it
     /// Tangent Qwen3.6 REAP judges and reviews, on a server tangent
-    /// starts with the pipeline (a Mac with an M1 or later and 16 GB of
-    /// memory)
+    /// starts with the pipeline (a Mac with an M1 or later, or a Linux
+    /// machine, with 16 GB of memory)
     #[arg(long)]
     model: Option<String>,
 }
@@ -72,6 +75,13 @@ enum Written {
     /// the machine: Tangent Qwen3.6 REAP, on a server tangent starts with
     /// the pipeline (a Mac with an M1 or later and 16 GB of memory).
     Mac,
+    /// This Linux machine: what each program runs, opens and connects to,
+    /// and what you ask Claude Code
+    ///
+    /// A model on this machine judges it, so nothing the sensor reads
+    /// leaves it: Tangent Qwen3.6 REAP, on a server tangent starts with the
+    /// pipeline (16 GB of memory, and a kernel of 5.11 or later).
+    Linux,
 }
 
 /// What `tangent watch` runs a pipeline for.
@@ -87,6 +97,11 @@ enum Watch {
     /// else
     #[command(hide = true)]
     Mac,
+    /// The watch of this Linux machine, as the unit `tangent up` gives
+    /// systemd runs it: the pipeline `tangent init linux` writes, kept in
+    /// tangent's own directory
+    #[command(hide = true)]
+    Linux,
 }
 
 /// What `tangent model` does with the model that runs on this machine.
@@ -170,7 +185,7 @@ enum Commands {
 
     /// Run a pipeline and say what it finds: `watch cloud` with nothing to
     /// keep, or `watch --config tangent.yaml` for a pipeline of your own.
-    /// A Mac is watched in the background, with `tangent up`.
+    /// A Mac or a Linux machine is watched in the background, with `tangent up`.
     ///
     /// `watch cloud` runs the pipeline init would write for the same
     /// flags. It is kept in tangent's own directory
@@ -209,6 +224,10 @@ enum Commands {
     ///
     /// A Mac the model is not started on (one Intel, or with under 16 GB
     /// of memory) is not watched, and it says why.
+    ///
+    /// On Linux there is no app and no menu bar: it has root open the
+    /// sensor's socket for you (asks for sudo once, and says what it runs)
+    /// and your own systemd start the watch, now and at every login.
     Up {
         /// Without the menu bar: the watcher and the sensor run, and a
         /// review that upholds an alert is still a notification. It is of
@@ -221,15 +240,15 @@ enum Commands {
     ///
     /// Leaves the menu bar icon in your top bar showing Paused so you can
     /// resume with one click or `tangent up`. Pass `--all` to also quit the
-    /// menu bar.
+    /// menu bar. On Linux it stops the watch's unit, until `tangent up`.
     Down {
         /// Also stop the menu bar app.
         #[arg(long)]
         all: bool,
     },
 
-    /// Show live status of the background Mac watcher, sensor daemon, and
-    /// recent alerts (zero sudo).
+    /// Show live status of the background watcher (a Mac's, or a Linux
+    /// machine's), sensor daemon, and recent alerts (zero sudo).
     Status {
         /// Print machine-readable JSON.
         #[arg(long)]
@@ -242,7 +261,7 @@ enum Commands {
         follow: bool,
     },
 
-    /// Whether the background Mac watcher is working, and how fast: the
+    /// Whether the background watcher is working, and how fast: the
     /// watcher, the sensor, the models, this run's counts and how long the
     /// models take. Exits 1 when something needs attention.
     Health {
@@ -252,13 +271,21 @@ enum Commands {
     },
 
     /// Remove the background LaunchAgents, root sensor LaunchDaemon, and
-    /// `/Applications/Tangent.app`. Keeps your logs and Parquet lake unless
-    /// `--purge` is passed.
+    /// `/Applications/Tangent.app`; on Linux, the watch's unit, and the
+    /// sensor's socket for you (asks for sudo). Keeps your logs and Parquet
+    /// lake unless `--purge` is passed.
     Uninstall {
-        /// Also delete `~/.local/share/tangent/mac` (alerts, reviews, lake).
+        /// Also delete `~/.local/share/tangent/mac`, or on Linux
+        /// `~/.local/share/tangent/linux` (alerts, reviews, lake).
         #[arg(long)]
         purge: bool,
     },
+
+    /// Show the notifications a watch on a Linux desktop writes to this
+    /// command's input, a line each, through `notify-send`: what the watch
+    /// starts, as it starts the app on a Mac
+    #[command(hide = true)]
+    Notify,
 
     /// One window of a session on this Mac as the judge reads it, as JSON:
     /// what Tangent's app shows of a session that is not judged yet
@@ -493,6 +520,9 @@ async fn main() -> Result<()> {
         Commands::Init {
             watch: Written::Mac,
         } => mac::run(Path::new(".")).await?,
+        Commands::Init {
+            watch: Written::Linux,
+        } => linux::run(Path::new(".")).await?,
 
         Commands::Watch {
             watch: Some(Watch::Cloud(Cloud { sources, model })),
@@ -522,6 +552,11 @@ async fn main() -> Result<()> {
             watch::mac(no_notify).await?
         }
         Commands::Watch {
+            watch: Some(Watch::Linux),
+            no_notify,
+            ..
+        } => watch::linux(no_notify).await?,
+        Commands::Watch {
             watch: None,
             config,
             once,
@@ -534,12 +569,23 @@ async fn main() -> Result<()> {
             watch::config(config, once, no_notify).await?
         }
 
+        // a Linux machine's watch is systemd's, and has no menu bar to leave out or to stop
+        Commands::Up { .. } if cfg!(target_os = "linux") => systemd::up().await?,
+        Commands::Down { .. } if cfg!(target_os = "linux") => systemd::down().await?,
+        Commands::Uninstall { purge } if cfg!(target_os = "linux") => systemd::uninstall(purge).await?,
+        Commands::Session { .. } | Commands::Report { .. } if cfg!(target_os = "linux") => {
+            anyhow::bail!(
+                "this reads a Mac's records, and is not written for a Linux machine's yet: `tangent query` reads the lake, in {}",
+                watch::data_dir(watch::HOST)?.join("lake").display()
+            )
+        }
+        Commands::Notify => desktop::run().await?,
         Commands::Up { headless } => service::up(headless).await?,
         Commands::Down { all } => service::down(all).await?,
         Commands::Status { json, follow } => {
             service::show_status(json).await?;
             if follow {
-                watch::follow(&watch::data_dir("mac")?).await?
+                watch::follow(&watch::data_dir(watch::HOST)?).await?
             }
         }
         Commands::Health { json } => {

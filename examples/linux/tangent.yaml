@@ -1,0 +1,41 @@
+# linux: this machine's events, from the eBPF sensor, through packs/linux,
+# each record kept in the lake, and each session (a terminal tab, a remote
+# shell, an app, an agent, a systemd unit's run, with all it ran) summarized
+# five minutes at a time and judged, with packs/linux's brief in place of
+# the judge's, which is written for a company's cloud. One config, one
+# process.
+#
+#   tangent plugin compile --config tangent.yaml
+#   tangent watch --config tangent.yaml       # a model on a server of yours: JUDGE_URL, JUDGE_MODEL (packs/judge/README.md)
+#   tail -f alerts.ndjson                   # in another terminal
+#
+# The `linux` source is the whole capture (packs/linux/README.md). Tangent
+# asks for your password once, through sudo, and starts the sensor as root:
+# what was running, every program started, the files of the pack's paths,
+# and each connection with the process that made it. It reads what you ask
+# Claude Code from the transcripts under ~/.claude, as you. Ctrl-C stops it
+# all.
+include:
+  - ../../packs/linux/ingest.yaml             # plugin linux, on one worker
+  - ../../packs/linux/judge.yaml              # the judge (and the enrich-ip and behavior-baseline packs it includes), reading sessions with the linux pack's brief and answer: pass, look or flag
+  - ../../packs/linux/lake.yaml               # sink lake: every record as Parquet, the columns the second reviewer queries
+
+sources:
+  host:
+    type: linux
+    # The sensor is the installed one (/usr/libexec/tangent/tangent-sensor),
+    # which tangent's package puts there. `sensor:` names one you built from
+    # packs/linux/sensor (its README):
+    # sensor: ../../packs/linux/sensor/target/release/tangent-sensor
+
+plugins:
+  linux: { inputs: [host] }                  # the sensor's events, and the connections and prompts joined to the same process tree
+  linux_sessions: { inputs: [linux] }        # each session summarized
+  linux_verdicts: { inputs: [judge] }        # what the judge said of a session, kept for the session's next summary
+
+inference:
+  judge: { inputs: [linux_sessions] }        # sessions, in place of the judge pack's own input
+
+sinks:
+  lake: { inputs: [linux] }                  # every record kept
+  alerts: { inputs: [flagged, linux_verdicts] }   # the judge pack's, and a `look` or a `flag` a person has not been told of in this turn

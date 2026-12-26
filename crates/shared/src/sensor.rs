@@ -43,6 +43,25 @@ pub const DAEMON_APP_DIR: &str = "/Library/Application Support/Tangent";
 /// `net.sock`), unless overridden by `TANGENT_SENSOR_SOCKET_DIR`.
 pub const DAEMON_DIR: &str = "/var/run/tangent";
 
+/// Where a package installs the Linux sensor (packs/linux/sensor): root's
+/// file in root's directory, which is what lets a `linux` source start it
+/// as root without checking more.
+pub const LINUX_INSTALLED: &str = "/usr/libexec/tangent/tangent-sensor";
+
+/// Where the Linux sensor's daemon listens, a directory for each user root
+/// has let read it (packs/linux/sensor/systemd), unless overridden by
+/// `TANGENT_SENSOR_SOCKET_DIR`.
+pub const LINUX_DAEMON_DIR: &str = "/run/tangent";
+
+/// The Linux sensor's socket for user `uid`.
+pub fn linux_socket(uid: u32) -> PathBuf {
+    let dir = std::env::var_os(SOCKET_DIR_ENV)
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new(LINUX_DAEMON_DIR).join(uid.to_string()));
+    es_socket(&dir)
+}
+
 /// Environment variable that overrides [`DAEMON_DIR`] (used in tests and
 /// non-default daemon setups).
 pub const SOCKET_DIR_ENV: &str = "TANGENT_SENSOR_SOCKET_DIR";

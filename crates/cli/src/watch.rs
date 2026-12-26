@@ -45,6 +45,14 @@ use crate::{fetch, local};
 /// The queue a CloudTrail source reads its trail from as it is written.
 const QUEUE: &str = "CLOUDTRAIL_QUEUE_URL";
 
+/// What `tangent up` watches where this runs, as its pipeline's directory
+/// is named: a Mac, or a Linux machine.
+pub const HOST: &str = if cfg!(target_os = "linux") {
+    "linux"
+} else {
+    "mac"
+};
+
 /// Where `tangent watch <what>` keeps its pipeline:
 /// `$XDG_DATA_HOME/tangent/<what>`, else `$HOME/.local/share/tangent/<what>`.
 /// A variable that is unset, empty or relative is not one.
@@ -216,6 +224,35 @@ pub async fn mac(no_notify: bool) -> Result<()> {
     .await
 }
 
+/// The watch of this Linux machine, which `tangent up` has systemd start:
+/// the pipeline `tangent init linux` writes, kept in tangent's own
+/// directory, and run.
+pub async fn linux(no_notify: bool) -> Result<()> {
+    use crate::linux::{self, Linux};
+    let (who, model) = linux::BRIEF;
+    linux::runs_here()?;
+    let linux = Linux::new().watched();
+    let models = format!("{model} · {who}");
+    start(Pipeline {
+        what: "linux",
+        models,
+        files: linux.files(),
+        server: Server::Magnitude,
+        said: vec![
+            "Watching this machine: what each program runs, opens and connects to, and what you ask Claude Code."
+                .to_string(),
+            format!("{model} judges and reviews, on this machine."),
+            format!("Your records {}.", linux::RECORDS),
+        ],
+        pace: "a session\n\
+               is judged five minutes at a time, or an agent's turn at its end, and an alert is\n\
+               reviewed as soon as it is raised.",
+        shown: None,
+        no_notify,
+    })
+    .await
+}
+
 /// Prints one confirmation line once the pipeline (or Mac sensor, after
 /// `sudo`) is live, so the terminal is not left blank after startup, and
 /// marks `status.json` as watching.
@@ -231,16 +268,17 @@ struct Ready {
 
 impl Ready {
     fn for_config(config: &Path, status: Option<Tracker>) -> Self {
-        let has_mac = Config::load(config).is_ok_and(|loaded| {
-            loaded
-                .config
-                .sources
-                .values()
-                .any(|s| matches!(s, SourceConfig::Macos(_)))
+        // the machine's own source, whose sensor is what a watch waits for
+        let host = Config::load(config).ok().and_then(|loaded| {
+            loaded.config.sources.values().find_map(|s| match s {
+                SourceConfig::Macos(_) => Some("tangent_runtime::sources::macos"),
+                SourceConfig::Linux(_) => Some("tangent_runtime::sources::linux"),
+                _ => None,
+            })
         });
-        if has_mac {
+        if let Some(target) = host {
             Self {
-                target: "tangent_runtime::sources::macos",
+                target,
                 message: "the sensor is started",
                 printed: AtomicBool::new(false),
                 status,
@@ -326,7 +364,7 @@ impl tracing::field::Visit for Message {
 /// error itself. The runtime goes on without a source that failed, which is
 /// right for one audit log of several and not for the one thing a Mac's
 /// watch reads.
-const NO_SENSOR: &str = "macos source error: ";
+const NO_SENSOR: [&str; 2] = ["macos source error: ", "linux source error: "];
 
 /// Asks this process to stop as a signal would, so what waits for a model
 /// is saved, and again a moment later, which ends the requests under way.
@@ -396,7 +434,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Ready {
             if meta.target() == "tangent_runtime::dag" && *meta.level() == tracing::Level::ERROR {
                 let mut said = Message(String::new());
                 event.record(&mut said);
-                if let Some(why) = said.0.strip_prefix(NO_SENSOR) {
+                if let Some(why) = NO_SENSOR.iter().find_map(|said_as| said.0.strip_prefix(said_as)) {
                     status.set_error(why);
                     stop_this_process();
                 }
@@ -539,8 +577,11 @@ async fn start(pipeline: Pipeline) -> Result<()> {
         let missing = local::missing(&root);
         if !missing.nothing() {
             if !init::ask_to_fetch(&missing, &root) {
-                let msg = "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it";
-                status.set_error(msg);
+                let msg = format!(
+                    "the model is not on {}, so there is nothing to judge with: `tangent model fetch` downloads it",
+                    init::HERE
+                );
+                status.set_error(&msg);
                 bail!("{msg}");
             }
             if let Err(e) = local::fetch(&root).await {
@@ -571,7 +612,13 @@ async fn start(pipeline: Pipeline) -> Result<()> {
     };
     if notifier.is_some() {
         println!(
-            "A review that upholds an alert is a notification on this Mac too, once you allow Tangent's (--no-notify shows none)."
+            "A review that upholds an alert is a notification on {} too{} (--no-notify shows none).",
+            init::HERE,
+            if cfg!(target_os = "macos") {
+                ", once you allow Tangent's"
+            } else {
+                ", where a desktop is there to show it"
+            }
         );
     }
     if let Some(shown) = pipeline.shown {

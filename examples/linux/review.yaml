@@ -1,0 +1,21 @@
+# The example with the second reviewer: tangent.yaml, and each alert settled
+# by a model with the lake to query (packs/linux/review.yaml: a server of
+# yours, REVIEW_URL and REVIEW_MODEL). An alert is reviewed as soon as it is
+# raised, and goes to reviews.ndjson with its review: malicious, benign or
+# unresolved.
+#
+#   tangent watch --config review.yaml
+include:
+  - tangent.yaml
+  - ../../packs/linux/review.yaml  # inference node reviewer, and plugin linux_review, which holds a conversation with it
+
+sinks:
+  reviews:
+    inputs: [linux_review]
+    type: file
+    path: reviews.ndjson
+    compression:
+      type: none
+
+plugins:
+  linux_review: { inputs: [linux_verdicts] }   # each alert, also to the reviewer
