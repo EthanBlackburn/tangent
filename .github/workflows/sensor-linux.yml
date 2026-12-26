@@ -1,0 +1,110 @@
+# packs/linux/sensor on a release: built for both kinds of Linux machine and
+# packaged with the release's `tangent` as tangent_<version>_<arch>.deb, the
+# sensor where only root may write it and the units systemd starts it by
+# (packs/linux/sensor/deb.sh). The package's build is attested, as the
+# packs' components are: what it installs runs as root.
+#
+# Nothing here needs a secret: eBPF asks no vendor's leave, and the kernel
+# checks the sensor's programs itself when they are loaded.
+#
+# It is built on the oldest Ubuntu GitHub runs, so that its C library is one
+# the distributions in use have.
+#
+# dist's release workflow calls this once the release exists, when
+# dist-workspace.toml's publish-jobs names it (`./sensor-linux`, and
+# `dist generate` after). Run by hand (workflow_dispatch) it builds the same
+# packages and keeps them as the run's artifacts, on no release: the
+# package's tangent is then this checkout's, built here.
+#
+# The actions are pinned by commit: a moved tag is how tj-actions was turned.
+name: The Linux sensor
+on:
+  workflow_call:
+    inputs:
+      plan:
+        description: dist's plan, for the release's tag
+        required: true
+        type: string
+  workflow_dispatch:
+
+jobs:
+  sensor:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, arch: x86_64 }
+          - { runner: ubuntu-22.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write        # the package onto the release
+      id-token: write        # to sign as this workflow
+      attestations: write    # to store the attestation
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ fromJson(inputs.plan || '{}').announcement_tag }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # clang compiles the kernel's part, bpftool writes the header of the
+      # kernel's types it is compiled against, and the skeleton that loads it
+      # is formatted by rustfmt.
+      - name: What the sensor is built with
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang llvm libelf-dev zlib1g-dev pkg-config "linux-tools-$(uname -r)" linux-tools-common
+          rustup component add rustfmt
+          bpftool version
+      - name: Build the sensor
+        working-directory: packs/linux/sensor
+        run: cargo build --release --locked
+      - name: Its own tests
+        working-directory: packs/linux/sensor
+        run: cargo test --release --locked
+      # The kernel takes its programs, on the runner's kernel at least: it
+      # writes what was running and stops.
+      - name: It loads
+        run: |
+          set -euo pipefail
+          sudo timeout --signal INT 5 packs/linux/sensor/target/release/tangent-sensor > "$RUNNER_TEMP/capture.ndjson" || [ $? -eq 124 ]
+          test "$(grep -c '"ps"' "$RUNNER_TEMP/capture.ndjson")" -gt 10
+      # The release's own tangent, which dist built and uploaded before this ran.
+      - name: tangent, for the package to carry
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            mkdir -p "$RUNNER_TEMP/cli"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "tangent-cli-$ARCH-unknown-linux-gnu.tar.xz" --dir "$RUNNER_TEMP"
+            tar -xJf "$RUNNER_TEMP/tangent-cli-$ARCH-unknown-linux-gnu.tar.xz" -C "$RUNNER_TEMP/cli" --strip-components 1
+            cp "$RUNNER_TEMP/cli/tangent" "$RUNNER_TEMP/tangent"
+          else
+            cargo build --release -p tangent-cli
+            cp target/release/tangent "$RUNNER_TEMP/tangent"
+          fi
+      - name: The package
+        id: deb
+        run: |
+          set -euo pipefail
+          deb=$(packs/linux/sensor/deb.sh "$RUNNER_TEMP/tangent")
+          echo "path=packs/linux/sensor/$deb" >> "$GITHUB_OUTPUT"
+          dpkg-deb --info "packs/linux/sensor/$deb"
+          dpkg-deb --contents "packs/linux/sensor/$deb"
+      - name: Attest its build
+        if: inputs.plan
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.deb.outputs.path }}
+      - name: Keep the package with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tangent-deb-${{ matrix.arch }}
+          path: ${{ steps.deb.outputs.path }}
+          compression-level: 0   # it is compressed already
+      - name: Upload it to the release
+        if: inputs.plan
+        run: gh release upload "$TAG" "$DEB" --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          DEB: ${{ steps.deb.outputs.path }}

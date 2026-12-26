@@ -1,0 +1,22 @@
+# The sensor, as root, for the one reader of tangent-sensor@%i.socket: it is
+# started when that user's tangent connects, writes the capture to it, and
+# ends when it goes. Nothing here is enabled by itself: the socket is.
+[Unit]
+Description=Tangent sensor, read by user %i
+Documentation=https://github.com/EthanBlackburn/tangent/tree/main/packs/linux/sensor
+
+[Service]
+ExecStart=/usr/libexec/tangent/tangent-sensor daemon
+# Its reader gone, it has ended: the socket starts it again for the next.
+Restart=no
+# It loads programs into the kernel and reads every process's /proc, and it
+# writes nothing: not a file, not a home, not the network.
+LimitMEMLOCK=infinity
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+# CAP_NET_ADMIN is for the program that reads DNS answers: a kernel before
+# 6.9 asks for it by name to attach one to a cgroup.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_SYS_ADMIN CAP_SYS_RESOURCE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
