@@ -1,0 +1,22 @@
+# The capture's socket for one user, named by uid:
+#
+#   sudo systemctl enable --now tangent-sensor@1000.socket
+#
+# That is root letting that user read what every program on this machine
+# does, which is what the sensor serves: `tangent up` asks for it once.
+# systemd makes the socket, the user's alone to open, and starts the sensor
+# (tangent-sensor@.service) when the user's tangent connects to it. Until
+# then nothing of the sensor is running.
+[Unit]
+Description=Tangent sensor's socket for user %i
+Documentation=https://github.com/EthanBlackburn/tangent/tree/main/packs/linux/sensor
+
+[Socket]
+ListenStream=/run/tangent/%i/es.sock
+SocketUser=%i
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

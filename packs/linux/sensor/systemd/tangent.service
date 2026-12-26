@@ -1,0 +1,16 @@
+# The watch, as you: `systemctl --user enable --now tangent.service`, which
+# `tangent up` does. It reads the sensor's socket, judges what it reads with
+# a model on this machine, and keeps its records under ~/.local/share/tangent.
+[Unit]
+Description=Tangent: a model watches this machine for break-ins
+Documentation=https://github.com/EthanBlackburn/tangent
+
+[Service]
+ExecStart=/usr/bin/tangent watch linux
+Restart=on-failure
+RestartSec=10
+# A model's server is the watch's child, and is given time to unload.
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
