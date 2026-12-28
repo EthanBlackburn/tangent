@@ -318,7 +318,10 @@ with how many more there were; and a run of 129 or more hex or base64
 characters is replaced by what it decodes to, and a character or short unit
 repeated over 129 characters by one of it and a count, and a run of 16 to 128
 that is text in hex or base64 stays and is followed by what it reads as, each as an object in
-the line, which is then a list, where a command line can only write strings; a program whose start is in
+the line, which is then a list, where a command line can only write strings; and one argument
+of more than 800 bytes is its first 300, two pieces of 100 from between and
+its last 200, with `{"cut": N}` for each N bytes left out, which the lake
+still holds; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
