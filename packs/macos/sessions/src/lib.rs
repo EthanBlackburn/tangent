@@ -593,6 +593,71 @@ fn parts(mut rec: Value) -> Vec<Value> {
         .collect()
 }
 
+/// No part is longer than a part ([`PART_BYTES`], [`PART_TOKENS`]), by
+/// [`size`]: 12,000 tokens as the pack counts them, three eighths of a
+/// context of 32,000, whatever the session did. [`parts`] cuts a summary at
+/// its programs and their lines and leaves nothing out, and so cannot cut
+/// what is not a program's line: what every part repeats, and one program's
+/// files, edits and variables. A part still over is brought under here,
+/// last, by leaving out, in this order and no further than it takes:
+///
+/// 1. `earlier_in_turn`, then `across`: the pack's second copies of what
+///    other parts and earlier pieces hold;
+/// 2. from the last program to the first (the summary's order is the most
+///    telling first), its `edits`, `env`, `files`, `other`, `connected` and
+///    `ran`;
+/// 3. each prompt's `replying_to`, then `so_far`.
+///
+/// A list loses its last lines and ends in `{"left_out": N, "lines": M}`,
+/// the N bytes and M lines that were there; anything else is replaced by
+/// `{"left_out": N}`. `session.left_out` names each place it was done, so a
+/// part says of itself that it is not whole. The lake holds every record
+/// the summary was made of.
+fn ceiling(part: &mut Value) {
+    const NOTE: usize = 96;
+    let over = |part: &Value| size(part).saturating_sub(PART_BYTES);
+    if over(part) == 0 {
+        return;
+    }
+    let programs = part["programs"].as_array().map_or(0, Vec::len);
+    let asked = part["asked"].as_array().map_or(0, Vec::len);
+    let mut places: Vec<String> = vec!["/earlier_in_turn".into(), "/across".into()];
+    for i in (0..programs).rev() {
+        for k in ["edits", "env", "files", "other", "connected", "ran"] {
+            places.push(format!("/programs/{i}/{k}"));
+        }
+    }
+    places.extend((0..asked).map(|i| format!("/asked/{i}/replying_to")));
+    places.push("/so_far".into());
+    let mut left_out: Vec<Value> = Vec::new();
+    for place in places {
+        let over = over(part);
+        if over == 0 {
+            break;
+        }
+        let Some(at) = part.pointer_mut(&place) else {
+            continue;
+        };
+        match at {
+            Value::Array(lines) if !lines.is_empty() => {
+                let (mut bytes, mut n) = (0, 0);
+                while bytes < over + NOTE {
+                    let Some(line) = lines.pop() else { break };
+                    bytes += size(&line) + 1;
+                    n += 1;
+                }
+                lines.push(json!({"left_out": bytes, "lines": n}));
+            }
+            Value::Array(_) => continue,
+            other => *other = json!({"left_out": size(other)}),
+        }
+        left_out.push(json!(place.trim_start_matches('/').replace('/', ".")));
+    }
+    if !left_out.is_empty() {
+        part["session"]["left_out"] = Value::Array(left_out);
+    }
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -719,7 +784,8 @@ impl Guest for Component {
                 texts.iter().map(|t| (cleared_key(t), json!(t))).collect();
             let kept = json!({"whole": every && parts.len() == 1, "texts": keyed}).to_string();
             let _ = state::set(&waiting, &Scalar::Str(kept), Some(ASKED_TTL_MS));
-            for part in parts {
+            for mut part in parts {
+                ceiling(&mut part);
                 serde_json::to_writer(&mut out, &part).map_err(|e| e.to_string())?;
                 out.push(b'\n');
             }
@@ -1556,6 +1622,56 @@ mod tests {
         }
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         assert!(ran_of(&[exec("/usr/bin/tool", &keys, 1)])[0].is_string());
+    }
+
+    #[test]
+    fn no_part_is_longer_than_a_part() {
+        // one program with more in what is not a line than a part holds,
+        // and a part that repeats more than a part
+        let mut records = vec![exec("/usr/bin/tool", &["tool", "x"], 1)];
+        for i in 0..40 {
+            records.push(exec_words(&format!("/opt/p{i}/tool"), &["tool"], pad(100).trim_end(), 2 + i));
+        }
+        let mut rec = summary("9", &records);
+        let last = rec["programs"].as_array().unwrap().len() - 1;
+        let lines: Vec<String> = (0..600).map(|i| format!("made-up line {i} of an edit {}", pad(8))).collect();
+        rec["programs"][last]["edits"] = json!({"~/made-up/file": {"added": lines}});
+        rec["earlier_in_turn"] = json!({"files": (0..900).map(|i| format!("tool read ~/made-up/{i}")).collect::<Vec<_>>()});
+        rec["so_far"] = json!(pad(300));
+        let whole = rec.clone();
+        let mut ps = parts(rec);
+        assert!(ps.iter().any(|p| size(p) > PART_BYTES));
+        for p in ps.iter_mut() {
+            let before = p.clone();
+            ceiling(p);
+            assert!(size(p) <= PART_BYTES, "{}", size(p));
+            // a part that was under is as it was
+            if size(&before) <= PART_BYTES {
+                assert_eq!(*p, before);
+                continue;
+            }
+            // what the pack repeats goes first, and the part says so
+            assert_eq!(p["session"]["left_out"][0], "earlier_in_turn");
+            assert!(p["earlier_in_turn"]["left_out"].as_u64().unwrap() > 20_000);
+            assert_eq!(p["so_far"], whole["so_far"]);
+        }
+        let named: Vec<String> = ps
+            .iter()
+            .flat_map(|p| p["session"]["left_out"].as_array().into_iter().flatten())
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(named.iter().any(|n| n.ends_with(".edits")), "{named:?}");
+        // a list loses its end and says how much
+        let mut one = summary("9", &[exec("/usr/bin/tool", &["tool", "x"], 1)]);
+        let many: Vec<String> = (0..3_000).map(|i| format!("host{i}.example:443")).collect();
+        one["programs"][0]["connected"] = json!(many);
+        ceiling(&mut one);
+        assert!(size(&one) <= PART_BYTES);
+        let to = one["programs"][0]["connected"].as_array().unwrap();
+        assert_eq!(to[0], "host0.example:443");
+        let note = to.last().unwrap();
+        assert_eq!(note["lines"].as_u64().unwrap() as usize, 3_000 - (to.len() - 1));
+        assert_eq!(one["session"]["left_out"], json!(["programs.0.connected"]));
     }
 
     #[test]
