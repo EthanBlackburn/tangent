@@ -306,7 +306,9 @@ for each of its programs (those that touched a file, set an agent's
 environment or did something rarer first, then the busiest; one program under two
 different parents is two), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
-and `responsible`), the commands it
+and `responsible`; what of a chain two programs share is written once, in
+the record's `chains`, and each of them ends in `{"chain": "A"}` after the
+one program above it), the commands it
 ran with how often (each as the record holds it, but for a build's lines to
 its compiler: when a program that did nothing but start, and is no shell,
 interpreter or JavaScript runtime, has more than 8,000 bytes of command

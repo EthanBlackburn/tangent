@@ -574,6 +574,19 @@ fn parts(mut rec: Value) -> Vec<Value> {
             let mut part = rec.clone();
             part["session"]["part"] = json!(i + 1);
             part["session"]["parts"] = json!(n);
+            // of the shared chains of parents, the ones this part's
+            // programs are under
+            if let Some(chains) = part.get_mut("chains").and_then(Value::as_object_mut) {
+                chains.retain(|name, _| {
+                    programs.iter().any(|p| {
+                        let above = p["parents"].as_array().into_iter().flatten();
+                        above.filter_map(|a| a["chain"].as_str()).any(|c| c == name)
+                    })
+                });
+                if chains.is_empty() {
+                    part.as_object_mut().expect("a summary").remove("chains");
+                }
+            }
             part["programs"] = Value::Array(programs);
             part
         })
@@ -827,7 +840,11 @@ mod tests {
             .find(|p| p["program"] == "/private/tmp/.x/agentd")
             .unwrap();
         let terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
-        let above = agentd["parents"].as_array().unwrap();
+        // what it shares with the tab's other programs is the summary's
+        // `chains`; with that put back, the chain is whole
+        let mut above = agentd["parents"].as_array().unwrap().clone();
+        let shared = above.pop().unwrap();
+        above.extend(tab["chains"][shared["chain"].as_str().unwrap()].as_array().unwrap().clone());
         assert_eq!(above.len(), 7, "{above:?}");
         assert_eq!(above[4..], ["/usr/bin/login", terminal, "/sbin/launchd"]);
         assert_eq!(agentd["responsible"], terminal);
@@ -1319,6 +1336,94 @@ mod tests {
         json!({"ts": format!("t{i:04}"), "event": "exec", "session": {"id": "9", "entry": "/bin/zsh", "window": "w"},
                "process": {"path": path, "platform": true}, "parents": ["/bin/zsh", "/sbin/launchd"],
                "lineage": ["/bin/zsh", "/sbin/launchd"], "exec": {"args": args}})
+    }
+
+    /// An exec under `parents`, nearest first.
+    fn under(path: &str, parents: &[&str], i: usize) -> Value {
+        let mut r = exec(path, &[path, "x"], i);
+        r["parents"] = json!(parents);
+        r["lineage"] = json!(parents);
+        r
+    }
+
+    #[test]
+    fn a_chain_of_parents_two_programs_share_is_said_once() {
+        let tail = ["/bin/zsh", "/Applications/Term.app/Contents/MacOS/term", "/sbin/launchd"];
+        let with = |first: &'static str| [&[first][..], &tail[..]].concat();
+        let rec = summary(
+            "9",
+            &[
+                under("/usr/bin/cc", &with("/usr/bin/make"), 1),
+                under("/usr/bin/ld", &with("/usr/bin/make"), 2),
+                under("/usr/bin/curl", &with("/opt/tool/bin/helper"), 3),
+                // under nothing the others are under
+                under("/usr/bin/true", &["/usr/libexec/odd", "/usr/libexec/odder", "(unknown)"], 4),
+                under("/usr/bin/false", &["/sbin/launchd"], 5),
+            ],
+        );
+        assert_eq!(rec["chains"], json!({"A": tail}));
+        let of = |name: &str| {
+            let all = rec["programs"].as_array().unwrap();
+            all.iter().find(|p| p["path"] == name).unwrap()["parents"].clone()
+        };
+        // the one above it stays its own
+        assert_eq!(of("/usr/bin/cc"), json!(["/usr/bin/make", {"chain": "A"}]));
+        assert_eq!(of("/usr/bin/ld"), json!(["/usr/bin/make", {"chain": "A"}]));
+        assert_eq!(of("/usr/bin/curl"), json!(["/opt/tool/bin/helper", {"chain": "A"}]));
+        assert_eq!(of("/usr/bin/true"), json!(["/usr/libexec/odd", "/usr/libexec/odder", "(unknown)"]));
+        assert_eq!(of("/usr/bin/false"), json!(["/sbin/launchd"]));
+    }
+
+    #[test]
+    fn a_chain_is_the_longest_another_program_shares() {
+        let rec = summary(
+            "9",
+            &[
+                under("/usr/bin/a", &["/p", "/q", "/r", "/s", "/sbin/launchd"], 1),
+                under("/usr/bin/b", &["/x", "/q", "/r", "/s", "/sbin/launchd"], 2),
+                under("/usr/bin/c", &["/y", "/z", "/s", "/sbin/launchd"], 3),
+                // one program above, shared: shorter than a name for it
+                under("/usr/bin/d", &["/w", "/sbin/launchd"], 4),
+            ],
+        );
+        assert_eq!(
+            rec["chains"],
+            json!({"A": ["/q", "/r", "/s", "/sbin/launchd"], "B": ["/s", "/sbin/launchd"]})
+        );
+        let all = rec["programs"].as_array().unwrap();
+        let of = |name: &str| all.iter().find(|p| p["path"] == name).unwrap()["parents"].clone();
+        assert_eq!(of("/usr/bin/a"), json!(["/p", {"chain": "A"}]));
+        assert_eq!(of("/usr/bin/c"), json!(["/y", "/z", {"chain": "B"}]));
+        assert_eq!(of("/usr/bin/d"), json!(["/w", "/sbin/launchd"]));
+        // no program alone has a chain named for it
+        let alone = summary("9", &[under("/usr/bin/a", &["/p", "/q", "/sbin/launchd"], 1)]);
+        assert!(alone.get("chains").is_none());
+    }
+
+    #[test]
+    fn a_part_has_the_chains_its_programs_are_under() {
+        let tail = ["/bin/zsh", "/Applications/Term.app/Contents/MacOS/term", "/sbin/launchd"];
+        let other = ["/bin/bash", "/usr/libexec/odd", "/sbin/launchd"];
+        let mut records = Vec::new();
+        for i in 0..40 {
+            let above = if i < 20 { tail } else { other };
+            let first = format!("/opt/p{i}/starter");
+            let mut r = under(&format!("/opt/p{i}/tool"), &[&[first.as_str()][..], &above[..]].concat(), i);
+            r["exec"]["args"] = json!(["tool", pad(400)]);
+            records.push(r);
+        }
+        let parts = parts(summary("9", &records));
+        assert!(parts.len() > 1);
+        for part in &parts {
+            let named: BTreeSet<&str> = part["programs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|p| p["parents"][1]["chain"].as_str())
+                .collect();
+            let has: BTreeSet<&str> = part["chains"].as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(named, has);
+        }
     }
 
     /// Words, `n` of them, no few of which repeat: `pada padb … padz pada`.
