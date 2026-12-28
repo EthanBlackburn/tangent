@@ -573,6 +573,13 @@ pub const ARG_MID: usize = 100;
 /// and this much of its end.
 pub const ARG_END: usize = 200;
 
+/// An argument of this many bytes or more that an earlier command line of
+/// the summary had too, to the byte, is said by its length and how it
+/// begins: twice what the note takes.
+pub const AGAIN_BYTES: usize = 120;
+/// How much of its start says which one it was.
+pub const AGAIN_BEGINS: usize = 40;
+
 /// A long text as what a summary shows of it: its start, two pieces from
 /// between and its end, and how many bytes were between each, in order.
 /// None for one of [`ARG_BYTES`] or fewer.
@@ -653,7 +660,18 @@ impl Line {
     /// comes out is cut the same way, inside its note: `text` is its start,
     /// `middle` the two pieces, `end` its end and `cut` the bytes of it not
     /// shown.
-    fn argument(&mut self, arg: &str) {
+    ///
+    /// An argument of [`AGAIN_BYTES`] or more that is in `seen`, the
+    /// arguments the summary has shown so far under any program, is
+    /// `{"again": N, "begins": "…"}`: the same N bytes as before, by their
+    /// first [`AGAIN_BEGINS`]. A wrapper starts its tool with the arguments
+    /// it was given, and both are in the summary. It is the same text only
+    /// when every byte is: one changed, and it is shown as its own.
+    fn argument(&mut self, arg: &str, seen: &mut BTreeSet<String>) {
+        if arg.len() >= AGAIN_BYTES && !seen.insert(arg.to_string()) {
+            self.note(json!({"again": arg.len(), "begins": cut(arg, AGAIN_BEGINS).trim_end_matches('…')}));
+            return;
+        }
         if arg.len() <= ARG_BYTES {
             self.text.push_str(arg);
             return;
@@ -1193,15 +1211,15 @@ fn chain_name(i: usize) -> String {
 /// any other event on it in the window, whose every command line may be
 /// the one that explains it; nor for a shell, an interpreter or a runtime,
 /// whose arguments are what it does.
-fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
-    let said = |r: &Ran, n: usize| {
+fn lines(mut ran: Vec<Ran>, fold: bool, seen: &mut BTreeSet<String>) -> Vec<Value> {
+    let mut said = |r: &Ran, n: usize| {
         // argument by argument, when one of them is not written as it was
         let by_argument = r.args.as_deref().and_then(|args| {
             let mut line = Line::default();
             line.text.push_str(&r.who);
             for arg in args {
                 line.space();
-                line.argument(arg);
+                line.argument(arg, seen);
             }
             line.flush();
             line.noted.then_some(line.pieces)
@@ -1310,6 +1328,8 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
         note(&mut programs[i].1, r);
     }
     programs.sort_by_key(|p| std::cmp::Reverse((p.1.telling(), p.1.events)));
+    // the long arguments shown so far, under any program
+    let mut again: BTreeSet<String> = BTreeSet::new();
     let shown: Vec<Value> = programs
         .into_iter()
         .map(|((who, _), p)| {
@@ -1320,7 +1340,7 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             m.insert("events".into(), json!(p.events));
             if !p.ran.is_empty() {
                 let runs_code = m.get("path").and_then(Value::as_str).is_none_or(runs_code);
-                let lines = lines(p.ran, only_started && !runs_code);
+                let lines = lines(p.ran, only_started && !runs_code, &mut again);
                 m.insert("ran".into(), Value::Array(lines));
             } else if let Some(earlier) = p.earlier {
                 m.insert("ran_earlier".into(), json!(earlier));
