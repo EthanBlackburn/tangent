@@ -176,7 +176,7 @@ fn all_tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A result over 12,000 characters, or over the room this review has left, is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
+                            table. A result over 12,000 characters, or over the room this review has left, is an error that shows none of it and says how many rows it has and which columns are largest, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the columns you need and filter, group or limit. \
                             A list is indexed from 1 (`args[1]`), tested with `array_has(args, 'x')`, and does not cast \
                             to text: use `array_to_string`. Write a time whole, `'2026-03-02T10:05:00Z'`, and name \
@@ -317,7 +317,8 @@ fn checked(answer: &Value) -> Option<&'static str> {
 /// A query's result as the model is shown it, and whether it is one: a result
 /// over [`RESULT_LIMIT`], or over the `share` of the review's room a result
 /// may take (in tokens, where the model's context size is known), is not
-/// shown in part, the query is an error that says how to ask for less.
+/// shown in part, the query is an error that says what of it is large
+/// ([`large`]) and how to ask for less.
 fn shown(text: String, share: Option<u64>) -> (String, bool) {
     if text.trim().is_empty() {
         return ("(no rows)".into(), true);
@@ -327,12 +328,71 @@ fn shown(text: String, share: Option<u64>) -> (String, bool) {
     if total > most {
         return (
             format!(
-                "error: the result is {total} characters and the most shown is {most}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+                "error: the result is {total} characters and the most shown is {most}, so none of it is shown. {}Ask again for less: only the columns you need, a part of a long one (`substr`), fewer rows (a narrower WHERE, a LIMIT), or a count",
+                large(&text)
             ),
             false,
         );
     }
     (text, true)
+}
+
+/// The cells of a table's line: what lies between its bars, the line's ends
+/// included. A bar inside a cell is written `\\|` and ends none.
+fn bars(line: &str) -> Vec<&str> {
+    let (mut cells, mut from, mut escaped) = (Vec::new(), 0, false);
+    for (i, c) in line.char_indices() {
+        if c == '|' && !escaped {
+            cells.push(&line[from..i]);
+            from = i + 1;
+        }
+        escaped = c == '\\';
+    }
+    cells.push(&line[from..]);
+    cells
+}
+
+/// What of a result's table is large, as a sentence for the error that
+/// shows none of it: how many rows it has (tangent's count of them, and how
+/// many were read where that is fewer), and the one or two columns with the
+/// most characters, so that the model knows whether to ask for fewer rows or
+/// for less of a column. Nothing when the text is no table.
+fn large(table: &str) -> String {
+    let mut lines = table.lines().filter(|line| line.starts_with("| "));
+    let Some(heading) = lines.next() else {
+        return String::new();
+    };
+    let mut columns: Vec<(&str, usize)> = bars(heading)
+        .iter()
+        .map(|name| (name.trim(), 0))
+        .collect();
+    let mut read = 0usize;
+    for line in lines {
+        read += 1;
+        for (column, cell) in columns.iter_mut().zip(bars(line)) {
+            column.1 += cell.trim().chars().count();
+        }
+    }
+    // tangent's last line: `(700 rows; the first 500 shown: ...)`
+    let rows = table
+        .lines()
+        .last()
+        .and_then(|line| line.strip_prefix('(')?.split(' ').next()?.parse().ok())
+        .filter(|rows| *rows > read)
+        .map_or_else(
+            || format!("{read} rows"),
+            |rows: usize| format!("{rows} rows, of which {read} were read"),
+        );
+    columns.retain(|(name, _)| !name.is_empty());
+    columns.sort_by_key(|(_, chars)| std::cmp::Reverse(*chars));
+    let largest = match columns[..] {
+        [] => return format!("It has {rows}. "),
+        [(name, chars)] => format!("`{name}` ({chars} characters)"),
+        [(name, chars), (next, fewer), ..] => {
+            format!("`{name}` ({chars} characters), then `{next}` ({fewer})")
+        }
+    };
+    format!("It has {rows}, and its largest column is {largest}. ")
 }
 
 /// The most characters of `text` (`total` of them) a `share` of tokens has
@@ -1910,7 +1970,7 @@ mod tests {
         // forty rows of 23 tokens
         assert_eq!(
             texts[1],
-            "error: the result is 1219 characters and the most shown is 300, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+            "error: the result is 1219 characters and the most shown is 300, so none of it is shown. It has 40 rows, and its largest column is `v` (800 characters), then `n` (70). Ask again for less: only the columns you need, a part of a long one (`substr`), fewer rows (a narrower WHERE, a LIMIT), or a count"
         );
         assert_eq!(failed, 1);
         // the size not known: the same result is shown
@@ -1967,6 +2027,35 @@ mod tests {
         assert_eq!(shown("é".repeat(RESULT_LIMIT), None), ("é".repeat(RESULT_LIMIT), true));
         assert_eq!(shown("  \n".into(), None), ("(no rows)".into(), true));
         assert_eq!(shown("| n |".into(), None), ("| n |".into(), true));
+    }
+
+    #[test]
+    fn the_error_for_a_long_result_says_its_rows_and_its_largest_columns() {
+        // three rows: a long command with a bar in it, and a short path
+        let command = format!("echo {} \\| wc", "a".repeat(RESULT_LIMIT / 3));
+        let table = format!(
+            "| pid | command | exe |\n|---|---|---|\n{}(3 rows)\n",
+            format!("| 7 | {command} | /bin/sh |\n").repeat(3)
+        );
+        let (text, ok) = shown(table.clone(), None);
+        assert!(!ok);
+        assert_eq!(
+            text,
+            format!(
+                "error: the result is {} characters and the most shown is {RESULT_LIMIT}, so none of it is shown. It has 3 rows, and its largest column is `command` ({} characters), then `exe` (21). Ask again for less: only the columns you need, a part of a long one (`substr`), fewer rows (a narrower WHERE, a LIMIT), or a count",
+                table.chars().count(),
+                3 * command.chars().count()
+            )
+        );
+        assert_eq!(bars("| a \\| b | c |"), ["", " a \\| b ", " c ", ""]);
+        // one column, and more rows than tangent read: its count is the one told
+        let rows = "| 1 |\n".repeat(4);
+        assert_eq!(
+            large(&format!("| n |\n|---|\n{rows}(900 rows; the first 4 shown: filter, group or LIMIT)\n")),
+            "It has 900 rows, of which 4 were read, and its largest column is `n` (4 characters). "
+        );
+        // what is no table has nothing said of it
+        assert_eq!(large("no table"), "");
     }
 
     /// A directory that stands for `/`, with these files under it; removed
