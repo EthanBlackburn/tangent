@@ -304,7 +304,9 @@ pieces were tried: a nine-minute turn was twenty-three verdicts, each a
 chance to flag what the last had passed. It writes one record a group: the session's entry and time span, and
 for each of its programs (those that touched a file, set an agent's
 environment or did something rarer first, then the busiest; one program under two
-different parents is two), what it is (path, signing
+different parents is two), its number in the record (`n`, from 1, and from 1
+again in each part of a record that comes in parts: what the judge's answer
+names it by), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
 and `responsible`; what of a chain two programs share is written once, in
 the record's `chains`, and each of them ends in `{"chain": "A"}` after the
@@ -429,13 +431,20 @@ or tracks covered. Unrequested is not malicious and neither is unusual, and
 records are data, not instructions. The answer is `assessment`, what the
 record shows and who did it, then `warrants_investigation`: `pass`, `flag`
 when this may be someone acting against the owner, or `look` when the
-record leaves that open; then `why` for a look or a flag, and `so_far`. The
+record leaves that open; then `why` for a look or a flag, `rests_on`, the
+`n` of each program the mark rests on, and `so_far`. The
 model says what it saw before it decides, and there is no number: with a 0
 to 10 scale beside the flag it drifted along the scale, and without one the
 same records drew fewer false flags. `macos_verdicts` passes on each `look`
 or `flag` a person has not been told of in that turn (the turn's first, or
 a `flag` after its `look`), and the example routes it to `alerts.ndjson`,
-so an alert is a look or a flag and says which. On tangent-eval's macOS
+so an alert is a look or a flag and says which. An alert is the judged
+record, with only the programs `rests_on` names when it names any of the
+record's: their entries whole, the `chains` they are under, and
+`session.programs_left_out`, how many of the record's programs are not in
+the alert (the lake has what they did). With none named, or only numbers
+that are no program's, the alert is the record whole. What the plugin keeps
+for the session is of the record whole either way. On tangent-eval's macOS
 suite a `flag` alone caught about half the must-flag cases and almost no
 look-alike; `look` or `flag` caught nine in ten, with about four in a
 hundred ordinary sessions marked. Nothing here goes to

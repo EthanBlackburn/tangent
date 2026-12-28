@@ -19,6 +19,12 @@
       "type": "string",
       "maxLength": 400
     },
+    "rests_on": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
     "so_far": {
       "type": "string",
       "maxLength": 900
