@@ -312,7 +312,11 @@ its compiler: when a program that did nothing but start, and is no shell,
 interpreter or JavaScript runtime, has more than 8,000 bytes of command
 lines, its lines of 400 bytes or more with the same options and words,
 differing only in paths and option values, are shown as the first of them
-with how many more there were; a program whose start is in
+with how many more there were; and a run of 129 or more hex or base64
+characters is replaced by what it decodes to, and a character or short unit
+repeated over 129 characters by one of it and a count, and a run of 16 to 128
+that is text in hex or base64 stays and is followed by what it reads as, each as an object in
+the line, which is then a list, where a command line can only write strings; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
@@ -365,8 +369,10 @@ sensor could not read has no hash, and is never known.
 
 Nothing is left out of a summary for the session having done a great deal,
 which a session can do on purpose: twenty-five commands run twice once hid
-the one run once. A summary longer than 32,000 bytes goes to the judge in
-parts of about that length, each a record and a request: the session, what
+the one run once. A summary longer than 32,000 bytes, or than 12,000 tokens as counted
+by the kind of its characters (hex and digits cost a model several times what
+words do), goes to the judge in
+parts of about that size, each a record and a request: the session, what
 was asked and the story so far on every one, `session.part` of
 `session.parts`, and the next of the programs. A program with more commands
 than a part holds goes on in the next, `continued`. A part is judged alone,
