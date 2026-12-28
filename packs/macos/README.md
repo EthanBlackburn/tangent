@@ -571,6 +571,11 @@ has, and which one or two columns hold the most characters, so that the
 model can tell whether to ask for fewer rows (a narrower WHERE, a LIMIT)
 or for less of a column (leave it out, or a part of it with `substr`).
 
+A cell over 2,000 characters (a long command line, a record whole) is
+shown as its first 1,500 and its last 500, with which characters between
+them are left out, so that `substr` can read them. The reviewer asks the
+lake for cells of up to 100,000 characters to have the end of one.
+
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
 a log can set off, or it gave no report within its twenty queries.

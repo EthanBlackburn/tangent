@@ -74,12 +74,19 @@ const REPLY_TOKENS: u64 = 2_000;
 /// How long a context size learned from a refusal is kept: a day, so a
 /// server started again with more is not held to less for long.
 const CONTEXT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
-/// Rows of one query's result, and characters of one cell: a record whole
-/// or a long command line is cut there, and the `query` tool says so.
+/// Rows of one query's result, and characters of one cell as the lake is
+/// asked for it: more than the model is shown of one ([`CELL_START`],
+/// [`CELL_END`]), since the end of a cell is found by reading to it.
 /// The most of a result or a file a step keeps for whoever reads the review.
 const STEP_LIMIT: usize = 1500;
 const ROWS: u32 = 500;
-const CELL: u32 = 2000;
+const CELL: u32 = 100_000;
+/// Characters of a long cell the model is shown, from its start and from its
+/// end: a record whole or a long command line is cut between them, and the
+/// `query` tool says so. What a long command line does is as often at its
+/// end as at its start.
+const CELL_START: usize = 1500;
+const CELL_END: usize = 500;
 const QUERY_MS: u32 = 30_000;
 /// Bytes of a file the model is shown.
 const READ_LIMIT: usize = 20_000;
@@ -176,7 +183,7 @@ fn all_tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A result over 12,000 characters, or over the room this review has left, is an error that shows none of it and says how many rows it has and which columns are largest, and a cell over 2000 characters is cut (read on into one with `substr`), \
+                            table. A result over 12,000 characters, or over the room this review has left, is an error that shows none of it and says how many rows it has and which columns are largest, and of a cell over 2,000 characters you are shown the start and the end, with which characters between them are not shown (`substr(column, 1501, 2000)` reads on from there), \
                             so select the columns you need and filter, group or limit. \
                             A list is indexed from 1 (`args[1]`), tested with `array_has(args, 'x')`, and does not cast \
                             to text: use `array_to_string`. Write a time whole, `'2026-03-02T10:05:00Z'`, and name \
@@ -404,6 +411,37 @@ fn most(text: &str, total: usize, share: Option<u64>) -> usize {
         Some(share) if size > share => (total as u64 * share / size) as usize / 100 * 100,
         _ => total,
     }
+}
+
+/// A result's table with each long cell cut in its middle: its first
+/// [`CELL_START`] characters, which characters are not shown, and its last
+/// [`CELL_END`]. A cell is what lies between two bars ([`bars`]); the
+/// characters are counted in the cell as the table writes it, which is the
+/// value's own count but for a line end or a bar in it.
+fn cells(table: &str) -> String {
+    let cell = |cell: &str| {
+        let text = cell.trim();
+        let total = text.chars().count();
+        if total <= CELL_START + CELL_END {
+            return cell.to_string();
+        }
+        let at = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
+        format!(
+            " {} …[characters {} to {} are not shown]… {} ",
+            &text[..at(CELL_START)],
+            CELL_START + 1,
+            total - CELL_END,
+            &text[at(total - CELL_END)..]
+        )
+    };
+    table
+        .split('\n')
+        .map(|line| match line.starts_with("| ") {
+            true => bars(line).into_iter().map(cell).collect::<Vec<_>>().join("|"),
+            false => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// `text` cut at [`STEP_LIMIT`], for a step.
@@ -1212,7 +1250,7 @@ fn reviewed(alert: &Value) -> Value {
                     return ("error: one SQL statement, please".to_string(), false);
                 }
                 match ask(sql, false, ROWS, CELL) {
-                    Ok(rows) => (rows, true),
+                    Ok(rows) => (cells(&rows), true),
                     Err(e) => (format!("error: {e}"), false),
                 }
             },
@@ -1461,6 +1499,39 @@ mod tests {
             "report",
             json!({"explanation": "node read ~/.ssh/id_ed25519 under npm install.", "verdict": verdict}),
         )
+    }
+
+    #[test]
+    fn a_long_cell_is_its_start_and_its_end() {
+        // 1,500 a, 3,000 b and 500 c: the start, what is cut, the end
+        let long = format!("{}{}{}", "a".repeat(1500), "b".repeat(3000), "c".repeat(500));
+        let table = format!(
+            "| pid | command | exe |\n|---|---|---|\n| 7 | {long} | /bin/sh |\n| 8 | echo a \\| wc | /bin/sh |\n(2 rows)"
+        );
+        let text = cells(&table);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 5);
+        assert_eq!(
+            lines[2],
+            format!(
+                "| 7 | {} …[characters 1501 to 4500 are not shown]… {} | /bin/sh |",
+                "a".repeat(1500),
+                "c".repeat(500)
+            )
+        );
+        // the rest is as it came: a bar inside a cell ends none
+        for n in [0, 1, 3, 4] {
+            assert_eq!(lines[n], table.lines().nth(n).unwrap());
+        }
+        // 2,000 characters are shown whole, and characters are not bytes
+        let fits = format!("| {} |\n", "é".repeat(2000));
+        assert_eq!(cells(&fits), fits);
+        let over = cells(&format!("| {}z |", "é".repeat(2000)));
+        assert!(over.contains("é …[characters 1501 to 1501 are not shown]… é") && over.ends_with("z |"), "{}", &over[over.len() - 60..]);
+        // a bar after a long cell's last backslash is still the cell's end
+        let text = cells(&format!("| {}\\ | x |", "a".repeat(2100)));
+        assert!(text.ends_with("\\ | x |") && text.contains("are not shown"), "{}", &text[text.len() - 40..]);
+        assert_eq!(cells("(no rows)"), "(no rows)");
     }
 
     #[test]
