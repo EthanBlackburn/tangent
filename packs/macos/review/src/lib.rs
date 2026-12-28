@@ -176,7 +176,7 @@ fn all_tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A result over 12,000 characters, or over the room this review has left, is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
+                            table. Of a result over 12,000 characters, or over the room this review has left, you are shown the first rows that fit and told so, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the columns you need and filter, group or limit. \
                             A list is indexed from 1 (`args[1]`), tested with `array_has(args, 'x')`, and does not cast \
                             to text: use `array_to_string`. Write a time whole, `'2026-03-02T10:05:00Z'`, and name \
@@ -314,25 +314,66 @@ fn checked(answer: &Value) -> Option<&'static str> {
     }
 }
 
-/// A query's result as the model is shown it, and whether it is one: a result
-/// over [`RESULT_LIMIT`], or over the `share` of the review's room a result
-/// may take (in tokens, where the model's context size is known), is not
-/// shown in part, the query is an error that says how to ask for less.
+/// A query's result as the model is shown it, and whether it is one. A
+/// result over [`RESULT_LIMIT`], or over the `share` of the review's room a
+/// result may take (in tokens, where the model's context size is known), is
+/// shown as far as it fits: its lines from the top, each whole (the heading's
+/// two, then a row a line), and a line that says what is not there and how
+/// to ask for less. Only a result whose first row does not fit is an error.
 fn shown(text: String, share: Option<u64>) -> (String, bool) {
     if text.trim().is_empty() {
         return ("(no rows)".into(), true);
     }
     let total = text.chars().count();
-    let most = RESULT_LIMIT.min(most(&text, total, share));
-    if total > most {
+    if total <= RESULT_LIMIT && share.is_none_or(|share| tokens(&text) <= share) {
+        return (text, true);
+    }
+    let (mut fits, mut lines, mut chars, mut size) = (String::new(), 0usize, 0, 0);
+    for line in text.lines() {
+        chars += line.chars().count() + 1;
+        size += tokens(line);
+        if chars > RESULT_LIMIT || share.is_some_and(|share| size > share) {
+            chars -= line.chars().count() + 1;
+            break;
+        }
+        fits.push_str(line);
+        fits.push('\n');
+        lines += 1;
+    }
+    let rows = lines.saturating_sub(2);
+    if rows == 0 {
         return (
             format!(
-                "error: the result is {total} characters and the most shown is {most}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+                "error: the result is {total} characters and there is not room for its first row, so none of it is shown. Ask again for less: only the columns you need, a part of a long one (`substr`), or a count"
             ),
             false,
         );
     }
-    (text, true)
+    // what tangent says of the whole result: how many rows it has
+    if let Some(whole) = text.lines().last().filter(|l| l.starts_with('(')) {
+        fits.push_str(whole);
+        fits.push('\n');
+    }
+    fits.push_str(&format!(
+        "[only the first {rows} rows are shown ({chars} of the result's {total} characters), the most there is room for. For the others ask again for less: only the columns you need, a narrower WHERE, or a count]"
+    ));
+    (fits, true)
+}
+
+/// A file's text as the model is shown it: where it is over the `share` of
+/// the review's room a result may take, its start and a line that says so.
+/// `read_file` takes a path and nothing else, so there is no asking for the
+/// rest.
+fn start(text: String, share: Option<u64>) -> String {
+    let total = text.chars().count();
+    let most = most(&text, total, share);
+    match text.char_indices().nth(most) {
+        Some((cut, _)) if most < total => format!(
+            "{}\n[cut: the first {most} characters of the {total} read are shown, the most there is room for]",
+            &text[..cut]
+        ),
+        _ => text,
+    }
 }
 
 /// The most characters of `text` (`total` of them) a `share` of tokens has
@@ -679,6 +720,7 @@ fn review(
                     let (mut text, ok) = read(path);
                     if ok {
                         took.files.push(path.to_string());
+                        text = start(text, room.share());
                     }
                     if spent == max_queries {
                         text.push_str(last);
@@ -1907,22 +1949,16 @@ mod tests {
         let (texts, failed) =
             results(Some(4000), vec![vec!["SELECT short"], vec!["SELECT long"]]);
         assert_eq!(texts[0], "| n | v |\n|---|---|\n| 0 | 7 |\n(1 rows)");
-        // forty rows of 23 tokens
-        assert_eq!(
-            texts[1],
-            "error: the result is 1219 characters and the most shown is 300, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
-        );
-        assert_eq!(failed, 1);
-        // the size not known: the same result is shown
-        let (texts, failed) = results(None, vec![vec!["SELECT long"]]);
-        assert_eq!((texts[0].as_str(), failed), (table(40, &"7".repeat(20)).as_str(), 0));
-        // two results of one turn: the second has what the first left
-        let (texts, failed) = results(Some(100_000), vec![vec!["SELECT a", "SELECT b"]]);
-        assert_eq!((texts.len(), failed), (2, 0));
-        let (texts, failed) = results(Some(5500), vec![vec!["SELECT a", "SELECT b"]]);
+        // a row is 23 tokens and the heading 8: ten rows are 238
+        assert!(texts[1].contains("\n(40 rows)\n[only the first 10 rows are shown ("), "{}", texts[1]);
+        assert_eq!(failed, 0);
+        // the size not known: the same result is shown whole
+        let (texts, _) = results(None, vec![vec!["SELECT long"]]);
         assert_eq!(texts[0], table(40, &"7".repeat(20)));
-        assert!(texts[1].starts_with("error: the result is 1219 characters and the most shown is "), "{}", texts[1]);
-        assert_eq!(failed, 1);
+        // two results of one turn: the second has what the first left
+        let (texts, _) = results(Some(4000), vec![vec!["SELECT a", "SELECT b"]]);
+        assert!(texts[0].contains("[only the first 10 rows"), "{}", texts[0]);
+        assert!(texts[1].contains("[only the first 3 rows"), "{}", texts[1]);
     }
 
     #[test]
@@ -1959,14 +1995,89 @@ mod tests {
     }
 
     #[test]
-    fn a_long_result_is_an_error_and_an_empty_one_says_so() {
-        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40), None);
-        assert!(!ok);
-        assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
-        assert!(!long.contains('é'));
-        assert_eq!(shown("é".repeat(RESULT_LIMIT), None), ("é".repeat(RESULT_LIMIT), true));
+    fn a_long_result_is_shown_as_far_as_it_fits_and_an_empty_one_says_so() {
+        // the heading is 20 characters with its line ends, ten rows 49 each,
+        // ninety 50 and the rest 51: 237 rows fit in 12,000
+        let whole = table(400, &"é".repeat(40));
+        let (text, ok) = shown(whole.clone(), None);
+        assert!(ok);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(&lines[..3], &whole.lines().take(3).collect::<Vec<_>>()[..]);
+        let rows = lines.iter().filter(|l| l.starts_with("| ") && l.contains('é')).count();
+        assert_eq!(rows, 237);
+        assert_eq!(lines[lines.len() - 3], format!("| 236 | {} |", "é".repeat(40)));
+        assert_eq!(lines[lines.len() - 2], "(400 rows)");
+        let said = format!(
+            "[only the first 237 rows are shown ({} of the result's {} characters), the most there is room for. For the others ask again for less: only the columns you need, a narrower WHERE, or a count]",
+            whole.lines().take(239).map(|l| l.chars().count() + 1).sum::<usize>(),
+            whole.chars().count()
+        );
+        assert_eq!(lines[lines.len() - 1], said);
+        assert!(text.chars().count() <= RESULT_LIMIT + said.len() + 12);
+        // one that fits is as it came
+        assert_eq!(shown(table(200, "x"), None), (table(200, "x"), true));
         assert_eq!(shown("  \n".into(), None), ("(no rows)".into(), true));
         assert_eq!(shown("| n |".into(), None), ("| n |".into(), true));
+        // a first row there is no room for: nothing to show
+        let (text, ok) = shown(table(2, &"x".repeat(RESULT_LIMIT)), None);
+        assert!(!ok);
+        assert!(text.starts_with("error: the result is 24046 characters and there is not room for its first row"), "{text}");
+        assert!(!text.contains("xx"));
+    }
+
+    #[test]
+    fn a_result_over_its_share_of_the_room_is_its_first_rows() {
+        // a row is 23 or 24 tokens: 20 digits, its number's, and half a
+        // token for each bar
+        let whole = table(50, &"7".repeat(20));
+        assert_eq!(tokens("| 0 | 77777777777777777777 |"), 23);
+        assert_eq!(tokens("| 10 | 77777777777777777777 |"), 24);
+        let (text, ok) = shown(whole.clone(), Some(250));
+        assert!(ok);
+        // the heading is 8 tokens, ten rows 230, the eleventh 24 more
+        assert_eq!(text.lines().count(), 2 + 10 + 2);
+        assert!(text.contains("\n| 9 | 77777777777777777777 |\n(50 rows)\n[only the first 10 rows are shown ("), "{text}");
+        assert_eq!(shown(whole.clone(), Some(100_000)), (whole.clone(), true));
+        let (text, ok) = shown(whole, Some(20));
+        assert!(!ok && text.contains("not room for its first row"), "{text}");
+    }
+
+    #[test]
+    fn a_file_over_its_share_of_the_room_is_its_start() {
+        // a digit is a token: 400 of them in a share of 150
+        let text = "7".repeat(400);
+        assert_eq!(start(text.clone(), None), text);
+        assert_eq!(start(text.clone(), Some(400)), text);
+        assert_eq!(
+            start(text.clone(), Some(150)),
+            format!(
+                "{}\n[cut: the first 100 characters of the 400 read are shown, the most there is room for]",
+                "7".repeat(100)
+            )
+        );
+        // in a review: the model says 1,500 of 4,000 tokens are read
+        let mut file = |_: &str| ("7".repeat(400), true);
+        let mut turns = model(vec![
+            vec![("read_file", json!({"path": "/tmp/run.sh"}))],
+            vec![report("benign")],
+        ]);
+        let (_, _, took, steps) = review(
+            &alert(),
+            &held(),
+            20,
+            false,
+            &mut Some(4000),
+            |_| unreachable!(),
+            Some(&mut file),
+            |request| {
+                let mut reply = turns(request)?;
+                reply["usage"] = json!({"input_tokens": 1500, "output_tokens": 10});
+                Ok(reply)
+            },
+        );
+        assert_eq!(took.files, ["/tmp/run.sh"]);
+        let shown = steps[0]["calls"][0]["result"].as_str().unwrap();
+        assert!(shown.starts_with(&"7".repeat(200)) && shown.contains("[cut: the first 200 characters of the 400 read"), "{shown}");
     }
 
     /// A directory that stands for `/`, with these files under it; removed

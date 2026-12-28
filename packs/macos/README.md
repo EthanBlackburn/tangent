@@ -565,6 +565,14 @@ day under the node's name, and until then 12,000 characters is the only
 bound. With the size known, one result may take half of what is left
 beside 2,000 tokens kept for the answer.
 
+A result over its bound is shown as far as it fits: the first rows, each
+whole, tangent's count of the rows it has, and a line that says how many
+are shown and to ask for less (fewer columns, a narrower WHERE, a count).
+Only a result whose first row is over the bound is an error. A file over
+its share of the room is shown from its start, with a line that says how
+much; `read_file` takes a path alone, so the rest of a long file cannot be
+asked for.
+
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
 a log can set off, or it gave no report within its twenty queries.
@@ -638,7 +646,7 @@ a record at a time, without its grouping). The plugin drops records, so `make fi
 refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
-model, the view's bounds, and that a result too long is an error; what `read_file`
+model, the view's bounds, and that a result too long is shown as far as it fits; what `read_file`
 shows and refuses (a key, a link to a file it may not read, a directory;
 a binary's text), and which files the log lets it read. tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
