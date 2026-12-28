@@ -555,6 +555,16 @@ are spent the model is offered `report` alone. When the model refuses the
 conversation for its length (`context_length_exceeded`), the results it was
 last given are withdrawn and it reports on what it had read before them.
 
+A result is held to the room the review has left as well as to 12,000
+characters. The room is counted from what the model says each turn read
+(`usage`) and an estimate of what has been added since, against the size
+of the model's context. Nothing tells the reviewer that size but a
+refusal that names it (llama.cpp's `n_ctx`, OpenAI's "maximum context
+length"): the first one does, the size is kept in the state store for a
+day under the node's name, and until then 12,000 characters is the only
+bound. With the size known, one result may take half of what is left
+beside 2,000 tokens kept for the answer.
+
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
 a log can set off, or it gave no report within its twenty queries.
