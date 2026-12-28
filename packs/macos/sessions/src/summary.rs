@@ -580,6 +580,122 @@ pub const AGAIN_BYTES: usize = 120;
 /// How much of its start says which one it was.
 pub const AGAIN_BEGINS: usize = 40;
 
+/// A list of paths in one argument is folded from this many paths
+pub const LIST_ITEMS: usize = 6;
+/// and this many bytes: `PATH` as a new Mac has it is five and under 100.
+pub const LIST_BYTES: usize = 300;
+/// What a folded list shows of its paths after what they share, or of its
+/// names, in bytes: the first of them that fit.
+pub const LIST_SHOWN: usize = 400;
+/// An option given with a variable this many times in a row is folded.
+pub const PAIRS: usize = 8;
+
+/// As many of `all`, in order, as are [`LIST_SHOWN`] bytes together, and
+/// how many are not among them.
+fn first_of<'a>(all: &[&'a str]) -> (Vec<&'a str>, usize) {
+    let mut bytes = 0;
+    let fit = all.iter().take_while(|a| {
+        bytes += a.len();
+        bytes <= LIST_SHOWN
+    });
+    let shown: Vec<&str> = fit.copied().collect();
+    let more = all.len() - shown.len();
+    (shown, more)
+}
+
+/// An argument that is a list of paths (`-I/opt/a/x:/opt/a/y:…`,
+/// `CPATH=…`, joined by `:` or by `,`), as what stands before the list and
+/// the summary's note of it: `{"paths": 37, "joined_by": ":", "under":
+/// "/opt/a/", "tails": ["x", "y", …], "more": 20}`. `under` is what every
+/// path begins with, to a `/`; `tails` are the rest of each, each once, in
+/// order, the first [`LIST_SHOWN`] bytes of them; `more` is how many
+/// different ones are not shown, and is absent when all are.
+///
+/// It is a list by its form: [`LIST_ITEMS`] or more pieces, every one a
+/// path from the root, a home or `.`, [`LIST_BYTES`] or more together. An
+/// address (`https://host:8443/x`) is no such list, and neither is one
+/// with a piece that is not a path. With every tail shown nothing is left
+/// out, and the list is only written shorter. With `more`, paths are left
+/// out and counted; the record of the start has them.
+fn path_list(arg: &str) -> Option<(&str, Value)> {
+    let rooted = |a: &str| ["/", "~/", "./", "../"].iter().any(|at| a.starts_with(at));
+    let slash = arg.find('/')?;
+    // back over the `~`, `.` or `..` the first path begins with
+    let start = arg[..slash].trim_end_matches(['.', '~']).len();
+    let (before, list) = arg.split_at(start);
+    if list.len() < LIST_BYTES {
+        return None;
+    }
+    [':', ','].into_iter().find_map(|by| {
+        let paths: Vec<&str> = list.split(by).collect();
+        if before.contains(by) || paths.len() < LIST_ITEMS || !paths.iter().all(|p| rooted(p)) {
+            return None;
+        }
+        let shared = paths.iter().fold(paths[0].len(), |n, p| {
+            let same = paths[0].bytes().zip(p.bytes()).take_while(|(a, b)| a == b).count();
+            n.min(same)
+        });
+        let under = &paths[0][..paths[0].as_bytes()[..shared].iter().rposition(|&b| b == b'/')? + 1];
+        let mut tails: Vec<&str> = Vec::new();
+        for path in &paths {
+            let tail = &path[under.len()..];
+            if !tails.contains(&tail) {
+                tails.push(tail);
+            }
+        }
+        let (shown, more) = first_of(&tails);
+        let mut note = json!({"paths": paths.len(), "joined_by": by.to_string(), "under": under, "tails": shown});
+        if more > 0 {
+            note["more"] = json!(more);
+        }
+        Some((before, note))
+    })
+}
+
+/// The name in `NAME=value`, when it is a variable's: letters, digits and
+/// `_`, and no digit first.
+fn variable(arg: &str) -> Option<&str> {
+    let (name, _) = arg.split_once('=')?;
+    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let first = name.chars().next()?;
+    (!first.is_ascii_digit() && name.chars().all(named)).then_some(name)
+}
+
+/// One option given with a variable over and over, at the start of `args`
+/// (`--env PATH=… --env HOME=… --env TERM=…`, a whole environment handed
+/// on): how many arguments that is, and the summary's note of them,
+/// `{"option": "--env", "times": 85, "names": ["PATH", "HOME", …], "more":
+/// 40, "values": 1650}`. `names` are the variables in order, the first
+/// [`LIST_SHOWN`] bytes of them; `more` is how many are not shown;
+/// `values` is how many bytes their values came to, none of which is
+/// shown.
+///
+/// By its form: the same argument that begins with `-`, [`PAIRS`] times
+/// or more in a row, each time followed by `NAME=value` ([`variable`]). An
+/// option followed by anything else (a script, a path, `key.name=value`)
+/// is written as it was.
+fn pairs(args: &[String]) -> Option<(usize, Value)> {
+    let option = args.first().filter(|a| a.len() > 1 && a.starts_with('-'))?;
+    let mut names: Vec<&str> = Vec::new();
+    let mut values = 0;
+    while let [again, value, ..] = &args[2 * names.len()..] {
+        let Some(name) = variable(value).filter(|_| again == option) else {
+            break;
+        };
+        values += value.len() - name.len() - 1;
+        names.push(name);
+    }
+    if names.len() < PAIRS {
+        return None;
+    }
+    let (shown, more) = first_of(&names);
+    let mut note = json!({"option": option, "times": names.len(), "names": shown, "values": values});
+    if more > 0 {
+        note["more"] = json!(more);
+    }
+    Some((2 * names.len(), note))
+}
+
 /// A long text as what a summary shows of it: its start, two pieces from
 /// between and its end, and how many bytes were between each, in order.
 /// None for one of [`ARG_BYTES`] or fewer.
@@ -661,6 +777,8 @@ impl Line {
     /// `middle` the two pieces, `end` its end and `cut` the bytes of it not
     /// shown.
     ///
+    /// A list of paths is folded to what its paths share ([`path_list`]).
+    ///
     /// An argument of [`AGAIN_BYTES`] or more that is in `seen`, the
     /// arguments the summary has shown so far under any program, is
     /// `{"again": N, "begins": "…"}`: the same N bytes as before, by their
@@ -670,6 +788,11 @@ impl Line {
     fn argument(&mut self, arg: &str, seen: &mut BTreeSet<String>) {
         if arg.len() >= AGAIN_BYTES && !seen.insert(arg.to_string()) {
             self.note(json!({"again": arg.len(), "begins": cut(arg, AGAIN_BEGINS).trim_end_matches('…')}));
+            return;
+        }
+        if let Some((before, list)) = path_list(arg) {
+            self.text.push_str(before);
+            self.note(list);
             return;
         }
         if arg.len() <= ARG_BYTES {
@@ -1217,9 +1340,19 @@ fn lines(mut ran: Vec<Ran>, fold: bool, seen: &mut BTreeSet<String>) -> Vec<Valu
         let by_argument = r.args.as_deref().and_then(|args| {
             let mut line = Line::default();
             line.text.push_str(&r.who);
-            for arg in args {
+            let mut at = 0;
+            while at < args.len() {
                 line.space();
-                line.argument(arg, seen);
+                match pairs(&args[at..]) {
+                    Some((taken, note)) => {
+                        line.note(note);
+                        at += taken;
+                    }
+                    None => {
+                        line.argument(&args[at], seen);
+                        at += 1;
+                    }
+                }
             }
             line.flush();
             line.noted.then_some(line.pieces)
