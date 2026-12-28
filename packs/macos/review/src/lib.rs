@@ -65,8 +65,15 @@ struct Component;
 
 export!(Component);
 
-/// Characters of one query's result the model is shown.
+/// Characters of one query's result the model is shown, at the most: less
+/// when the review has less room left ([`Room`]).
 const RESULT_LIMIT: usize = 12_000;
+/// Tokens of the model's context a review keeps clear for its answer: a
+/// report, or the next question.
+const REPLY_TOKENS: u64 = 2_000;
+/// How long a context size learned from a refusal is kept: a day, so a
+/// server started again with more is not held to less for long.
+const CONTEXT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 /// Rows of one query's result, and characters of one cell: a record whole
 /// or a long command line is cut there, and the `query` tool says so.
 /// The most of a result or a file a step keeps for whoever reads the review.
@@ -169,7 +176,7 @@ fn all_tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A result over 12,000 characters is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
+                            table. A result over 12,000 characters, or over the room this review has left, is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the columns you need and filter, group or limit. \
                             A list is indexed from 1 (`args[1]`), tested with `array_has(args, 'x')`, and does not cast \
                             to text: use `array_to_string`. Write a time whole, `'2026-03-02T10:05:00Z'`, and name \
@@ -308,22 +315,35 @@ fn checked(answer: &Value) -> Option<&'static str> {
 }
 
 /// A query's result as the model is shown it, and whether it is one: a result
-/// over [`RESULT_LIMIT`] is not shown in part, the query is an error that says
-/// how to ask for less.
-fn shown(text: String) -> (String, bool) {
+/// over [`RESULT_LIMIT`], or over the `share` of the review's room a result
+/// may take (in tokens, where the model's context size is known), is not
+/// shown in part, the query is an error that says how to ask for less.
+fn shown(text: String, share: Option<u64>) -> (String, bool) {
     if text.trim().is_empty() {
         return ("(no rows)".into(), true);
     }
     let total = text.chars().count();
-    if total > RESULT_LIMIT {
+    let most = RESULT_LIMIT.min(most(&text, total, share));
+    if total > most {
         return (
             format!(
-                "error: the result is {total} characters and the most shown is {RESULT_LIMIT}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+                "error: the result is {total} characters and the most shown is {most}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
             ),
             false,
         );
     }
     (text, true)
+}
+
+/// The most characters of `text` (`total` of them) a `share` of tokens has
+/// room for: all of them, or where the text is more tokens than the share,
+/// the share at this text's characters to a token, to the hundred below.
+fn most(text: &str, total: usize, share: Option<u64>) -> usize {
+    let size = tokens(text);
+    match share {
+        Some(share) if size > share => (total as u64 * share / size) as usize / 100 * 100,
+        _ => total,
+    }
 }
 
 /// `text` cut at [`STEP_LIMIT`], for a step.
@@ -414,6 +434,89 @@ const ASKED: &str = "You have run this query already, and what it gave is above.
 /// than the model reads.
 const NO_ROOM: &str = "error: this result is not shown: with it, this review is longer than you can read. Call `report` with what you have.";
 
+/// About how many tokens a model reads `text` as, counted by what a
+/// character is: ASCII letters in a row, from one capital to the next, are a
+/// token for every four; a digit is one; a space is none, and any other ASCII
+/// character half of one; a character outside ASCII is two. Prose comes out
+/// somewhat over what a tokenizer counts and hex and digits as counted, which
+/// is the side to be wrong on.
+fn tokens(text: &str) -> u64 {
+    let word = |letters: u64| letters.div_ceil(4) * 4;
+    // in quarters of a token
+    let (mut quarters, mut letters, mut lower) = (0, 0, false);
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            if lower && c.is_ascii_uppercase() {
+                quarters += word(letters);
+                letters = 0;
+            }
+            letters += 1;
+            lower = c.is_ascii_lowercase();
+            continue;
+        }
+        quarters += word(letters);
+        letters = 0;
+        quarters += match c {
+            '0'..='9' => 4,
+            ' ' => 0,
+            c if c.is_ascii() => 2,
+            _ => 8,
+        };
+    }
+    (quarters + word(letters)).div_ceil(4)
+}
+
+/// The size of the model's context, in tokens, where a refusal says it:
+/// llama.cpp's `"n_ctx":32768`, or OpenAI's "maximum context length is
+/// 32768 tokens". Nothing else tells this plugin the size: `model.chat`
+/// gives a turn's `usage` and no limit.
+fn context_size(error: &str) -> Option<u64> {
+    ["n_ctx\":", "n_ctx\\\":", "maximum context length is "]
+        .iter()
+        .find_map(|before| {
+            let rest = &error[error.find(before)? + before.len()..];
+            let digits: String = rest
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok().filter(|n| *n > 0)
+        })
+}
+
+/// How much of the model's context a review has filled, in tokens: what the
+/// model counted for the last turn (`usage`: the whole prompt, and what it
+/// wrote) and an estimate ([`tokens`]) of what has been added since.
+/// `context` is the size, where a refusal has told it ([`context_size`]).
+struct Room {
+    context: Option<u64>,
+    used: u64,
+}
+
+impl Room {
+    /// A turn was taken: `usage` is its count, and `said` what it added when
+    /// the reply carries no count.
+    fn turn(&mut self, usage: &Value, said: &Value) {
+        let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+        match n("input_tokens") {
+            0 => self.used += tokens(&said.to_string()),
+            read => self.used = read + n("output_tokens"),
+        }
+    }
+
+    /// Tokens left for results, the answer's ([`REPLY_TOKENS`]) kept clear;
+    /// None while the context's size is not known.
+    fn left(&self) -> Option<u64> {
+        Some(self.context?.saturating_sub(REPLY_TOKENS + self.used))
+    }
+
+    /// The most one result may take: half of what is left, so that no one
+    /// result ends the review and each later one has less.
+    fn share(&self) -> Option<u64> {
+        Some(self.left()? / 2)
+    }
+}
+
 /// Whether the model refused the conversation for its length: by the code
 /// OpenAI's API gives and servers that speak it repeat, or by the error
 /// type llama.cpp's server gives in its place.
@@ -447,11 +550,16 @@ fn withdraw(messages: &mut [Value]) -> bool {
 /// a second time, which is not run. Once they are spent only `report` is
 /// offered; and when the model refuses the conversation for its length, the
 /// results it was last given are withdrawn and it reports on the rest.
+/// `context` is the size of the model's context in tokens where it is known,
+/// and is set when a refusal tells it: with it, a result is held to a share
+/// of the room the review has left ([`Room`]).
+#[allow(clippy::too_many_arguments)]
 fn review(
     alert: &Value,
     held: &Value,
     max_queries: usize,
     alert_with_prompt: bool,
+    context: &mut Option<u64>,
     mut run_query: impl FnMut(&str) -> (String, bool),
     mut read: Option<&mut dyn FnMut(&str) -> (String, bool)>,
     mut converse: impl FnMut(&Value) -> Result<Value, String>,
@@ -481,6 +589,10 @@ fn review(
     let mut spent = 0;
     let mut nudged = 0;
     let mut withdrawn = false;
+    let mut room = Room {
+        context: *context,
+        used: tokens(&json!([messages, tools]).to_string()),
+    };
     while (took.calls as usize) < max_queries + 6 {
         let request = if spent >= max_queries {
             json!({"messages": messages, "tools": only_report})
@@ -489,18 +601,27 @@ fn review(
         };
         let reply = match converse(&request) {
             Ok(reply) => reply,
-            Err(e) if too_long(&e) && !withdrawn && withdraw(&mut messages) => {
-                withdrawn = true;
-                spent = max_queries;
-                if let Some(step) = steps.last_mut() {
-                    step["withdrawn"] = json!(true);
+            Err(e) => {
+                // a refusal that tells the context's size: the next review
+                // knows its room from the start
+                if let Some(size) = context_size(&e) {
+                    room.context = Some(size);
+                    *context = Some(size);
                 }
-                continue;
+                if too_long(&e) && !withdrawn && withdraw(&mut messages) {
+                    withdrawn = true;
+                    spent = max_queries;
+                    if let Some(step) = steps.last_mut() {
+                        step["withdrawn"] = json!(true);
+                    }
+                    continue;
+                }
+                return (json!({"error": e}), ran, took, steps);
             }
-            Err(e) => return (json!({"error": e}), ran, took, steps),
         };
         took.calls += 1;
         took.add(&reply["usage"]);
+        room.turn(&reply["usage"], &reply["message"]);
         if reply["message"].is_null() {
             return (
                 json!({"error": "the model gave an empty turn"}),
@@ -540,7 +661,10 @@ fn review(
                         (ASKED.to_string(), false)
                     } else {
                         ran.push(sql.to_string());
-                        let (text, ok) = run_query(sql);
+                        let (text, ok) = match run_query(sql) {
+                            (text, true) => shown(text, room.share()),
+                            failed => failed,
+                        };
                         took.failed_queries += u64::from(!ok);
                         (text, ok)
                     };
@@ -566,6 +690,7 @@ fn review(
                     false,
                 ),
             };
+            room.used += tokens(&text);
             results
                 .push(json!({"id": call["id"], "name": call["name"], "text": text, "error": !ok}));
         }
@@ -1002,6 +1127,13 @@ fn reviewed(alert: &Value) -> Value {
             .and_then(Value::as_str)
             .unwrap_or("")
     );
+    // the size of the node's context, where a refusal has told it
+    let size = format!("context:{node}");
+    let known = match state::get(&size) {
+        Ok(Some(Scalar::Int(n))) => u64::try_from(n).ok(),
+        _ => None,
+    };
+    let mut context = known;
     let (answer, ran, took, steps) = match &held {
         Err(e) => (
             json!({"error": format!("reading the lake: {e}")}),
@@ -1014,12 +1146,13 @@ fn reviewed(alert: &Value) -> Value {
             held,
             setting("queries", 20) as usize,
             config::get("alert_with_prompt").is_some_and(|v| v.trim() == "true"),
+            &mut context,
             |sql| {
                 if sql.trim().is_empty() {
                     return ("error: one SQL statement, please".to_string(), false);
                 }
                 match ask(sql, false, ROWS, CELL) {
-                    Ok(rows) => shown(rows),
+                    Ok(rows) => (rows, true),
                     Err(e) => (format!("error: {e}"), false),
                 }
             },
@@ -1034,6 +1167,9 @@ fn reviewed(alert: &Value) -> Value {
             },
         ),
     };
+    if let (Some(n), true) = (context, context != known) {
+        let _ = state::set(&size, &Scalar::Int(n as i64), Some(CONTEXT_TTL_MS));
+    }
     let early = held.is_ok_and(|held| held["whole"] != true);
     record(alert, &node, answer, &ran, &steps, &took, began, early)
 }
@@ -1275,6 +1411,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |sql| {
                 asked.push(sql.to_string());
                 ("| n |\n| 3 |".into(), true)
@@ -1315,6 +1452,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |sql| match sql {
                 "SELECT 1" => ("x".repeat(STEP_LIMIT + 7), true),
                 _ => ("error: no column nope".into(), false),
@@ -1361,6 +1499,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| ("(no rows)".into(), false),
             None,
             |request| {
@@ -1405,6 +1544,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             model(vec![vec![report("suspicious")], vec![report("unresolved")]]),
@@ -1427,6 +1567,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| ("| n |\n| 1 |".into(), true),
             None,
             |request| {
@@ -1450,6 +1591,7 @@ mod tests {
             &held(),
             1,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             model(vec![
@@ -1480,6 +1622,7 @@ mod tests {
             &held(),
             2,
             false,
+            &mut None,
             |_| {
                 run += 1;
                 ("ok".into(), true)
@@ -1513,6 +1656,7 @@ mod tests {
             &held(),
             3,
             false,
+            &mut None,
             |_| {
                 run += 1;
                 ("error: too much".into(), false)
@@ -1546,6 +1690,7 @@ mod tests {
             &held(),
             1,
             false,
+            &mut None,
             |_| ("ok".into(), true),
             None,
             |request| {
@@ -1571,6 +1716,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| ("a long result".into(), true),
             None,
             |request| {
@@ -1598,6 +1744,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             |_| Err(long.to_string()),
@@ -1612,6 +1759,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             model(vec![vec![], vec![report("benign")]]),
@@ -1622,6 +1770,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             model(vec![]),
@@ -1637,6 +1786,7 @@ mod tests {
             &held(),
             20,
             false,
+            &mut None,
             |_| unreachable!(),
             None,
             |_| Err("the model failed the turn: content filtered".to_string()),
@@ -1679,14 +1829,144 @@ mod tests {
     }
 
     #[test]
+    fn tokens_are_counted_by_what_a_character_is() {
+        assert_eq!(tokens("DerivedData"), 3);
+        assert_eq!(tokens("the quick brown fox"), 6);
+        assert_eq!(tokens("0123456789"), 10);
+        assert_eq!(tokens("a1b2"), 4);
+        assert_eq!(tokens("/usr/bin"), 3);
+        assert_eq!(tokens("é"), 2);
+        assert_eq!(tokens(""), 0);
+    }
+
+    #[test]
+    fn a_refusal_tells_the_context_size() {
+        let llama = r#"status 400 Bad Request: {"error":{"code":400,"message":"request (5000 tokens) exceeds the available context size (4096 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5000,"n_ctx":4096}}"#;
+        assert_eq!(context_size(llama), Some(4096));
+        // as it reads inside another JSON string
+        assert_eq!(context_size(&llama.replace('"', "\\\"")), Some(4096));
+        let openai = "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.";
+        assert_eq!(context_size(openai), Some(8192));
+        assert_eq!(context_size("status 500: n_ctx"), None);
+        assert_eq!(context_size("the model gave an empty turn"), None);
+    }
+
+    /// A result as tangent gives one: a heading, a row a line, the count.
+    fn table(rows: usize, cell: &str) -> String {
+        let mut text = "| n | v |\n|---|---|\n".to_string();
+        for n in 0..rows {
+            text.push_str(&format!("| {n} | {cell} |\n"));
+        }
+        text + &format!("({rows} rows)")
+    }
+
+    /// A model that asks `sqls` one turn each and then reports, and says each
+    /// turn's prompt was `read` tokens.
+    fn counting(
+        sqls: Vec<Vec<&'static str>>,
+        read: u64,
+    ) -> impl FnMut(&Value) -> Result<Value, String> {
+        let mut turns = model(
+            sqls.into_iter()
+                .map(|turn| turn.into_iter().map(|sql| ("query", json!({"sql": sql}))).collect())
+                .chain([vec![report("benign")]])
+                .collect(),
+        );
+        move |request| {
+            let mut reply = turns(request)?;
+            reply["usage"] = json!({"input_tokens": read, "output_tokens": 10});
+            Ok(reply)
+        }
+    }
+
+    #[test]
+    fn a_result_is_held_to_a_share_of_the_room_left() {
+        // 4,000 tokens of context, 1,500 read and 10 written: 490 are left
+        // beside the answer's, and a result may take half, 245
+        let results = |context: Option<u64>, sqls: Vec<Vec<&'static str>>| {
+            let (_, _, took, steps) = review(
+                &alert(),
+                &held(),
+                20,
+                false,
+                &mut context.clone(),
+                |sql| match sql {
+                    "SELECT short" => (table(1, "7"), true),
+                    _ => (table(40, &"7".repeat(20)), true),
+                },
+                None,
+                counting(sqls, 1500),
+            );
+            let texts: Vec<String> = steps
+                .iter()
+                .flat_map(|s| s["calls"].as_array().cloned().unwrap_or_default())
+                .filter_map(|c| c["result"].as_str().map(String::from))
+                .collect();
+            (texts, took.failed_queries)
+        };
+        let (texts, failed) =
+            results(Some(4000), vec![vec!["SELECT short"], vec!["SELECT long"]]);
+        assert_eq!(texts[0], "| n | v |\n|---|---|\n| 0 | 7 |\n(1 rows)");
+        // forty rows of 23 tokens
+        assert_eq!(
+            texts[1],
+            "error: the result is 1219 characters and the most shown is 300, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+        );
+        assert_eq!(failed, 1);
+        // the size not known: the same result is shown
+        let (texts, failed) = results(None, vec![vec!["SELECT long"]]);
+        assert_eq!((texts[0].as_str(), failed), (table(40, &"7".repeat(20)).as_str(), 0));
+        // two results of one turn: the second has what the first left
+        let (texts, failed) = results(Some(100_000), vec![vec!["SELECT a", "SELECT b"]]);
+        assert_eq!((texts.len(), failed), (2, 0));
+        let (texts, failed) = results(Some(5500), vec![vec!["SELECT a", "SELECT b"]]);
+        assert_eq!(texts[0], table(40, &"7".repeat(20)));
+        assert!(texts[1].starts_with("error: the result is 1219 characters and the most shown is "), "{}", texts[1]);
+        assert_eq!(failed, 1);
+    }
+
+    #[test]
+    fn a_review_learns_the_context_size_from_a_refusal() {
+        let refusal = r#"status 400 Bad Request: {"error":{"message":"This model's maximum context length is 4096 tokens.","code":"context_length_exceeded"}}"#;
+        let mut turns = counting(vec![vec!["SELECT 1"]], 100);
+        let mut n = 0;
+        let mut context = None;
+        let (answer, _, _, steps) = review(
+            &alert(),
+            &held(),
+            20,
+            false,
+            &mut context,
+            |_| ("a long result".into(), true),
+            None,
+            |request| {
+                n += 1;
+                if n == 2 {
+                    return Err(refusal.to_string());
+                }
+                turns(request)
+            },
+        );
+        assert_eq!(context, Some(4096));
+        assert_eq!(answer["verdict"], "benign");
+        assert_eq!(steps[0]["withdrawn"], true);
+        // a refusal that says no size leaves what was known
+        let mut context = Some(4096);
+        review(&alert(), &held(), 20, false, &mut context, |_| unreachable!(), None, |_| {
+            Err("status 500".to_string())
+        });
+        assert_eq!(context, Some(4096));
+    }
+
+    #[test]
     fn a_long_result_is_an_error_and_an_empty_one_says_so() {
-        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
+        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40), None);
         assert!(!ok);
         assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
         assert!(!long.contains('é'));
-        assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
-        assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
-        assert_eq!(shown("| n |".into()), ("| n |".into(), true));
+        assert_eq!(shown("é".repeat(RESULT_LIMIT), None), ("é".repeat(RESULT_LIMIT), true));
+        assert_eq!(shown("  \n".into(), None), ("(no rows)".into(), true));
+        assert_eq!(shown("| n |".into(), None), ("| n |".into(), true));
     }
 
     /// A directory that stands for `/`, with these files under it; removed
@@ -2005,6 +2285,7 @@ mod tests {
             &held(),
             1,
             false,
+            &mut None,
             |_| unreachable!(),
             Some(&mut refused),
             model(vec![
@@ -2022,6 +2303,7 @@ mod tests {
             &held(),
             2,
             false,
+            &mut None,
             |_| ("ok".into(), true),
             Some(&mut read),
             |request| {
