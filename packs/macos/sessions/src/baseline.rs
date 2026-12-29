@@ -241,6 +241,12 @@ mod tests {
         ] {
             assert_ne!(tuples(&changed).0, once, "{changed:?}");
         }
+        // which variables it was started holding a secret in is no part of
+        // the text: a key exported in a shell does not make every program
+        // under it unknown
+        let mut holding = run.clone();
+        holding["exec"]["secret_env"] = json!(["ACME_API_KEY"]);
+        assert_eq!(tuples(&[holding, to.clone()]).0, once);
         // the same host from another program is that program's
         let chrome = did(
             "connect",
