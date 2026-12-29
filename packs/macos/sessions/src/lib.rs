@@ -2237,10 +2237,10 @@ mod tests {
             assert!(own(as_its_parent).is_null(), "{as_its_parent}");
         }
         // every part of a long summary says the session's
-        let long = "x".repeat(PART_BYTES);
         let mut recs = recs;
-        recs.extend((0..4).map(|i| {
-            let mut r = exec("/usr/bin/git", &["git", &format!("{long}{i}")], 20 + i);
+        recs.extend((0..600).map(|i| {
+            let tool = format!("/usr/local/bin/tool{i}");
+            let mut r = exec(&tool, &[&tool, &format!("--out=/tmp/build/{i}/result.json")], 20 + i);
             r["exec"]["secret_env"] = json!(usual);
             r
         }));
