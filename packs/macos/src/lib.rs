@@ -196,7 +196,7 @@ fn put(m: &mut Map<String, Value>, key: &str, v: Option<impl Into<Value>>) {
 
 /// A process block (`process`, `event.exec.target`, `event.fork.child`), as
 /// much of it as a verdict reads.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Proc {
     pid: i64,
     ppid: i64,
@@ -234,6 +234,9 @@ struct Proc {
     /// the launchd job it is a run of ([`run_of`]): the job's own program and
     /// everything that run went on to start
     job: Option<String>,
+    /// why what it runs is not code this Mac shipped or its owner installed
+    /// as a tool ([`untrusted`]): its own, or the process's it came from
+    untrusted: Option<String>,
 }
 
 /// A time to the second, as far as `ps` knows a process's start.
@@ -265,6 +268,7 @@ fn proc_of(v: &Value) -> Option<Proc> {
         start: str_at(v, "/start_time").and_then(second),
         pstart: None,
         job: None,
+        untrusted: None,
     })
 }
 
@@ -304,7 +308,7 @@ impl Proc {
 }
 
 // The process tree, in state: `p:<pid>` holds
-// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>\t<script's hash>\t<job>",
+// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>\t<script's hash>\t<job>\t<untrusted>",
 // each field with its tabs, newlines and backslashes escaped ([`esc`]): a
 // path is the program's to choose, and one with a tab in it would otherwise
 // be read back as the fields after it, its signer among them.
@@ -344,6 +348,8 @@ struct Known {
     script: Option<String>,
     /// the launchd job it is a run of, as [`run_of`] names it
     job: Option<String>,
+    /// why it is untrusted, as [`Proc::untrusted`] says
+    untrusted: Option<String>,
     /// the row's fields as stored, to write it again as it is
     fields: Vec<String>,
 }
@@ -429,6 +435,7 @@ fn read_row(s: &str) -> Option<Known> {
         pstart: field(12),
         script: field(13),
         job: field(14),
+        untrusted: field(15),
         fields,
     })
 }
@@ -502,6 +509,7 @@ fn fields_of(p: &Proc, entry: Option<&(i64, String)>, written: Option<i64>) -> V
         opt(&p.pstart),
         opt(&p.script),
         opt(&p.job),
+        opt(&p.untrusted),
     ]
 }
 
@@ -909,6 +917,117 @@ fn script_at(
         i += 1;
     }
     None
+}
+
+/// What [`Proc::untrusted`] holds for a package tool (pip, venv), whose own
+/// work and helpers are trusted.
+const TOOL: &str = "tool";
+
+/// Why a program that starts is not code this Mac shipped or its owner set up
+/// as a tool, by where it runs from and how it was given its code; None for
+/// the rest. A package manager is a tool; the package it fetched, and the
+/// script a repository or a download brought, are not. What such a process
+/// goes on to start is untrusted with it ([`Proc::untrusted`]), so a `curl`
+/// a postinstall runs is.
+fn untrusted(
+    path: &str,
+    name: Option<&str>,
+    file: Option<&str>,
+    args: &[&str],
+    env: Option<&Value>,
+    from: Option<&str>,
+    cwd: Option<&str>,
+) -> Option<&'static str> {
+    // a package tool is one whatever started it: an install script that runs
+    // `npm install` starts the tool, and the packages that brings are judged
+    // as its own are
+    let base = file.map(|f| f.rsplit('/').next().unwrap_or(f)).unwrap_or("");
+    let pip = base
+        .strip_prefix("pip")
+        .is_some_and(|v| v.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
+        && file.is_some_and(|f| f.ends_with(&format!("/bin/{base}")));
+    let npm = matches!(base, "npm" | "npm-cli.js")
+        && file.is_some_and(|f| !scratch(f) && home(f).is_none());
+    let module = name
+        .filter(|n| n.contains(" -m "))
+        .map(|n| n.rsplit(' ').next().unwrap_or(""));
+    if pip || npm || module.is_some_and(|m| ["pip", "venv", "ensurepip"].contains(&m)) {
+        return Some(TOOL);
+    }
+    if let Some(why) = from.filter(|u| *u != TOOL) {
+        // the reasons are all `'static`; the stored one is matched back
+        return REASONS.iter().copied().find(|r| *r == why).or(Some(INHERITED));
+    }
+    let lifecycle = env
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|e| e.starts_with("npm_lifecycle_event="));
+    if lifecycle {
+        return Some(LIFECYCLE);
+    }
+    // what a package tool starts is the tool's own work, but for the build
+    // of a package it unpacked into a temporary directory
+    if from == Some(TOOL) {
+        let own = file.is_some_and(|f| f.contains("/site-packages/pip/"));
+        return Some(if cwd.is_some_and(scratch) {
+            BUILD
+        } else if !own && (scratch(path) || file.is_some_and(scratch)) {
+            SCRATCH
+        } else {
+            TOOL
+        });
+    }
+    if scratch(path) || file.is_some_and(scratch) {
+        return Some(SCRATCH);
+    }
+    if file.is_some_and(|f| home(f).is_some())
+        || (interpreter(path).is_none()
+            && home(path).is_some_and(|(_, p)| !p.starts_with("~/Applications/")))
+    {
+        return Some(HOME);
+    }
+    let interp = interpreter(path)?;
+    let shell = matches!(interp, "sh" | "bash" | "zsh" | "dash");
+    match name {
+        Some(_) if module.is_some() => Some(MODULE),
+        Some(_) => None,
+        // a shell with no arguments that is not a login shell reads its
+        // program from stdin (`curl … | sh`)
+        None if shell => (args.len() == 1 && !args[0].starts_with('-')).then_some(STDIN),
+        None if interp == "osascript" => None,
+        None => Some(INLINE),
+    }
+}
+
+const SCRATCH: &str = "it runs from a temporary, cache, download or node_modules directory";
+const LIFECYCLE: &str = "it is a package's own install or lifecycle script";
+const BUILD: &str = "it is a package's build, run by a package tool from a temporary directory";
+const HOME: &str = "it is a script or program kept in a home folder";
+const MODULE: &str = "it is a module an interpreter was told to run by name";
+const STDIN: &str = "it is a shell given its program on stdin";
+const INLINE: &str = "it is an interpreter given its code inline or on stdin";
+const INHERITED: &str = "an untrusted program started it";
+const REASONS: &[&str] = &[SCRATCH, LIFECYCLE, BUILD, HOME, MODULE, STDIN, INLINE, INHERITED];
+
+/// Whether a write by `actor` to `file`, which no list names, is kept: an
+/// untrusted program's, to anything but a device or the bytecode cache an
+/// interpreter fills for every module it loads.
+fn wrote(actor: &Proc, file: &str) -> bool {
+    actor.untrusted.as_deref().is_some_and(|u| u != TOOL)
+        && !file.starts_with("/dev/")
+        && !(file.contains("/__pycache__/") && file.contains(".pyc"))
+}
+
+/// The group of a file a write is kept for: `Some(Some(group))` for a listed
+/// one, `Some(None)` for an untrusted program's write anywhere else, None
+/// for a write that is dropped.
+fn listed_or_wrote(actor: &Proc, file: &str) -> Option<Option<Group>> {
+    match group(file) {
+        Some(g) => Some(Some(g)),
+        None => wrote(actor, file).then_some(None),
+    }
 }
 
 /// The path a `create` or `rename` wrote to: an existing file, or a new name
@@ -1327,6 +1446,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                     child.name = k.name.clone();
                     child.script = k.script.clone();
                     child.command = k.command.clone();
+                    child.untrusted = k.untrusted.clone();
                 }
                 child.pstart = actor.start.clone();
                 let e = inherited(&actor, &child);
@@ -1348,6 +1468,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 gone.command = k.command;
                 gone.pstart = k.pstart;
                 gone.job = k.job;
+                gone.untrusted = k.untrusted;
                 store(&gone, k.entry.as_ref(), None, EXITED_TTL_MS);
             }
             return None;
@@ -1405,6 +1526,14 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 .and_then(|file| body.get("hashes")?.get(file)?.as_str())
                 .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .map(str::to_string);
+            target.untrusted = {
+                let file = named.as_ref().and_then(|(_, _, f)| f.as_deref());
+                let name = named.as_ref().map(|(n, _, _)| n.as_str());
+                let from = mine.as_ref().and_then(|k| k.untrusted.as_deref());
+                let cwd = str_at(body, "/cwd/path");
+                untrusted(&target.path, name, file, &args, body.get("env"), from, cwd)
+                    .map(str::to_string)
+            };
             target.name = named.map(|(n, _, _)| n);
             target.command = command(&args, from);
             target.ppid = first_ppid(target.ppid);
@@ -1432,6 +1561,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             let k = mine.filter(|k| k.path == a.path || !k.seen);
             a.name = k.as_ref().and_then(|k| k.name.clone());
             a.script = k.as_ref().and_then(|k| k.script.clone());
+            a.untrusted = k.as_ref().and_then(|k| k.untrusted.clone());
             a.command = k.and_then(|k| k.command);
             a
         }
@@ -1518,21 +1648,24 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         "open" => {
             let file = str_at(body, "/file/path")?.to_string();
             let write = int_at(body, "/fflag").unwrap_or(0) & FWRITE != 0;
-            let g = group(&file)?;
-            if !write && !g.read_matters() {
-                return None;
+            let g = group(&file);
+            match g {
+                // an untrusted program's write to an unlisted file is kept
+                // where it is made or closed changed, not at each open
+                Some(g) if write || g.read_matters() => {}
+                _ => return None,
             }
             out.insert("access".into(), json!(if write { "write" } else { "read" }));
-            touched = Some((file, Some(g)));
+            touched = Some((file, g));
         }
         "close" => {
             if !body["modified"].as_bool().unwrap_or(false) {
                 return None;
             }
             let file = str_at(body, "/target/path")?.to_string();
-            let g = group(&file)?;
+            let g = listed_or_wrote(&actor, &file)?;
             out.insert("modified".into(), json!(true));
-            touched = Some((file, Some(g)));
+            touched = Some((file, g));
         }
         // the sensor's own line for a write it held: the lines that changed,
         // and no more of the file
@@ -1555,18 +1688,21 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         }
         "create" => {
             let file = destination(body)?;
-            let g = group(&file)?;
-            touched = Some((file, Some(g)));
+            let g = listed_or_wrote(&actor, &file)?;
+            touched = Some((file, g));
         }
         "unlink" => {
             let file = str_at(body, "/target/path")?.to_string();
-            let g = group(&file)?;
-            touched = Some((file, Some(g)));
+            let g = listed_or_wrote(&actor, &file)?;
+            touched = Some((file, g));
         }
         "rename" => {
             let from = str_at(body, "/source/path")?.to_string();
             let to = destination(body)?;
-            let g = group(&to).or_else(|| group(&from))?;
+            let g = match group(&to).or_else(|| group(&from)) {
+                Some(g) => Some(g),
+                None => listed_or_wrote(&actor, &to)?,
+            };
             if body.pointer("/destination/existing_file").is_some() {
                 n.fact(
                     "rename_over",
@@ -1574,7 +1710,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 );
             }
             out.insert("from".into(), json!(from));
-            touched = Some((to, Some(g)));
+            touched = Some((to, g));
         }
         // rare and each its own story (btm_launch_item_add, tcc_modify, ...): as it came, less the stat blocks
         _ => {
@@ -1587,8 +1723,11 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
     }
 
     if let Some((file, g)) = touched {
-        if let Some(g) = g {
-            n.fact(g.key(), g.note());
+        match (g, actor.untrusted.as_ref().filter(|u| *u != TOOL)) {
+            (Some(g), _) => n.fact(g.key(), g.note()),
+            // kept for who wrote it, not for where
+            (None, Some(why)) => n.fact("untrusted_writer", why),
+            (None, None) => {}
         }
         org = org.or_else(|| home(&file).map(|(name, _)| name.to_string()));
         n.target = Some(file.clone());
@@ -1706,6 +1845,61 @@ mod tests {
             command.unwrap(),
             "-H ghp_[secret: 34 bytes] https://x.example"
         );
+    }
+
+    /// Who is untrusted: a package's script and a download, and what they
+    /// start; not a package tool, nor what the tool does of its own.
+    #[test]
+    fn a_package_s_script_and_a_download_are_untrusted_and_a_package_tool_is_not() {
+        let life = json!(["npm_lifecycle_event=postinstall"]);
+        let node = "/opt/homebrew/bin/node";
+        let python = "/usr/bin/python3";
+        // the tool, whatever started it
+        let npm = Some("/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js");
+        assert_eq!(untrusted(node, Some("node npm"), npm, &[], None, None, None), Some(TOOL));
+        assert_eq!(untrusted(node, Some("node npm"), npm, &[], Some(&life), Some(LIFECYCLE), None), Some(TOOL));
+        let pip = Some("/Users/dev/app/.venv/bin/pip3.13");
+        assert_eq!(untrusted(python, Some("python pip"), pip, &[], None, None, None), Some(TOOL));
+        assert_eq!(untrusted(python, Some("python -m venv"), None, &[], None, None, None), Some(TOOL));
+        // a script named for the tool, kept where a download is, is no tool
+        let fake = Some("/Users/dev/Downloads/npm");
+        assert_eq!(untrusted(node, Some("node npm"), fake, &[], None, None, None), Some(SCRATCH));
+        // a package's install script, and what it starts
+        let script = Some("/Users/dev/app/node_modules/left/setup.js");
+        assert_eq!(untrusted(node, Some("node setup.js"), script, &[], Some(&life), Some(TOOL), None), Some(LIFECYCLE));
+        assert_eq!(untrusted("/usr/bin/curl", None, None, &["curl"], None, Some(LIFECYCLE), None), Some(LIFECYCLE));
+        // what the tool starts of its own, and a package's build in a temporary directory
+        assert_eq!(untrusted("/usr/bin/git", None, None, &["git"], None, Some(TOOL), Some("/Users/dev/app")), Some(TOOL));
+        assert_eq!(
+            untrusted(python, Some("python setup.py"), Some("/private/tmp/pip-build/setup.py"), &[], None, Some(TOOL), Some("/private/tmp/pip-build")),
+            Some(BUILD)
+        );
+        // a download run, a script in the home folder, a module by name, code on stdin or inline
+        assert_eq!(untrusted("/private/tmp/tool", None, None, &["tool"], None, None, None), Some(SCRATCH));
+        assert_eq!(untrusted(python, Some("python sync.py"), Some("/Users/dev/code/sync.py"), &[], None, None, None), Some(HOME));
+        assert_eq!(untrusted(python, Some("python -m left"), None, &[], None, None, None), Some(MODULE));
+        assert_eq!(untrusted("/bin/sh", None, None, &["sh"], None, None, None), Some(STDIN));
+        assert_eq!(untrusted(python, None, None, &["python3", "-c", "x"], None, None, None), Some(INLINE));
+        // a login shell, and a program of macOS on its own
+        assert_eq!(untrusted("/bin/zsh", None, None, &["-zsh"], None, None, None), None);
+        assert_eq!(untrusted("/usr/bin/curl", None, None, &["curl"], None, None, None), None);
+    }
+
+    /// Which of an untrusted program's writes are kept where no list names
+    /// the file.
+    #[test]
+    fn an_untrusted_program_s_writes_are_kept_but_for_devices_and_bytecode() {
+        let by = |why: Option<&str>| Proc { untrusted: why.map(String::from), ..Proc::default() };
+        let script = by(Some(LIFECYCLE));
+        assert!(wrote(&script, "/Users/dev/notes.txt"));
+        assert!(!wrote(&script, "/dev/null"));
+        assert!(!wrote(&script, "/Users/dev/app/__pycache__/x.cpython-313.pyc"));
+        assert!(!wrote(&by(Some(TOOL)), "/Users/dev/notes.txt"));
+        assert!(!wrote(&by(None), "/Users/dev/notes.txt"));
+        // a listed file is kept whoever wrote it
+        assert!(matches!(listed_or_wrote(&by(None), "/Users/dev/.zshrc"), Some(Some(_))));
+        assert_eq!(listed_or_wrote(&by(None), "/Users/dev/notes.txt").map(|g| g.is_some()), None);
+        assert_eq!(listed_or_wrote(&script, "/Users/dev/notes.txt").map(|g| g.is_some()), Some(false));
     }
 
     fn name(path: &str, args: &[&str], cwd: &str) -> Option<String> {

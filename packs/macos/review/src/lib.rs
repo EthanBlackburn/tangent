@@ -154,7 +154,8 @@ const COLUMNS: &[(&str, &str, &str)] = &[
      "a struct of marks the pack made, null when not set: which kept group a file is in (`credentials`, `persistence`, \
       `agent_settings`, `agent_instructions`, `agent_mcp`, `agent_state`, `agent_extensions`), `scratch_program` \
       (the program or its script is in /tmp, a cache, Downloads or node_modules), `unsigned`, `steering_env`, \
-      `rename_over`; read one as `facts['credentials']`"),
+      `rename_over`, `untrusted_writer` (a write kept for who made it: a program that is no tool of this Mac's, \
+      as a package's install script or a download is; why is in `record->'_facts'->'notes'`); read one as `facts['credentials']`"),
     ("record", "record",
      "the whole record, as JSON text, for what has no column: `record->>'key'`, `record->'detail'->>'key'`, \
       `json_get_str(record, 'a', 'b')`"),

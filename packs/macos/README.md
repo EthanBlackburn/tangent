@@ -147,8 +147,14 @@ actor across updates; else its path (Apple's command-line tools share one
 identity, and an ad hoc signature is the binary's hash). `_norm.target` is
 the file; `_facts` adds `steering_env`,
 `scratch_program` (it, or the script it runs, is in /tmp, a cache, Downloads
-or a project's node_modules, not a global install), `unsigned` and
-`rename_over`. A command line is kept whole, to 32,000 bytes (24,000 an
+or a project's node_modules, not a global install), `unsigned`,
+`rename_over` and `untrusted_writer`: a file made, changed, renamed or removed
+by a program that is no tool of this Mac's (a package's install script or
+build, a download, a script in a home folder, code given to an interpreter
+inline, and whatever those start) is kept wherever it is, with why in the
+note, so what such a program left behind is in the lake to be asked for; a
+package tool's own writes (npm, pip) are not, nor a write to a device or to
+Python's bytecode cache. A command line is kept whole, to 32,000 bytes (24,000 an
 argument): what the lake holds is the command, so padding one hides nothing
 from a reader of the lake. One longer than that is kept by its start and
 its end with what is between counted. A key in its vendor's own format
