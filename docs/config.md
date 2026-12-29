@@ -264,6 +264,8 @@ Init writes this without `--model`. The judge and the reviewer are one model, so
 
 Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (6.5 GB, REAP-pruned Qwen3.6-35B-A3B `K=64` Q4_K_M), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
 
+Installing the two is one thing, whoever asks for it: `tangent model fetch`, init, the app's first run, or the watch `tangent up` starts, which installs what is missing before it watches. One install runs on a machine at a time, and a second that is asked for waits for the first. `tangent model status` says where it stands (`--json` for `state`: `absent`, `fetching` with `have` of `total` bytes, `ready`, or `failed` with its `error`), and `tangent status --json` has the same under `model.install`. Magnitude serves once on a computer, at one port: while a Magnitude of yours is serving, tangent's cannot start, and the install says so.
+
 Nothing leaves the machine: all inference runs locally through Magnitude's Metal engine.
 
 The whole of `models:`:

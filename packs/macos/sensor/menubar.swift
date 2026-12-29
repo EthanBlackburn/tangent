@@ -244,6 +244,40 @@ struct LocalModel {
     }
 }
 
+/// Where the install of the model and its engine stands, from `tangent
+/// model status --json`. One install runs on a Mac at a time, whoever
+/// started it (this app, `tangent model fetch`, the watch), and this is the
+/// one thing all of them say of it.
+struct ModelInstall: Equatable {
+    enum State: String { case absent, fetching, ready, failed }
+    let state: State
+    /// What is being fetched, while something is.
+    let fetching: String?
+    /// The bytes that are here, of how many.
+    let have: Int64
+    let total: Int64
+    /// Why the last install stopped, where it failed.
+    let error: String?
+
+    var fraction: Double { total > 0 ? min(1, Double(have) / Double(total)) : 0 }
+
+    /// The same, as under way: what is shown from the moment one is started.
+    var begun: ModelInstall {
+        ModelInstall(state: .fetching, fetching: nil, have: have, total: total, error: nil)
+    }
+
+    static func parse(_ dict: [String: Any]) -> ModelInstall? {
+        guard let state = (dict["state"] as? String).flatMap(State.init(rawValue:)) else { return nil }
+        return ModelInstall(
+            state: state,
+            fetching: dict["fetching"] as? String,
+            have: (dict["have"] as? NSNumber)?.int64Value ?? 0,
+            total: (dict["total"] as? NSNumber)?.int64Value ?? 0,
+            error: dict["error"] as? String
+        )
+    }
+}
+
 /// Reads answered alert keys (`session.id|reviewed`) from `feedback.ndjson`.
 private func loadAnsweredAlerts(in dir: String) -> [String: String] {
     let path = (dir as NSString).appendingPathComponent("feedback.ndjson")
@@ -357,6 +391,14 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     /// Whether the window has been opened by itself for Tangent never
     /// having been started, which it is once a start.
     private var openedUnasked = false
+    /// The model's install: when it is next asked after, whether it is
+    /// being asked after, whether the first run has been gone on with (it
+    /// is started unasked from there), and the one this menu bar started.
+    private var installTimer: Timer?
+    private var installTicks = 0
+    private var readingInstall = false
+    private var installWanted = false
+    private var installer: Process?
 
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
@@ -388,6 +430,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onReloadRequested = { [weak self] in
             self?.reload()
             self?.refreshModel()
+        }
+        store.onInstallModel = { [weak self] again in
+            self?.installWanted = true
+            self?.installModel(again: again)
         }
     }
 
@@ -435,16 +481,32 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onboarding = store.firstRunPageAtStart()
         reload()
         refreshModel()
+        refreshInstall()
 
         // Lightweight liveness + relative-time refresh (5s).
         timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.reload()
+        }
+        // The model's install, asked after each second while one is under
+        // way or the first run is shown, every five while there is none,
+        // and not at all once the model is here.
+        installTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.store.install?.state != .ready else {
+                self.installTimer?.invalidate()
+                self.installTimer = nil
+                return
+            }
+            self.installTicks += 1
+            let shown = self.store.install?.state == .fetching || self.store.onboarding != nil
+            if shown || self.installTicks % 5 == 0 { self.refreshInstall() }
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         DistributedNotificationCenter.default().removeObserver(self)
         timer?.invalidate()
+        installTimer?.invalidate()
         dirSource?.cancel()
         if dirFd >= 0 { Darwin.close(dirFd) }
     }
@@ -917,6 +979,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.store.model = model
+                if self.installWanted { self.installModel(again: false) }
                 // Installed and never started: the window is where it is
                 // started, and it opens once, by itself. At the first run,
                 // where this Mac has not had it.
@@ -933,9 +996,63 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         }
     }
 
-    /// `tangent up` asks for a password the first time, and for the model
-    /// when it is not on this Mac, and from here there is nobody to ask: the
-    /// way on is the same command in a terminal.
+    /// Asks tangent where the model's install stands, off the main thread,
+    /// and starts one where the first run has been gone on with and there
+    /// is none.
+    private func refreshInstall() {
+        guard !readingInstall else { return }
+        readingInstall = true
+        let bin = tangentBin
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["model", "status", "--json"]
+            let out = Pipe()
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            var read: ModelInstall?
+            if (try? proc.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                read = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).flatMap(ModelInstall.parse)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readingInstall = false
+                if var read {
+                    // one this menu bar has just started has not taken its
+                    // lock yet: it is under way all the same
+                    if read.state == .absent, self.installer?.isRunning == true { read = read.begun }
+                    if self.store.install != read { self.store.install = read }
+                }
+                if self.installWanted { self.installModel(again: false) }
+            }
+        }
+    }
+
+    /// Starts the model's install, where this Mac can run the model, none
+    /// of it is under way and nothing is here: `tangent model fetch`, left
+    /// to run by itself. It is asked for as the first run is gone on with,
+    /// and is not started twice: the install is one, under tangent's lock,
+    /// and a second `fetch` would only wait for the first. One that failed
+    /// is started again only when asked to (`again`), by its button.
+    private func installModel(again: Bool) {
+        guard store.model?.ready == true, installer?.isRunning != true, let stands = store.install else { return }
+        guard stands.state == .absent || (again && stands.state == .failed) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: tangentBin)
+        proc.arguments = ["model", "fetch"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return }
+        installer = proc
+        store.install = stands.begun
+    }
+
+    /// `tangent up` asks for a password the first time, and from here there
+    /// is nobody to ask: the way on is the same command in a terminal.
     private func sayFailed(_ what: String, args: [String]) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
