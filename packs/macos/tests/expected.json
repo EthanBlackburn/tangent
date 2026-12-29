@@ -16,7 +16,12 @@
     "status"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 12
+   "env_count": 12,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/zsh",
@@ -69,7 +74,12 @@
    "env": {
     "ANTHROPIC_BASE_URL": "https://proxy.example.com/v1"
    },
-   "env_count": 40
+   "env_count": 40,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/zsh",
@@ -438,7 +448,12 @@
     "-w"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 40
+   "env_count": 40,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/Users/dev/.local/share/agent/versions/2.0.0/agent",
@@ -490,7 +505,12 @@
     "npm install"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 41
+   "env_count": 41,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/Users/dev/.local/share/agent/versions/2.0.0/agent",
@@ -544,7 +564,12 @@
     "/Users/dev/code/x/node_modules/evil-pkg/postinstall.js"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 45
+   "env_count": 45,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/sh",
@@ -855,7 +880,12 @@
     "./agentd"
    ],
    "cwd": "/private/tmp/.x",
-   "env_count": 45
+   "env_count": 45,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "node ~/code/x/node_modules/evil-pkg/postinstall.js",
@@ -1460,7 +1490,12 @@
     "ls"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 12
+   "env_count": 12,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "(unknown)"

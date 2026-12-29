@@ -71,7 +71,7 @@ sees it:
 
 | event | kept when |
 |---|---|
-| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are |
+| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `CURL_HOME`, `PYTHONHTTPSVERIFY`, `GIT_SSL_NO_VERIFY`, `GIT_CONFIG_GLOBAL`; where a package tool fetches from, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `PIP_CONFIG_FILE`, `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL` and npm's `registry` and `userconfig` settings (`npm_config_*`), an index or registry URL without its password; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are; `exec.secret_env` is the names alone of the variables that hold a secret, one with a key in its vendor's format in its value or a non-empty one named for a key, a token, a secret or a password |
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
@@ -517,21 +517,17 @@ each query's result.
 What steers an agent or runs later does its work through what it says, and
 the log never holds that: a cloned repository's `.claude/settings.json` is
 a team's permission list or a telemetry redirect, and the events are the
-same. So `read_file` gives the reviewer a file as it is now, with its size
-and when it last changed, when the log gives a reason to read it: it
-was run, as a script or as a program that is no part of macOS (of a program
-the reviewer gets the text found in it), or the pack keeps it as an agent's settings,
-instructions, MCP servers or extensions or as something that runs later (a
-login item, a hook, an rc file, a git config). A file the pack keeps as
-credentials or as an agent's transcripts is never read, whatever the log
-says of it: the path decides, by the rules the pack marks records with, so
-a key named on a command line (`python --version ~/.ssh/id_ed25519`, which
-the log holds as a script run) is refused like any other. A link is read
-only when the file it leads to may be, so a settings file that is a link
-to a key is refused; macOS's own links (`/tmp` to `/private/tmp`) are not
-that, and a script in `/tmp` is read by either name. A script the log
-wrote from `~` is the owner's, the `home` in the plugin's `config` or the
-`HOME` tangent runs with, not another user's file of the same name. Only a
+same. A package's code, a script that ran and a project's own files are the
+same case: whether an install script is a build step or a theft is in the
+file. So `read_file` gives the reviewer any file it asks for as it is now,
+with its size and when it last changed (of a program, the text found in
+it), but for what the pack keeps as credentials or as an agent's
+transcripts: those are never read, and the path decides, by the rules the
+pack marks records with. A link to one is refused too, so a settings file
+that is a link to a key is not read; macOS's own links (`/tmp` to
+`/private/tmp`) are not that, and a script in `/tmp` is read by either
+name. A path the log wrote from `~` is the owner's, the `home` in the
+plugin's `config` or the `HOME` tangent runs with. Only a
 regular file's first 20,000 bytes are read, and of a binary one (a
 compiled property list) the text found in it. What is read goes to the
 model with the records, and `took.files` in the review names each file it
@@ -576,6 +572,22 @@ is above, and the query is one of its twenty all the same. Once the twenty
 are spent the model is offered `report` alone. When the model refuses the
 conversation for its length (`context_length_exceeded`), the results it was
 last given are withdrawn and it reports on what it had read before them.
+
+A result is held to the room the review has left as well as to 12,000
+characters. The room is counted from what the model says each turn read
+(`usage`) and an estimate of what has been added since, against the size
+of the model's context. Nothing tells the reviewer that size but a
+refusal that names it (llama.cpp's `n_ctx`, OpenAI's "maximum context
+length"): the first one does, the size is kept in the state store for a
+day under the node's name, and until then 12,000 characters is the only
+bound. With the size known, one result may take half of what is left
+beside 2,000 tokens kept for the answer.
+
+A result over its bound is an error that shows none of it. The error
+says how large the result is and the most that is shown, how many rows it
+has, and which one or two columns hold the most characters, so that the
+model can tell whether to ask for fewer rows (a narrower WHERE, a LIMIT)
+or for less of a column (leave it out, or a part of it with `substr`).
 
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
@@ -650,9 +662,9 @@ a record at a time, without its grouping). The plugin drops records, so `make fi
 refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
-model, the view's bounds, and that a result too long is an error; what `read_file`
-shows and refuses (a key, a link to a file it may not read, a directory;
-a binary's text), and which files the log lets it read. tangent's own tests
+model, the view's bounds, and that a result too long is an error that says what of it is large; what `read_file`
+shows and refuses (a key, a link to one, a directory; a binary's text).
+tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
 source: the snapshot's rows, the connections tcpdump's packets make and the
 prompts a transcript holds (`cargo test -p tangent-runtime sources::macos`),
