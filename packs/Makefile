@@ -9,7 +9,7 @@ PACKS := $(filter $(PACKS),$(patsubst %/ingest.yaml,%,$(wildcard */ingest.yaml))
 # Each pack alone: its plugin compiled and its fixtures run from its own
 # ingest.yaml, against the tables in its tests/, so a pack that leans on
 # another file fails here.
-test: $(addprefix test-,$(PACKS)) test-macos-unit test-judge-review test-baseline test-shared
+test: $(addprefix test-,$(PACKS)) test-macos-unit test-linux-unit test-judge-review test-baseline test-shared
 
 # packs/judge's reviewer, whose loop runs against a made-up model: it has no
 # fixture, since a review is a conversation. The compile writes its
@@ -26,6 +26,11 @@ test-judge-review:
 test-macos-unit: test-macos
 	cd macos && $(TANGENT) plugin compile --config review.yaml
 	for c in . sessions verdicts review; do (cd macos/$$c && cargo test) || exit 1; done
+
+# packs/linux's plugins' own tests, as packs/macos's.
+test-linux-unit: test-linux
+	cd linux && $(TANGENT) plugin compile --config review.yaml
+	for c in . sessions verdicts review; do (cd linux/$$c && cargo test) || exit 1; done
 
 test-%:
 	cd $* && $(TANGENT) plugin compile --config ingest.yaml && $(TANGENT) plugin test --config ingest.yaml
@@ -56,4 +61,4 @@ fixtures-%:
 fixtures-baseline:
 	behavior-baseline/story.sh write
 
-.PHONY: test test-judge-review test-macos-unit test-baseline test-shared dist fixtures-baseline
+.PHONY: test test-judge-review test-macos-unit test-linux-unit test-baseline test-shared dist fixtures-baseline
