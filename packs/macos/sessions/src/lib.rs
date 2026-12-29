@@ -2386,6 +2386,63 @@ mod tests {
         assert_eq!(flagged(json!({"country": "NL"})), "");
     }
 
+    /// The variables holding a secret are the session's, said once; a
+    /// program says only what it was started with besides, or without.
+    #[test]
+    fn a_session_says_once_what_its_programs_were_started_holding() {
+        let start = |path: &str, pid: i64, ppid: i64, holds: &[&str]| {
+            let mut r = exec(path, &[path], pid as usize);
+            r["process"]["pid"] = json!(pid);
+            r["process"]["ppid"] = json!(ppid);
+            if !holds.is_empty() {
+                r["exec"]["secret_env"] = json!(holds);
+            }
+            r
+        };
+        let usual = ["ACME_API_KEY", "DB_PASSWORD"];
+        let more = ["ACME_API_KEY", "DB_PASSWORD", "DEPLOY_TOKEN"];
+        let recs = vec![
+            start("/usr/bin/git", 11, 10, &usual),
+            start("/bin/ls", 12, 10, &usual),
+            start("/usr/bin/make", 13, 10, &usual),
+            // `DEPLOY_TOKEN=… ./deploy`, and what that went on to start
+            start("/Users/dev/x/deploy", 14, 10, &more),
+            start("/usr/bin/curl", 15, 14, &more),
+            // one started with none of them, and its child
+            start("/usr/bin/env", 16, 10, &[]),
+            start("/usr/bin/true", 17, 16, &[]),
+        ];
+        let s = summary("9", &recs);
+        assert_eq!(s["session"]["secret_env"], json!(usual));
+        let own = |name: &str| {
+            let ps = s["programs"].as_array().unwrap();
+            ps.iter().find(|p| p["program"] == name).unwrap()["secret_env"].clone()
+        };
+        assert_eq!(own("~/x/deploy"), json!(["+DEPLOY_TOKEN"]));
+        assert_eq!(own("/usr/bin/env"), json!(["-ACME_API_KEY", "-DB_PASSWORD"]));
+        for as_its_parent in ["/usr/bin/git", "/bin/ls", "/usr/bin/curl", "/usr/bin/true"] {
+            assert!(own(as_its_parent).is_null(), "{as_its_parent}");
+        }
+        // every part of a long summary says the session's
+        let mut recs = recs;
+        recs.extend((0..600).map(|i| {
+            let tool = format!("/usr/local/bin/tool{i}");
+            let mut r = exec(&tool, &[&tool, &format!("--out=/tmp/build/{i}/result.json")], 20 + i);
+            r["exec"]["secret_env"] = json!(usual);
+            r
+        }));
+        let ps = parts(summary("9", &recs));
+        assert!(ps.len() > 1);
+        for p in &ps {
+            assert_eq!(p["session"]["secret_env"], json!(usual));
+        }
+
+        // a session whose programs hold none says nothing of it
+        let none = summary("9", &[start("/bin/ls", 12, 10, &[])]);
+        assert!(none["session"].get("secret_env").is_none());
+        assert!(none["programs"][0].get("secret_env").is_none());
+    }
+
     #[test]
     fn a_session_names_each_program_and_what_it_did() {
         let recs: Vec<Value> = vec![

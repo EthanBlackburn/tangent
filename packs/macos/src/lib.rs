@@ -37,7 +37,8 @@ export!(Component);
 /// `DYLD_INSERT_LIBRARIES`); the proxy and certificates traffic goes
 /// through; and npm's names for the package script that is running, which
 /// say a postinstall from a dependency. Every other variable is dropped,
-/// with its value: a program's environment is where its keys are.
+/// with its value: a program's environment is where its keys are. Of
+/// those that hold one, the name alone is kept ([`secret_names`]).
 const ENV_KEEP: &[&str] = &[
     "ANTHROPIC_BASE_URL",
     "OPENAI_BASE_URL",
@@ -65,6 +66,22 @@ const ENV_KEEP: &[&str] = &[
     "http_proxy",
     "https_proxy",
     "all_proxy",
+    // where a package tool fetches from, and what it trusts
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_TRUSTED_HOST",
+    "PIP_CONFIG_FILE",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "npm_config_registry",
+    "NPM_CONFIG_REGISTRY",
+    "npm_config_userconfig",
+    "NPM_CONFIG_USERCONFIG",
+    "CURL_HOME",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_GLOBAL",
+    "PYTHONHTTPSVERIFY",
     "npm_lifecycle_event",
     "npm_lifecycle_script",
     "npm_package_name",
@@ -948,7 +965,10 @@ fn environment(env: Option<&Value>) -> (Map<String, Value>, usize) {
         if ENV_KEEP.contains(&k) || otel_matters(k) {
             let v = if k.ends_with("_HEADERS") {
                 header_names(v)
-            } else if k.to_ascii_lowercase().ends_with("_proxy") {
+            } else if k.to_ascii_lowercase().ends_with("_proxy")
+                || k.ends_with("_INDEX_URL")
+                || k.to_ascii_lowercase().ends_with("_registry")
+            {
                 without_userinfo(v)
             } else {
                 v.to_string()
@@ -957,6 +977,21 @@ fn environment(env: Option<&Value>) -> (Map<String, Value>, usize) {
         }
     }
     (kept, entries.len())
+}
+
+/// The names of the variables in `K=V` entries that hold a secret
+/// ([`secrets::in_variable`]), sorted and each once. Never a value: what
+/// a record says is that the program was started holding it.
+fn secret_names(env: Option<&Value>) -> Vec<String> {
+    let entries = env.and_then(Value::as_array);
+    let names: std::collections::BTreeSet<&str> = entries
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str()?.split_once('='))
+        .filter(|(k, v)| secrets::in_variable(k, v))
+        .map(|(k, _)| k)
+        .collect();
+    names.into_iter().map(str::to_string).collect()
 }
 
 /// A record's place in the tree: the programs above `pid` (`parents`, with
@@ -1494,6 +1529,10 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 );
                 x.insert("env".into(), Value::Object(env));
             }
+            let holds = secret_names(body.get("env"));
+            if !holds.is_empty() {
+                x.insert("secret_env".into(), json!(holds));
+            }
             // the program, or the script an interpreter runs
             let script = str_at(body, "/script/path")
                 .map(str::to_string)
@@ -1994,6 +2033,23 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_that_holds_a_secret_is_named_without_its_value() {
+        let key = format!("sk-ant-{}", "a1B2".repeat(8));
+        let env = json!([
+            "PATH=/usr/bin:/bin",
+            "SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners",
+            "PAYMENTS_API_KEY=hunter2",
+            format!("CLAUDE={key}"),
+            "EMPTY_TOKEN=",
+            "PAYMENTS_API_KEY=hunter2",
+        ]);
+        assert_eq!(secret_names(Some(&env)), ["CLAUDE", "PAYMENTS_API_KEY"]);
+        assert!(secret_names(None).is_empty());
+        // the kept variables are as they were: none of these steers
+        assert!(environment(Some(&env)).0.is_empty());
+    }
+
+    #[test]
     fn a_postinstall_and_an_injected_library_are_kept_a_proxy_password_is_not() {
         let env = json!([
             "npm_lifecycle_event=postinstall",
@@ -2010,6 +2066,21 @@ mod tests {
         assert_eq!(kept["DYLD_INSERT_LIBRARIES"], "/tmp/libx.dylib");
         assert_eq!(kept["HTTPS_PROXY"], "http://…@proxy.example.com:8080");
         assert!(kept.get("npm_config__authToken").is_none());
+    }
+
+    #[test]
+    fn where_a_package_tool_fetches_from_is_kept_without_its_password() {
+        let env = json!([
+            "PIP_INDEX_URL=https://bob:hunter2@pypi.internal.example/simple",
+            "PIP_TRUSTED_HOST=pypi.internal.example",
+            "npm_config_registry=https://bob:hunter2@npm.internal.example/",
+            "GIT_SSL_NO_VERIFY=1",
+        ]);
+        let (kept, _) = environment(Some(&env));
+        assert_eq!(kept["PIP_INDEX_URL"], "https://…@pypi.internal.example/simple");
+        assert_eq!(kept["PIP_TRUSTED_HOST"], "pypi.internal.example");
+        assert_eq!(kept["npm_config_registry"], "https://…@npm.internal.example/");
+        assert_eq!(kept["GIT_SSL_NO_VERIFY"], "1");
     }
 
     #[test]
