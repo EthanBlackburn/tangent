@@ -136,6 +136,9 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     ("cwd", "exec['cwd']", "`exec`: the working directory"),
     ("env", "json_get_json(record, 'exec', 'env')",
      "`exec`: the few environment variables kept, those that steer a program, as JSON text; the rest are never stored"),
+    ("secret_env", "json_get_json(record, 'exec', 'secret_env')",
+     "`exec`: the names of the environment variables the program was started with that hold a key, a token or a \
+      password, a JSON list; null when none; a value is never stored"),
     ("file", "file", "file events: the file, its path in full where the alert writes a home as `~`"),
     ("renamed_from", "\"from\"", "`rename`: the name it had"),
     ("access", "access", "`open`: `read` or `write`"),
