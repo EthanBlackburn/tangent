@@ -583,6 +583,9 @@ pub struct Program {
     /// there were than are kept
     edits: BTreeMap<String, Edit>,
     env: Map<String, Value>,
+    /// the variables holding a secret it was started with or without,
+    /// against the program that started it: `+NAME`, `-NAME`
+    secret_env: BTreeSet<String>,
     facts: BTreeSet<String>,
     /// events that are neither a run nor a file, each as [`gist`] says
     other: Vec<Value>,
@@ -638,6 +641,7 @@ impl Program {
             || !self.edits.is_empty()
             || !self.facts.is_empty()
             || !self.env.is_empty()
+            || !self.secret_env.is_empty()
             || !self.other.is_empty()
             || !self.connected.is_empty()
     }
@@ -1094,6 +1098,27 @@ fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
         .collect()
 }
 
+/// The names of the variables holding a secret that a program was started
+/// with (`exec.secret_env`, the `macos` plugin's: names, never a value).
+fn secret_env(r: &Value) -> BTreeSet<&str> {
+    let names = r.pointer("/exec/secret_env").and_then(Value::as_array);
+    names.into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The variables holding a secret that the session's programs were started
+/// with: those of most of its starts, since every program under one shell
+/// or one agent is handed the same ones. They are said once, for the
+/// session, and a program says only how its own differ from those of the
+/// program that started it.
+fn usual_secret_env(records: &[Value]) -> BTreeSet<&str> {
+    let mut starts: BTreeMap<BTreeSet<&str>, usize> = BTreeMap::new();
+    for r in records.iter().filter(|r| r["event"] == "exec") {
+        *starts.entry(secret_env(r)).or_default() += 1;
+    }
+    let most = starts.into_iter().max_by_key(|(_, n)| *n);
+    most.map(|(names, _)| names).unwrap_or_default()
+}
+
 /// One session's records, in the order they came, into its summary.
 pub fn summary(id: &str, records: &[Value]) -> Value {
     let first = &records[0];
@@ -1101,6 +1126,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let mut programs: Vec<((String, Vec<String>), Program)> = Vec::new();
     // what the person asked an agent: the session's, not a program's
     let mut asked: Vec<Value> = Vec::new();
+    let usual = usual_secret_env(records);
+    // pid -> what it was last started with, in these records
+    let mut held: BTreeMap<i64, BTreeSet<&str>> = BTreeMap::new();
     for r in records {
         if r["event"] == "prompt" {
             let mut m = Map::new();
@@ -1146,6 +1174,22 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             }
         }
         note(&mut programs[i].1, r);
+        if r["event"] == "exec" {
+            // against what started it: itself, when a program goes on as
+            // another (`env X=1 cmd`); its parent; and when that started
+            // before these records, the session's usual
+            let now = secret_env(r);
+            let of = |k: &str| r.pointer(k).and_then(Value::as_i64);
+            let (pid, ppid) = (of("/process/pid"), of("/process/ppid"));
+            let before = [pid, ppid].into_iter().flatten().find_map(|p| held.get(&p));
+            let before = before.unwrap_or(&usual);
+            let differs = &mut programs[i].1.secret_env;
+            differs.extend(now.difference(before).map(|n| format!("+{n}")));
+            differs.extend(before.difference(&now).map(|n| format!("-{n}")));
+            if let Some(pid) = pid {
+                held.insert(pid, now);
+            }
+        }
     }
     programs.sort_by_key(|p| std::cmp::Reverse((p.1.telling(), p.1.events)));
     let shown: Vec<Value> = programs
@@ -1199,6 +1243,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             if !p.env.is_empty() {
                 m.insert("env".into(), Value::Object(p.env));
             }
+            if !p.secret_env.is_empty() {
+                m.insert("secret_env".into(), json!(p.secret_env));
+            }
             if !p.other.is_empty() {
                 m.insert("other".into(), Value::Array(p.other));
             }
@@ -1247,6 +1294,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
         if let Some(entry) = s(run, "/session/entry") {
             rec["session"]["entry"] = json!(tilde(entry));
         }
+    }
+    if !usual.is_empty() {
+        rec["session"]["secret_env"] = json!(usual);
     }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);

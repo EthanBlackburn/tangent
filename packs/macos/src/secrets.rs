@@ -17,6 +17,12 @@
 //! -user … -password …`), and the record would carry one to the lake and
 //! to a model. A shell's line is not read so: there the words are the
 //! writer's, and `--password` in one hides nothing.
+//!
+//! An environment variable is the other place a name is read
+//! ([`in_variable`]), and there nothing is taken out by it: a variable's
+//! value is never kept, whatever it is called. The name only adds the
+//! variable to the list of those that hold a secret, so a name chosen to
+//! be read as one hides nothing and shows one more.
 
 /// What a secret is replaced by.
 fn mark(bytes: usize) -> String {
@@ -58,9 +64,27 @@ fn names_a_password(flag: &str) -> bool {
         return false;
     };
     let name = name.trim_start_matches('-').to_ascii_lowercase();
-    ["password", "passwd", "passphrase"]
-        .iter()
-        .any(|end| name.ends_with(end))
+    PASSWORDS.iter().any(|end| name.ends_with(end))
+}
+
+/// What a name for a password ends in.
+const PASSWORDS: [&str; 3] = ["password", "passwd", "passphrase"];
+
+/// Whether an environment variable holds a secret: its value has a key in
+/// a vendor's format in it, or is not empty under a name with a word (as
+/// `_` parts it) that ends as a key's, a token's, a secret's or a
+/// password's does: `STRIPE_SECRET_KEY`, `PGPASSWORD`, `AWS_SESSION_TOKEN`,
+/// `PRIVATE_KEY_SIGNER`, npm's `_authToken`. Not `SSH_AUTH_SOCK`, `PWD` or
+/// `KEYCHAIN_PATH`.
+pub fn in_variable(name: &str, value: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let named = name.split('_').any(|word| {
+        ["key", "token", "secret"]
+            .iter()
+            .chain(&PASSWORDS)
+            .any(|end| word.ends_with(end))
+    });
+    (named && !value.is_empty()) || tokens(value) != value
 }
 
 /// Whether a value is one word that can be nothing but a value: not empty,
@@ -206,6 +230,43 @@ mod tests {
         }
         // and a character is never split
         assert_eq!(tokens("écho ghp_short ünïcode"), "écho ghp_short ünïcode");
+    }
+
+    #[test]
+    fn a_variable_holds_a_secret_by_its_value_s_form_or_its_name() {
+        let key = format!("ghp_{}", "a1B2".repeat(9));
+        // a vendor's key, under any name and anywhere in the value
+        assert!(in_variable("GH", &key));
+        assert!(in_variable("REMOTE", &format!("https://x:{key}@example.com/r.git")));
+        for name in [
+            "STRIPE_SECRET_KEY",
+            "AWS_SESSION_TOKEN",
+            "AWS_ACCESS_KEY_ID",
+            "PGPASSWORD",
+            "PRIVATE_KEY_SIGNER",
+            "CLIENT_SECRET",
+            "GPG_PASSPHRASE",
+            "npm_config__authToken",
+        ] {
+            assert!(in_variable(name, "hunter2"), "{name}");
+            // set to nothing, it holds nothing
+            assert!(!in_variable(name, ""), "{name}");
+        }
+        for name in [
+            "SSH_AUTH_SOCK",
+            "PWD",
+            "OLDPWD",
+            "KEYCHAIN_PATH",
+            "__CF_USER_TEXT_ENCODING",
+            "COLORTERM",
+            "XPC_SERVICE_NAME",
+            "HOMEBREW_NO_AUTO_UPDATE",
+            "GIT_ASKPASS",
+            "npm_config_user_agent",
+            "npm_package_keywords",
+        ] {
+            assert!(!in_variable(name, "/private/tmp/x"), "{name}");
+        }
     }
 
     /// Wherever it was put: a header, a flag, a variable, a URL.
