@@ -159,6 +159,7 @@ sinks:
           scratch_program: bool
           unsigned: bool
           rename_over: bool
+          untrusted_writer: bool
           notes: [string]
   verdicts:                      # every summary the judge answered, with its answer
     inputs: [fresh]

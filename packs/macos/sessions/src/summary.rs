@@ -145,7 +145,13 @@ pub fn idle_service(records: &[Value]) -> bool {
 }
 
 /// `_facts` keys that are not a file's group.
-pub const NOT_GROUPS: &[&str] = &["rename_over", "scratch_program", "unsigned", "steering_env"];
+pub const NOT_GROUPS: &[&str] = &[
+    "rename_over",
+    "scratch_program",
+    "unsigned",
+    "steering_env",
+    "untrusted_writer",
+];
 
 pub fn s<'a>(v: &'a Value, ptr: &str) -> Option<&'a str> {
     v.pointer(ptr).and_then(Value::as_str)
