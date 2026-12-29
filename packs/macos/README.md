@@ -495,21 +495,17 @@ each query's result.
 What steers an agent or runs later does its work through what it says, and
 the log never holds that: a cloned repository's `.claude/settings.json` is
 a team's permission list or a telemetry redirect, and the events are the
-same. So `read_file` gives the reviewer a file as it is now, with its size
-and when it last changed, when the log gives a reason to read it: it
-was run, as a script or as a program that is no part of macOS (of a program
-the reviewer gets the text found in it), or the pack keeps it as an agent's settings,
-instructions, MCP servers or extensions or as something that runs later (a
-login item, a hook, an rc file, a git config). A file the pack keeps as
-credentials or as an agent's transcripts is never read, whatever the log
-says of it: the path decides, by the rules the pack marks records with, so
-a key named on a command line (`python --version ~/.ssh/id_ed25519`, which
-the log holds as a script run) is refused like any other. A link is read
-only when the file it leads to may be, so a settings file that is a link
-to a key is refused; macOS's own links (`/tmp` to `/private/tmp`) are not
-that, and a script in `/tmp` is read by either name. A script the log
-wrote from `~` is the owner's, the `home` in the plugin's `config` or the
-`HOME` tangent runs with, not another user's file of the same name. Only a
+same. A package's code, a script that ran and a project's own files are the
+same case: whether an install script is a build step or a theft is in the
+file. So `read_file` gives the reviewer any file it asks for as it is now,
+with its size and when it last changed (of a program, the text found in
+it), but for what the pack keeps as credentials or as an agent's
+transcripts: those are never read, and the path decides, by the rules the
+pack marks records with. A link to one is refused too, so a settings file
+that is a link to a key is not read; macOS's own links (`/tmp` to
+`/private/tmp`) are not that, and a script in `/tmp` is read by either
+name. A path the log wrote from `~` is the owner's, the `home` in the
+plugin's `config` or the `HOME` tangent runs with. Only a
 regular file's first 20,000 bytes are read, and of a binary one (a
 compiled property list) the text found in it. What is read goes to the
 model with the records, and `took.files` in the review names each file it
@@ -645,8 +641,8 @@ refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
 model, the view's bounds, and that a result too long is an error that says what of it is large; what `read_file`
-shows and refuses (a key, a link to a file it may not read, a directory;
-a binary's text), and which files the log lets it read. tangent's own tests
+shows and refuses (a key, a link to one, a directory; a binary's text).
+tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
 source: the snapshot's rows, the connections tcpdump's packets make and the
 prompts a transcript holds (`cargo test -p tangent-runtime sources::macos`),
