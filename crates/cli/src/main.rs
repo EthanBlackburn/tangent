@@ -100,6 +100,19 @@ enum ModelCommand {
     /// against its SHA-256, and the model against its digest. A fetch that
     /// was stopped goes on where it was.
     Fetch,
+
+    /// Whether Magnitude and the model are on this machine, or how far
+    /// their download is
+    ///
+    /// One install runs at a time, whoever started it: `tangent model
+    /// fetch`, the watch `tangent up` starts, or the app. This says where
+    /// it stands: absent, fetching (how much of how much), ready, or failed
+    /// and why.
+    Status {
+        /// As one JSON object: `state`, `fetching`, `have`, `total`, `error`
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -563,6 +576,17 @@ async fn main() -> Result<()> {
         Commands::Model {
             command: ModelCommand::Fetch,
         } => local::fetch(&local::root()?).await?,
+
+        Commands::Model {
+            command: ModelCommand::Status { json },
+        } => {
+            let standing = local::standing(&local::root()?);
+            if json {
+                println!("{}", serde_json::to_string(&standing)?);
+            } else {
+                println!("{}", standing.line());
+            }
+        }
 
         Commands::Replay { config, from, to } => {
             let config = config.canonicalize().unwrap_or(config);
