@@ -510,7 +510,7 @@ fn pieces(mut p: Value, room: usize) -> Vec<Value> {
         }
     }
     let mut again = Map::new();
-    for k in ["program", "path", "parents"] {
+    for k in ["n", "program", "path", "parents"] {
         if let Some(v) = p.get(k) {
             again.insert(k.into(), v.clone());
         }
@@ -543,7 +543,9 @@ fn pieces(mut p: Value, room: usize) -> Vec<Value> {
 /// that much. Each part is the session, what
 /// was asked and the story so far, as the whole has them; `session.part` of
 /// `session.parts`; the window's files and destinations across all its
-/// programs (`across`); and the next of the programs, in the summary's order.
+/// programs (`across`); and the next of the programs, in the summary's order,
+/// numbered from 1 again in each part (`n`): the judge answers a part alone
+/// and names a program by its number in the record it was sent.
 fn parts(mut rec: Value) -> Vec<Value> {
     if size(&rec) <= PART_BYTES {
         return vec![rec];
@@ -570,10 +572,15 @@ fn parts(mut rec: Value) -> Vec<Value> {
     let n = held.len();
     held.into_iter()
         .enumerate()
-        .map(|(i, programs)| {
+        .map(|(i, mut programs)| {
             let mut part = rec.clone();
             part["session"]["part"] = json!(i + 1);
             part["session"]["parts"] = json!(n);
+            // no number is longer than the one the summary gave, which the
+            // part's size was counted with
+            for (at, p) in programs.iter_mut().enumerate() {
+                p["n"] = json!(at + 1);
+            }
             // of the shared chains of parents, the ones this part's
             // programs are under
             if let Some(chains) = part.get_mut("chains").and_then(Value::as_object_mut) {
@@ -1845,6 +1852,44 @@ mod tests {
                 p.to_string().len()
             );
         }
+    }
+
+    /// A program has its number in the record, from 1 in the summary's
+    /// order, and in a summary in parts from 1 in each part.
+    #[test]
+    fn a_program_is_numbered_in_its_record() {
+        let numbers = |rec: &Value| -> Vec<u64> {
+            let all = rec["programs"].as_array().unwrap();
+            all.iter().map(|p| p["n"].as_u64().unwrap()).collect()
+        };
+        let few: Vec<Value> = (0..3)
+            .map(|i| exec(&format!("/usr/local/bin/tool{i}"), &["tool"], i))
+            .collect();
+        assert_eq!(numbers(&summary("9", &few)), [1, 2, 3]);
+        let many: Vec<Value> = (0..60)
+            .map(|i| {
+                let tool = format!("/usr/local/bin/tool{i}");
+                exec_words(&tool, &[&tool], pad(400).trim_end(), i)
+            })
+            .collect();
+        let whole = summary("9", &many);
+        let ps = parts(whole.clone());
+        assert!(ps.len() > 1);
+        let mut held = 0;
+        for p in &ps {
+            let numbers = numbers(p);
+            assert_eq!(numbers, (1..=numbers.len() as u64).collect::<Vec<_>>());
+            held += numbers.len();
+            assert!(size(p) <= PART_BYTES, "{}", size(p));
+        }
+        assert_eq!(held, 60);
+        // a program that goes on into the next part is numbered there too
+        let long: Vec<Value> = (0..120)
+            .map(|i| exec("/bin/zsh", &["/bin/zsh", "-c", &format!("echo {i} {}", pad(150))], i))
+            .collect();
+        let ps = parts(summary("9", &long));
+        assert_eq!(ps[1]["programs"][0]["continued"], true);
+        assert_eq!(numbers(&ps[1]), [1]);
     }
 
     /// A read in one part and the upload in another: every part names both.

@@ -1509,9 +1509,13 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let mut again: BTreeSet<String> = BTreeSet::new();
     let shown: Vec<Value> = programs
         .into_iter()
-        .map(|((who, _), p)| {
+        .enumerate()
+        .map(|(i, ((who, _), p))| {
             let only_started = !p.telling();
             let mut m = Map::new();
+            // its number in the record, from 1: what the judge's answer
+            // names it by (`rests_on`)
+            m.insert("n".into(), json!(i + 1));
             m.insert("program".into(), json!(who));
             m.extend(p.about);
             m.insert("events".into(), json!(p.events));

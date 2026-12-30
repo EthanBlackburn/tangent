@@ -16,6 +16,10 @@
 //! flag for evidence and flagged again), so the same thing in the next piece
 //! is marked again, and here is where the repeat stops. Every verdict is
 //! still in the judge's own output. Route this plugin to where alerts go.
+//!
+//! An alert is the summary the judge marked, with the programs the mark
+//! rests on when the judge named them (`judge.rests_on`): a summary is
+//! often twenty programs and a mark rests on one or two.
 
 wit_bindgen::generate!({
     path: ".tangent/wit",
@@ -170,6 +174,47 @@ fn known(rec: &Value) {
     }
 }
 
+/// The record as the alert that goes on, when that is not the record whole:
+/// with only the programs the judge said its mark rests on (`judge.rests_on`,
+/// each by its `n`), the `chains` those programs' `parents` name, and
+/// `session.programs_left_out`, how many programs of the record are not in
+/// the alert. The lake holds what they did. A number that is no program's is
+/// passed over. None when the judge named no program of the record, or all
+/// of them: the alert is then the record as it came.
+fn alert(rec: &Value) -> Option<Value> {
+    let named: Vec<u64> = rec
+        .pointer("/judge/rests_on")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    let programs = rec.get("programs")?.as_array()?;
+    let kept: Vec<Value> = programs
+        .iter()
+        .filter(|p| p["n"].as_u64().is_some_and(|n| named.contains(&n)))
+        .cloned()
+        .collect();
+    let left_out = programs.len() - kept.len();
+    if kept.is_empty() || left_out == 0 {
+        return None;
+    }
+    let mut alert = rec.clone();
+    if let Some(chains) = alert.get_mut("chains").and_then(Value::as_object_mut) {
+        chains.retain(|name, _| {
+            kept.iter().any(|p| {
+                let above = p["parents"].as_array().into_iter().flatten();
+                above.filter_map(|a| a["chain"].as_str()).any(|c| c == name)
+            })
+        });
+        if chains.is_empty() {
+            alert.as_object_mut()?.remove("chains");
+        }
+    }
+    alert["programs"] = Value::Array(kept);
+    alert["session"]["programs_left_out"] = json!(left_out);
+    Some(alert)
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -208,7 +253,12 @@ impl Guest for Component {
                         let _ = state::set(&k, &Scalar::Str(v), Some(TTL_MS));
                     }
                     if tell {
-                        out.extend(line.into_bytes());
+                        // the state above is of the record whole; only what
+                        // goes on is cut to the programs named
+                        match alert(&rec) {
+                            Some(alert) => out.extend(alert.to_string().into_bytes()),
+                            None => out.extend(line.into_bytes()),
+                        }
                         out.push(b'\n');
                     }
                 }
@@ -281,6 +331,70 @@ mod tests {
         assert_eq!(story["so_far"], "Then read the SSH key.");
         // a record the judge could not answer says nothing
         assert!(told(story, &rec(json!({"error": "timeout"}))).is_none());
+    }
+
+    /// A marked summary of four programs, two of them under a chain of
+    /// parents written once, one under another, one under none.
+    fn marked(rests_on: Value) -> Value {
+        let mut r = rec(json!({"assessment": "a", "warrants_investigation": "flag",
+                               "why": "w", "rests_on": rests_on}));
+        r["chains"] = json!({"A": ["/bin/zsh", "/sbin/launchd"],
+                             "B": ["/usr/libexec/made-up", "/sbin/launchd"]});
+        r["programs"] = json!([
+            {"n": 1, "program": "/usr/bin/curl", "parents": ["/bin/sh", {"chain": "A"}],
+             "connected": ["up.example:443"]},
+            {"n": 2, "program": "/usr/bin/make", "parents": ["/bin/bash", {"chain": "A"}]},
+            {"n": 3, "program": "/usr/bin/cc", "parents": ["/usr/bin/make", {"chain": "B"}]},
+            {"n": 4, "program": "/bin/cat", "parents": ["/sbin/launchd"],
+             "files": {"read": ["~/.ssh/id_made_up"]}},
+        ]);
+        r
+    }
+
+    #[test]
+    fn an_alert_holds_the_programs_the_mark_rests_on() {
+        let whole = marked(json!([4, 1]));
+        let alert = alert(&whole).unwrap();
+        // each entry as it was, in the record's order
+        assert_eq!(alert["programs"], json!([whole["programs"][0], whole["programs"][3]]));
+        assert_eq!(alert["session"]["programs_left_out"], 2);
+        // and the rest of the record with it
+        assert_eq!(alert["judge"], whole["judge"]);
+        assert_eq!(alert["session"]["id"], "200");
+        // a number that is no program's is passed over
+        let alert = super::alert(&marked(json!([3, 9, 0, -1, "2"]))).unwrap();
+        assert_eq!(alert["programs"], json!([whole["programs"][2]]));
+        assert_eq!(alert["session"]["programs_left_out"], 3);
+        // what is kept for the session is of the record whole, named or not
+        assert_eq!(told(Value::Null, &whole), told(Value::Null, &marked(json!([]))));
+    }
+
+    #[test]
+    fn an_alert_with_no_program_named_is_the_record_whole() {
+        // none named, none of the record's named, or no such field
+        for rests_on in [json!([]), json!([7, 12]), json!("1"), Value::Null] {
+            assert!(alert(&marked(rests_on)).is_none());
+        }
+        let mut never = marked(json!([1]));
+        never["judge"].as_object_mut().unwrap().remove("rests_on");
+        assert!(alert(&never).is_none());
+        // every program named leaves nothing out
+        assert!(alert(&marked(json!([1, 2, 3, 4]))).is_none());
+        // a record with no numbers on its programs
+        let mut old = marked(json!([1]));
+        for p in old["programs"].as_array_mut().unwrap() {
+            p.as_object_mut().unwrap().remove("n");
+        }
+        assert!(alert(&old).is_none());
+    }
+
+    #[test]
+    fn an_alert_has_the_chains_its_programs_are_under() {
+        let chains = |rests_on: Value| alert(&marked(rests_on)).unwrap().get("chains").cloned();
+        assert_eq!(chains(json!([1])), Some(json!({"A": ["/bin/zsh", "/sbin/launchd"]})));
+        assert_eq!(chains(json!([2, 3])), marked(json!([])).get("chains").cloned());
+        // a program whose parents are its own list names none
+        assert_eq!(chains(json!([4])), None);
     }
 
     #[test]
