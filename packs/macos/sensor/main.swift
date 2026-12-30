@@ -100,7 +100,7 @@ func destination(
     return ["new_path": ["dir": file(dir), "filename": text(name)]]
 }
 
-// MARK: the ten events
+// MARK: the twelve events
 
 /// The scripts of this run, hashed once for each state of each (hash.swift).
 let scriptHashes = ScriptHashes()
@@ -112,6 +112,7 @@ let subscribed: [(kind: es_event_type_t, name: String, since: String?)] = [
     (ES_EVENT_TYPE_NOTIFY_EXIT, "exit", nil), (ES_EVENT_TYPE_NOTIFY_OPEN, "open", nil),
     (ES_EVENT_TYPE_NOTIFY_CLOSE, "close", nil), (ES_EVENT_TYPE_NOTIFY_CREATE, "create", nil),
     (ES_EVENT_TYPE_NOTIFY_RENAME, "rename", nil), (ES_EVENT_TYPE_NOTIFY_UNLINK, "unlink", nil),
+    (ES_EVENT_TYPE_NOTIFY_LINK, "link", nil), (ES_EVENT_TYPE_NOTIFY_CLONE, "clone", nil),
     (ES_EVENT_TYPE_NOTIFY_BTM_LAUNCH_ITEM_ADD, "btm_launch_item_add", nil),
     (ES_EVENT_TYPE_NOTIFY_TCC_MODIFY, "tcc_modify", "15.4"),
 ]
@@ -188,6 +189,26 @@ func event(_ m: UnsafePointer<es_message_t>) -> (String, [String: Any])? {
         return (
             "unlink",
             ["target": file(UnsafePointer(e.target)), "parent_dir": file(UnsafePointer(e.parent_dir))]
+        )
+    // a file under a second name, or copied without being read: neither is an
+    // `open` of the file, and a `link` is no `create` of the name either
+    case ES_EVENT_TYPE_NOTIFY_LINK:
+        let e = m.pointee.event.link
+        return (
+            "link",
+            [
+                "source": file(UnsafePointer(e.source)), "target_dir": file(UnsafePointer(e.target_dir)),
+                "target_filename": text(e.target_filename),
+            ]
+        )
+    case ES_EVENT_TYPE_NOTIFY_CLONE:
+        let e = m.pointee.event.clone
+        return (
+            "clone",
+            [
+                "source": file(UnsafePointer(e.source)), "target_dir": file(UnsafePointer(e.target_dir)),
+                "target_name": text(e.target_name),
+            ]
         )
     case ES_EVENT_TYPE_NOTIFY_BTM_LAUNCH_ITEM_ADD:
         let e = m.pointee.event.btm_launch_item_add.pointee

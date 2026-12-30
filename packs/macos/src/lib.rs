@@ -1712,6 +1712,28 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             out.insert("from".into(), json!(from));
             touched = Some((to, g));
         }
+        // a second name for a file, or a copy of it made without reading it: what
+        // is then read is the other name, which no rule knows. So it is kept
+        // by the file it is of, and the record is of the new name, as a
+        // rename's is
+        "link" | "clone" => {
+            let from = str_at(body, "/source/path")?.to_string();
+            let dir = str_at(body, "/target_dir/path")?;
+            let name = str_at(body, "/target_filename").or_else(|| str_at(body, "/target_name"))?;
+            let to = format!("{}/{name}", dir.trim_end_matches('/'));
+            let of = group(&from).or_else(|| paths::held(&from));
+            touched = Some(if kind == "clone" {
+                // the new file has its own `create`; a copy is a read
+                (to, Some(of.filter(|g| g.read_matters())?))
+            } else {
+                // a write by either name is a write of the file
+                match of.or_else(|| group(&to)) {
+                    Some(g) => (to, Some(g)),
+                    None => (unlisted(&actor, &to, "write", time)?, None),
+                }
+            });
+            out.insert("from".into(), json!(from));
+        }
         // rare and each its own story (btm_launch_item_add, tcc_modify, ...): as it came, less the stat blocks
         _ => {
             let mut detail = body.clone();
@@ -1725,18 +1747,26 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
     // macOS's own services are in the owner's messages, notes and mail all
     // day, and a backup opens every file of them
     if let Some((file, _)) = touched.as_mut() {
-        if let Some(own) = private(file).map(str::to_string) {
-            if service(&actor) && actor.path != FINDER {
-                return None;
+        let from = out.get("from").and_then(Value::as_str).map(str::to_string);
+        let of = |p: &str| private(p).map(str::to_string);
+        let (own, source) = (of(file), from.as_deref().and_then(of));
+        if (own.is_some() || source.is_some()) && service(&actor) && actor.path != FINDER {
+            return None;
+        }
+        if let (Some(from), Some(source), "link" | "clone") = (&from, source, kind.as_str()) {
+            // a store copied file by file is said by its folder too, and where it went
+            let kept = once(&actor, from, Some(&source), kind, time)?;
+            if kept != *from {
+                file.truncate(file.rfind('/').map_or(0, |at| at + 1));
+                out.insert("from".into(), json!(kept));
             }
-            if kind != "rename" {
-                let did = match out.get("access").and_then(Value::as_str) {
-                    Some("read") => "read",
-                    _ if kind == "unlink" => "unlink",
-                    _ => "write",
-                };
-                *file = once(&actor, file, Some(&own), did, time)?;
-            }
+        } else if let (Some(own), true) = (own, kind != "rename") {
+            let did = match out.get("access").and_then(Value::as_str) {
+                Some("read") => "read",
+                _ if kind == "unlink" => "unlink",
+                _ => "write",
+            };
+            *file = once(&actor, file, Some(&own), did, time)?;
         }
     }
     if let Some((file, g)) = touched {

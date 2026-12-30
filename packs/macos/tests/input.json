@@ -10611,5 +10611,2530 @@
   },
   "time": "2026-11-03T20:00:21.000021000Z",
   "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "link": {
+    "source": {
+     "path": "/Users/dev/.ssh/id_ed25519",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp",
+     "path_truncated": false
+    },
+    "target_filename": "notes.txt"
+   }
+  },
+  "event_type": 19,
+  "global_seq_num": 69,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 69,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/.aws/credentials",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp",
+     "path_truncated": false
+    },
+    "target_name": "cache.bin"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 70,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 70,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/.aws",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp",
+     "path_truncated": false
+    },
+    "target_name": "cache"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 71,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 71,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "link": {
+    "source": {
+     "path": "/Users/dev/.zshrc",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp",
+     "path_truncated": false
+    },
+    "target_filename": "z"
+   }
+  },
+  "event_type": 19,
+  "global_seq_num": 72,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 72,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "link": {
+    "source": {
+     "path": "/private/tmp/evil.plist",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/Users/dev/Library/LaunchAgents",
+     "path_truncated": false
+    },
+    "target_filename": "com.acme.x.plist"
+   }
+  },
+  "event_type": 19,
+  "global_seq_num": 73,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 73,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "link": {
+    "source": {
+     "path": "/private/tmp/x",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/Users/dev",
+     "path_truncated": false
+    },
+    "target_filename": ".zlogin.d"
+   }
+  },
+  "event_type": 19,
+  "global_seq_num": 74,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 74,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/.zshrc",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp",
+     "path_truncated": false
+    },
+    "target_name": "z2"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 75,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 75,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/code/x/a.o",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/Users/dev/code/x",
+     "path_truncated": false
+    },
+    "target_name": "b.o"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 76,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 76,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "link": {
+    "source": {
+     "path": "/Users/dev/code/x/a.o",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/Users/dev/code/x",
+     "path_truncated": false
+    },
+    "target_filename": "c.o"
+   }
+  },
+  "event_type": 19,
+  "global_seq_num": 77,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 77,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/1.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "1.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 78,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 78,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/2.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "2.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 79,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 79,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/3.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "3.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 80,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 80,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/4.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "4.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 81,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 81,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/5.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "5.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 82,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 82,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/6.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "6.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 83,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 83,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/7.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "7.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 84,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 84,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/8.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "8.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 85,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 85,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/9.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "9.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 86,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 86,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/10.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "10.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 87,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 87,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/11.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "11.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 88,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 88,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/12.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "12.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 89,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 89,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/13.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "13.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 90,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 90,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/14.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "14.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 91,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 91,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/Attachments/15.heic",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/private/tmp/m",
+     "path_truncated": false
+    },
+    "target_name": "15.heic"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 92,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 92,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "clone": {
+    "source": {
+     "path": "/Users/dev/Library/Messages/chat.db",
+     "path_truncated": false
+    },
+    "target_dir": {
+     "path": "/Users/dev/Library/Biome",
+     "path_truncated": false
+    },
+    "target_name": "c.db"
+   }
+  },
+  "event_type": 61,
+  "global_seq_num": 93,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 9201,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/System/Library/PrivateFrameworks/IMCore.framework/imagent.app/Contents/MacOS/imagent",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": true,
+   "original_ppid": 1,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 1,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": "com.apple.x",
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": null,
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 93,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
  }
 ]

@@ -76,6 +76,7 @@ sees it:
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name, and of a directory that holds a group's files or is on the way to them: `mv ~/.aws /tmp/q`) |
 | a change by any of those to a file in no group | kept for where it is: a hidden file of a home, anything in its Library, or in `/Library` or `/etc` (a read is not: most programs read a dozen settings files as they start); once a process, a file and a window, and past twelve files of one folder, the folder once. Left out are caches, logs and macOS's own services that launchd started; a write into a package store (`~/.cargo/registry`, `~/.rustup`, `~/.npm/_cacache`) is kept once as the folder (`place` in `src/paths.rs`) |
+| `link`, `clone` | of a file on a group, or of a directory that holds a group's files: a second name for it (`ln`), or a copy made without opening it (`clonefile`), kept as the new name with `from`. A `clone` of what runs at login is not kept, as a read of it is not, and one onto a group is that file's `create`; a `link` is kept onto a group too, and onto a hidden or Library file as a change to it is |
 | `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start. The session summary shows the judge these lines as `edits`, but not those of a `git` typed at a terminal (a clone or checkout writes the repository's files, a few hundred lines a clone) nor of a `.sample` hook; the record keeps them |
 | `fork`, `exit` | never: they build the process tree |
 | anything else (`btm_launch_item_add`, `tcc_modify`) | always, as it came, less its `stat` blocks |
@@ -330,7 +331,7 @@ left out of it; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
-written, read, deleted, replaced, renamed into place; each file named, or for
+written, read, deleted, replaced, renamed into place, linked, cloned; each file named, or for
 many under one directory the directory with a count and a few names), the
 agent-steering variables it set, and its rarer events. The files are listed
 by what was done to them, not by group, and the facts stay out: a model
