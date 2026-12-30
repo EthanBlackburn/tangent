@@ -1397,11 +1397,11 @@ mod tests {
         let tail = ["/bin/zsh", "/Applications/Term.app/Contents/MacOS/term", "/sbin/launchd"];
         let other = ["/bin/bash", "/usr/libexec/odd", "/sbin/launchd"];
         let mut records = Vec::new();
-        for i in 0..40 {
-            let above = if i < 20 { tail } else { other };
+        for i in 0..60 {
+            let above = if i < 30 { tail } else { other };
             let first = format!("/opt/p{i}/starter");
             let mut r = under(&format!("/opt/p{i}/tool"), &[&[first.as_str()][..], &above[..]].concat(), i);
-            r["exec"]["args"] = json!(["tool", pad(400)]);
+            r["exec"]["args"] = json!(["tool", format!("{i} {}", pad(150))]);
             records.push(r);
         }
         let parts = parts(summary("9", &records));
@@ -1460,6 +1460,42 @@ mod tests {
         let short = text(ARG_BYTES);
         let ran = ran_of(&[exec("/usr/bin/tool", &["tool", "-p", &short, "run"], 1)]);
         assert_eq!(ran[0], json!(format!("/usr/bin/tool -p {short} run")));
+    }
+
+    #[test]
+    fn an_argument_the_summary_has_shown_is_said_by_its_start() {
+        let long = text(3_000);
+        let path = format!("/opt/made-up/{}", "deep/".repeat(30));
+        let mut other = text(3_000);
+        other.replace_range(1_500..1_501, "#");
+        let rec = summary(
+            "9",
+            &[
+                exec("/usr/bin/env", &["env", "tool", "-p", &long, &path], 1),
+                exec("/usr/bin/tool", &["tool", "-p", &long, &path, "-q", &other], 2),
+                exec("/usr/bin/tool", &["tool", "short", "short"], 3),
+            ],
+        );
+        let ran = |path: &str| -> Vec<Value> {
+            let all = rec["programs"].as_array().unwrap();
+            all.iter().find(|p| p["path"] == path).unwrap()["ran"].as_array().unwrap().clone()
+        };
+        let (first, next) = (ran("/usr/bin/env"), ran("/usr/bin/tool"));
+        // whichever program the summary shows first has it, cut as any long
+        // argument; the other says it again
+        let (first, next) = if first[0].to_string().contains("again") { (next, first) } else { (first, next) };
+        assert_eq!(first[0][2]["of"], 3_000);
+        let line = next.iter().find(|l| l.is_array()).unwrap().as_array().unwrap();
+        let again: Vec<&Value> = line.iter().filter(|p| p.get("again").is_some()).collect();
+        assert_eq!(again[0], &json!({"again": 3_000, "begins": &long[..AGAIN_BEGINS]}));
+        assert_eq!(again[1], &json!({"again": path.len(), "begins": &path[..AGAIN_BEGINS]}));
+        assert_eq!(again.len(), 2);
+        // one byte of 3,000 changed is another argument, shown as its own
+        if line.iter().any(|p| p == " -q ") {
+            assert!(line.iter().any(|p| p["of"] == 3_000));
+        }
+        // a short argument is written every time
+        assert!(rec.to_string().contains("/usr/bin/tool short short"));
     }
 
     #[test]
