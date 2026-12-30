@@ -189,6 +189,7 @@ pub fn kept() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 /// Folders of a home, and of the system, that hold nothing a verdict turns
 /// on and are written all day: caches and logs. Left out of [`place`].
+#[allow(dead_code)] // plugin macos's alone
 const NOISE: &[&str] = &[
     "~/Library/Caches/",
     "~/Library/Logs/",
@@ -202,6 +203,7 @@ const NOISE: &[&str] = &[
 /// Where a package tool unpacks what it fetched, thousands of files at a
 /// time. A write in one is said once for the folder, not for each file, and
 /// a read is not said.
+#[allow(dead_code)] // plugin macos's alone
 const STORES: &[&str] = &[
     "~/.cargo/registry/",
     "~/.cargo/git/",
@@ -220,6 +222,7 @@ const STORES: &[&str] = &[
 /// two such folders. `paths.txt` says what a file is; this is what is
 /// watched, so a file nobody thought to list is seen. The lists here are of
 /// what is left out: one missing from them is noise, not something unseen.
+#[allow(dead_code)] // plugin macos's alone
 pub fn place(path: &str, write: bool) -> Option<String> {
     let p = tilde(path);
     let system = p.starts_with("/Library/") || p.starts_with("/private/etc/");
@@ -238,6 +241,7 @@ pub fn place(path: &str, write: bool) -> Option<String> {
 /// The program's own folder a watched file is in, with its last slash
 /// (`~/.config/fish/`, `~/.npm/`, `~/Library/Application Support/Code/`),
 /// by its full path; None for a file that is in none (`~/.zlogin`).
+#[allow(dead_code)] // plugin macos's alone
 pub fn folder(path: &str) -> Option<&str> {
     let p = tilde(path);
     let deep = if p.starts_with("~/Library/Application Support/")
@@ -260,6 +264,7 @@ pub fn folder(path: &str) -> Option<&str> {
 }
 
 /// Where macOS keeps its own services, on the sealed volume.
+#[allow(dead_code)] // plugin macos's alone
 pub const SERVICES: &[&str] = &["/System/", "/usr/libexec/", "/usr/sbin/", "/Library/Apple/"];
 
 /// Where a package manager installs a global command (`npm -g`, `bun -g`):
@@ -299,6 +304,7 @@ mod tests {
         let named = |p: &str| jewel(p).map(|(name, _)| name);
         assert_eq!(named("/Users/a/.ssh/id_ed25519"), Some("~/.ssh"));
         assert_eq!(named("/Users/a/.npmrc"), Some("~/.npmrc"));
+        assert_eq!(named("/Users/a/code/x/.aws/config"), Some("AWS keys"));
         assert_eq!(
             named("/Users/a/Library/Keychains/login.keychain-db"),
             Some("Keychain")
@@ -488,6 +494,12 @@ mod tests {
             "/Users/a/.config/gcloud/application_default_credentials.json",
             "/Users/a/.pypirc",
             "/Users/a/Documents/vault.kdbx",
+            // in a project, as in the home
+            "/Users/a/code/x/.aws/credentials",
+            "/Users/a/code/x/.ssh/id_ed25519",
+            "/Users/a/code/x/.npmrc",
+            "/Users/a/code/x/deploy/.kube/config",
+            "/Volumes/work/x/.config/gcloud/application_default_credentials.json",
         ] {
             assert_eq!(g(p), Some("credentials"), "{p}");
         }

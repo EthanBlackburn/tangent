@@ -43,6 +43,24 @@ credentials | ~/.config/git/credentials
 credentials | ~/.terraform.d/credentials.tfrc.json
 credentials | ~/.vault-token
 credentials | ~/.config/op/
+# the same names in any folder: a project's own `.aws` is as good to a thief
+credentials |  | /.aws/ |  | AWS keys
+credentials |  | /.ssh/ |  | SSH keys
+credentials |  | /.gnupg/ |  | GPG keys
+credentials |  | /.config/gcloud/ |  | Cloud logins
+credentials |  | /.azure/ |  | Cloud logins
+credentials |  |  | /.kube/config | Cloud logins
+credentials |  |  | /.terraform.d/credentials.tfrc.json | Cloud logins
+credentials |  |  | /.npmrc | Registry tokens
+credentials |  |  | /.pypirc | Registry tokens
+credentials |  |  | /.gem/credentials | Registry tokens
+credentials |  | /.cargo/credentials |  | Registry tokens
+credentials |  |  | /.docker/config.json | Registry tokens
+credentials |  |  | /.netrc | Saved logins
+credentials |  |  | /.git-credentials | Saved logins
+credentials |  |  | /.vault-token | Saved logins
+credentials |  | /.config/gh/ |  | Saved logins
+credentials |  | /.config/op/ |  | Password managers
 # what a Mac stealer takes: a browser's saved passwords, cookies, cards
 # and the key that opens them (every Chromium browser keeps them under
 # its own Application Support directory), Firefox's, Safari's cookies
