@@ -1605,7 +1605,12 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         "rename" => {
             let from = str_at(body, "/source/path")?.to_string();
             let to = destination(body)?;
-            let g = group(&to).or_else(|| group(&from))?;
+            // a directory moved takes every file under it to another name, or
+            // brings files to names a rule has, with no event on any of them
+            let g = group(&to)
+                .or_else(|| group(&from))
+                .or_else(|| paths::held(&to))
+                .or_else(|| paths::held(&from))?;
             if body.pointer("/destination/existing_file").is_some() {
                 n.fact(
                     "rename_over",
