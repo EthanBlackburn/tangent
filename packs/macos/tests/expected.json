@@ -1836,5 +1836,307 @@
    "turn": "2026-11-03T20:00:45",
    "window": "2026-11-03T20:00:45+000"
   }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent"
+  },
+  "_facts": {
+   "credentials": true,
+   "notes": [
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
+  },
+  "event": "link",
+  "file": "/private/tmp/notes.txt",
+  "from": "/Users/dev/.ssh/id_ed25519",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent"
+  },
+  "_facts": {
+   "credentials": true,
+   "notes": [
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
+  },
+  "event": "clone",
+  "file": "/private/tmp/cache.bin",
+  "from": "/Users/dev/.aws/credentials",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent"
+  },
+  "_facts": {
+   "credentials": true,
+   "notes": [
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
+  },
+  "event": "clone",
+  "file": "/private/tmp/cache",
+  "from": "/Users/dev/.aws",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent"
+  },
+  "_facts": {
+   "notes": [
+    "runs at login, in every shell, on every git command, or in CI on every push"
+   ],
+   "persistence": true
+  },
+  "event": "link",
+  "file": "/private/tmp/z",
+  "from": "/Users/dev/.zshrc",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent",
+   "org": "dev"
+  },
+  "_facts": {
+   "notes": [
+    "runs at login, in every shell, on every git command, or in CI on every push"
+   ],
+   "persistence": true
+  },
+  "event": "link",
+  "file": "/Users/dev/Library/LaunchAgents/com.acme.x.plist",
+  "from": "/private/tmp/evil.plist",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent",
+   "org": "dev"
+  },
+  "_facts": {
+   "notes": [
+    "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
+   ],
+   "unlisted": true
+  },
+  "event": "link",
+  "file": "/Users/dev/.zlogin.d",
+  "from": "/private/tmp/x",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
  }
 ]

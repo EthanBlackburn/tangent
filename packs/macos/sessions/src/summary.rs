@@ -993,7 +993,7 @@ pub fn change(seq: &[&str]) -> &'static str {
             "created and deleted"
         };
     }
-    for c in ["created", "deleted", "renamed into place", "written"] {
+    for c in ["linked", "cloned", "created", "deleted", "renamed into place", "written"] {
         if has(c) {
             return c;
         }
@@ -1158,6 +1158,8 @@ pub fn note(p: &mut Program, r: &Value) {
         "create" => "created",
         "unlink" => "deleted",
         "rename" => "renamed into place",
+        "link" => "linked",
+        "clone" => "cloned",
         "open" if s(r, "/access") == Some("write") => "written",
         "open" => "read",
         "close" if r.pointer("/modified").and_then(Value::as_bool) == Some(true) => "written",
@@ -1176,7 +1178,7 @@ pub fn note(p: &mut Program, r: &Value) {
     }
     // a rename is read by both its ends: `mv ~/.aws/credentials /tmp/c`
     let shown = match s(r, "/from") {
-        Some(from) if event == "rename" => format!("{} (from {})", tilde(path), tilde(from)),
+        Some(from) if matches!(event, "rename" | "link" | "clone") => format!("{} (from {})", tilde(path), tilde(from)),
         _ => tilde(path),
     };
     if r.pointer(UNLISTED) == Some(&json!(true)) {

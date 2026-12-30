@@ -13,8 +13,8 @@ sources:
 release's, which it fetches and checks itself (the pack's
 [README](../README.md)).
 
-It subscribes to ten events (`exec fork exit open close create rename unlink
-btm_launch_item_add tcc_modify`) and writes each as one JSON line to stdout.
+It subscribes to twelve events (`exec fork exit open close create rename unlink
+link clone btm_launch_item_add tcc_modify`) and writes each as one JSON line to stdout.
 The lines are in the shape of `eslogger`'s, Apple's own Endpoint Security
 tool, with its field names: they hold what the plugin reads and leave out the
 rest (the stat blocks, the code hashes), so a line is about half the size of
@@ -24,13 +24,13 @@ interpreter has `hashes`, the SHA-256 of the file the kernel started it on
 the plugin can tell a script from the same path holding other lines
 (`hash.swift`). Only a plain file of a megabyte or less is read, once for
 each state of it, and only its hash leaves the sensor. Nothing is filtered
-yet: every event of the ten kinds is written.
+yet: every event of the twelve kinds is written.
 A `macos` source starts it, as root through `sudo`, with the rest of the
 capture ([examples/macos](/examples/macos)).
 
 Each line is written as its event arrives. When the reader is too slow the
 kernel drops events, and the sensor says on stderr how many of each kind, by
-the gaps in the numbers the kernel gives them. Of the ten, only `tcc_modify`
+the gaps in the numbers the kernel gives them. Of the twelve, only `tcc_modify`
 may be missing (it came with macOS 15.4) and the sensor goes on without it;
 any other event refused, it stops.
 

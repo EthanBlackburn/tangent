@@ -1695,6 +1695,28 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             out.insert("from".into(), json!(from));
             touched = Some((to, g));
         }
+        // a second name for a file, or a copy of it made without reading it: what
+        // is then read is the other name, which no rule knows. So it is kept
+        // by the file it is of, and the record is of the new name, as a
+        // rename's is
+        "link" | "clone" => {
+            let from = str_at(body, "/source/path")?.to_string();
+            let dir = str_at(body, "/target_dir/path")?;
+            let name = str_at(body, "/target_filename").or_else(|| str_at(body, "/target_name"))?;
+            let to = format!("{}/{name}", dir.trim_end_matches('/'));
+            let of = group(&from).or_else(|| paths::held(&from));
+            touched = Some(if kind == "clone" {
+                // the new file has its own `create`; a copy is a read
+                (to, Some(of.filter(|g| g.read_matters())?))
+            } else {
+                // a write by either name is a write of the file
+                match of.or_else(|| group(&to)) {
+                    Some(g) => (to, Some(g)),
+                    None => (unlisted(&actor, &to, "write", time)?, None),
+                }
+            });
+            out.insert("from".into(), json!(from));
+        }
         // rare and each its own story (btm_launch_item_add, tcc_modify, ...): as it came, less the stat blocks
         _ => {
             let mut detail = body.clone();

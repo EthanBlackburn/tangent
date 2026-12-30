@@ -125,7 +125,8 @@ const COLUMNS: &[(&str, &str, &str)] = &[
      "when, in UTC; null for the rare record the lake could not read into columns, which has only `record` and is in \
       the table whatever its time"),
     ("event", "event",
-     "`exec` (a program started), `open`, `close`, `create`, `rename`, `unlink` (a file), `connect` (a network \
+     "`exec` (a program started), `open`, `close`, `create`, `rename`, `unlink` (a file), `link` (a second name for a file) and `clone` (a copy made without \
+      opening it), whose `file` is the new name and `from` the file it is of, `connect` (a network \
       connection opened), `prompt` (what an AI coding agent was asked), or a rarer Endpoint Security \
       event as it came (`btm_launch_item_add`, a login item added; `tcc_modify`, a privacy permission changed)"),
     ("session", "\"session\"['id']", "the session the record belongs to: `session.id` in the alert"),

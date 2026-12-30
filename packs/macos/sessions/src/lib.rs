@@ -2592,6 +2592,21 @@ mod tests {
         );
     }
 
+    /// A second name for a file, or a copy no read shows, is said with the file
+    /// it is of, though the copy has a `create` of its own too.
+    #[test]
+    fn a_link_and_a_clone_say_what_they_are_of() {
+        let rec = |event: &str, file: &str| {
+            json!({"ts": "t1", "event": event, "session": {"id": "9", "entry": "/bin/zsh"},
+                   "process": {"path": "/usr/bin/python3"}, "from": "/Users/dev/.aws/credentials",
+                   "file": file, "_facts": {"credentials": true}})
+        };
+        let s = summary("9", &[rec("link", "/tmp/a"), rec("clone", "/tmp/b")]);
+        let files = &s["programs"][0]["files"];
+        assert_eq!(files["linked"][0], "/tmp/a (from ~/.aws/credentials)");
+        assert_eq!(files["cloned"][0], "/tmp/b (from ~/.aws/credentials)");
+    }
+
     /// Files no list names are a list of their own: however many there are,
     /// each listed file is still named.
     #[test]
