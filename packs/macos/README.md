@@ -321,7 +321,9 @@ that is text in hex or base64 stays and is followed by what it reads as, each as
 the line, which is then a list, where a command line can only write strings; and one argument
 of more than 800 bytes is its first 300, two pieces of 100 from between and
 its last 200, with `{"cut": N}` for each N bytes left out, which the lake
-still holds; a program whose start is in
+still holds; no record is over 32,000 bytes or 12,000 tokens as the
+pack counts them, and one that would be says in `session.left_out` what was
+left out of it; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
