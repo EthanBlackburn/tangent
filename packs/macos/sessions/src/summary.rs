@@ -94,6 +94,306 @@ pub const ALIKE_LINE: usize = 400;
 pub const ALIKE_START: usize = 600;
 pub const ALIKE_END: usize = 300;
 
+/// A run of this many hex digits, or of base64's characters, in a command
+/// line is data and not a name: one more than a SHA-512 in hex, the longest
+/// run in a command line that is something's name (a commit is 40, a
+/// SHA-256 64, a UUID's longest group 12, a SHA-512 in base64 88). A
+/// character repeated, or a few of them, over this many is padding.
+pub const RUN: usize = 129;
+/// A shorter run is looked at from this many characters, and only for
+/// whether it is text in hiding (`echo 6375726c…|xxd -r -p|sh`): 8 bytes
+/// in hex, 12 in base64. Bytes that are not text are a name (a hash, a
+/// commit, an id) and stay as they are. From here up nothing that is a
+/// name was found to decode to text: not a command line of the recorded
+/// sessions, a word of the dictionary, or a name or a hash in this
+/// repository. Below, some do: a UUID's last group of 12 hex digits, one
+/// time in some hundreds, and a word of 12 letters or fewer as base64.
+pub const TEXT: usize = 16;
+/// A unit that repeats is this many characters at the most.
+pub const UNIT: usize = 16;
+
+/// About how many tokens a model reads `text` as. The pack's bounds are in
+/// bytes, and bytes are not what a model's context is counted in: a word is
+/// a token, and each digit of a hash is one. Counted by what a character
+/// is:
+///
+/// - ASCII letters in a row, from one capital to the next (`DerivedData` is
+///   two), are a token for every four;
+/// - a digit is one;
+/// - a space is none, and any other ASCII character half of one;
+/// - a character outside ASCII is two.
+///
+/// Set against the tokenizer of the model the pack bundles, on the
+/// summaries of recorded sessions and on made-up text: a summary comes out
+/// a fifth over what the tokenizer counts (between 1.1 and 1.4 times), hex
+/// and digits as counted, base64 a quarter under, and letters at random at
+/// half. It is the same sum for any model: another's tokenizer differs by
+/// less than hex does from prose.
+pub fn tokens(text: &str) -> usize {
+    let word = |letters: usize| letters.div_ceil(4) * 4;
+    // in quarters of a token
+    let (mut quarters, mut letters, mut lower) = (0, 0, false);
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            if lower && c.is_ascii_uppercase() {
+                quarters += word(letters);
+                letters = 0;
+            }
+            letters += 1;
+            lower = c.is_ascii_lowercase();
+            continue;
+        }
+        quarters += word(letters);
+        letters = 0;
+        quarters += match c {
+            '0'..='9' => 4,
+            ' ' => 0,
+            c if c.is_ascii() => 2,
+            _ => 8,
+        };
+    }
+    (quarters + word(letters)).div_ceil(4)
+}
+
+/// What kind of file bytes are, where their first few say.
+const KINDS: [(&[u8], &str); 10] = [
+    (b"\x1f\x8b", "gzip"),
+    (b"PK\x03\x04", "zip"),
+    (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\x00", "xz"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O program"),
+    (b"\xce\xfa\xed\xfe", "Mach-O program"),
+    (b"\xca\xfe\xba\xbe", "universal Mach-O program or Java class"),
+    (b"\x7fELF", "ELF program"),
+    (b"bplist00", "binary property list"),
+];
+
+/// The bytes a run of hex digits stands for, when it is pairs of them.
+fn unhex(run: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    if run.len() % 2 == 1 {
+        return None;
+    }
+    run.as_bytes()
+        .chunks(2)
+        .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+        .collect()
+}
+
+/// The bytes a run of base64 stands for, in either alphabet (`+/` or `-_`):
+/// its whole groups of four, and of a last group short of four what that
+/// holds.
+fn unbase64(run: &str) -> Option<Vec<u8>> {
+    let six = |b: u8| match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(run.len() / 4 * 3);
+    for group in run.as_bytes().chunks(4) {
+        let mut bits = 0u32;
+        for b in group {
+            bits = bits << 6 | u32::from(six(*b)?);
+        }
+        bits <<= 6 * (4 - group.len());
+        out.extend(&bits.to_be_bytes()[1..group.len()]);
+    }
+    Some(out)
+}
+
+/// The runs of printable ASCII in `data`, four characters or more, a line
+/// each, as `strings` prints them and as `macos_review` reads a binary file.
+fn strings(data: &[u8]) -> String {
+    data.split(|b| !(b.is_ascii_graphic() || *b == b' '))
+        .filter(|run| run.len() >= 4)
+        .map(|run| String::from_utf8_lossy(run))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What stands in a command line for a run of `chars` characters in
+/// `encoding` (`hex`, `base64`) that is `bytes`: `{"hex": 8192, "text": …}`
+/// with the text they are, when they are text (UTF-8 with no control
+/// character but a tab and the ends of lines); else how many bytes, their
+/// kind where their first bytes say ([`KINDS`]) or `not text`, and the
+/// `strings` in them, so that text among bytes is still read. None for
+/// bytes that are neither text nor of a known kind when `sure` is not set:
+/// only a run that cannot be anything but data is taken for data.
+///
+/// A run shorter than [`RUN`] is not stood for: it stays in the line, and
+/// when it is text, of ASCII alone, `{"decoded": "hex", "text": …}` after it
+/// says what it reads as. For any other short run, None.
+fn decoded(encoding: &str, chars: usize, bytes: &[u8], sure: bool) -> Option<Value> {
+    let plain = |c: char| !c.is_control() || "\t\n\r".contains(c);
+    let text = std::str::from_utf8(bytes).ok().filter(|text| text.chars().all(plain));
+    if chars < RUN {
+        return text.filter(|text| text.is_ascii()).map(|text| json!({"decoded": encoding, "text": text}));
+    }
+    let mut m = Map::new();
+    m.insert(encoding.into(), json!(chars));
+    match text {
+        Some(text) => {
+            m.insert("text".into(), json!(text));
+        }
+        _ => {
+            let kind = KINDS.iter().find(|(first, _)| bytes.starts_with(first));
+            if kind.is_none() && !sure {
+                return None;
+            }
+            m.insert("bytes".into(), json!(bytes.len()));
+            m.insert("kind".into(), json!(kind.map_or("not text", |k| k.1)));
+            let strings = strings(bytes);
+            if !strings.is_empty() {
+                m.insert("strings".into(), json!(strings));
+            }
+        }
+    }
+    Some(Value::Object(m))
+}
+
+/// `text` in pieces: each run in it of [`TEXT`] characters or more that are
+/// all `of` with what `note` makes of it, where it makes something, and the
+/// text between them as it was. The note stands in place of a run of
+/// [`RUN`] characters or more, and after a shorter one, which is kept. A
+/// long run that is one unit repeated is left for [`repeats`].
+fn runs(text: &str, of: impl Fn(char) -> bool, note: impl Fn(&str) -> Option<Value>) -> Vec<Value> {
+    let mut out = Vec::new();
+    let (mut kept, mut at) = (0, 0);
+    while at < text.len() {
+        let run = text[at..].find(|c| !of(c)).map_or(text.len(), |n| at + n);
+        if run == at {
+            at += text[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        // every character of a run is one byte: none of them is outside ASCII.
+        // One unit over and over is padding, whatever it would decode to
+        let bytes = text[at..run].as_bytes();
+        let long = run - at >= RUN;
+        let padding = long && (1..=UNIT).any(|unit| bytes[unit..] == bytes[..bytes.len() - unit]);
+        let data = run - at >= TEXT && !padding;
+        if let Some(note) = data.then(|| note(&text[at..run])).flatten() {
+            let to = if long { at } else { run };
+            if kept < to {
+                out.push(json!(text[kept..to]));
+            }
+            out.push(note);
+            kept = run;
+        }
+        at = run;
+    }
+    if kept < text.len() {
+        out.push(json!(text[kept..]));
+    }
+    out
+}
+
+/// `text` in pieces, with what repeats in it said once: a unit of up to
+/// [`UNIT`] characters repeated over [`RUN`] of them or more is
+/// `{"repeated": "A", "times": 5000}`, the shortest unit that will do.
+fn repeats(text: &str) -> Vec<Value> {
+    let chars: Vec<char> = text.chars().collect();
+    // (where it starts, the unit's length, how often)
+    let mut found: Vec<(usize, usize, usize)> = Vec::new();
+    for unit in 1..=UNIT {
+        let mut from = 0;
+        for at in 0..=chars.len().saturating_sub(unit) {
+            if at + unit < chars.len() && chars[at] == chars[at + unit] {
+                continue;
+            }
+            // `from..at + unit` is the unit over and over
+            let (start, long) = (from, at + unit - from);
+            from = at + 1;
+            let clear = |f: &(usize, usize, usize)| start + long <= f.0 || f.0 + f.1 * f.2 <= start;
+            if long >= RUN && found.iter().all(clear) {
+                found.push((start, unit, long / unit));
+            }
+        }
+    }
+    found.sort();
+    let said = |range: std::ops::Range<usize>| json!(chars[range].iter().collect::<String>());
+    let mut out = Vec::new();
+    let mut kept = 0;
+    for (start, unit, times) in found {
+        if kept < start {
+            out.push(said(kept..start));
+        }
+        out.push(json!({"repeated": said(start..start + unit), "times": times}));
+        kept = start + unit * times;
+    }
+    if kept < chars.len() {
+        out.push(said(kept..chars.len()));
+    }
+    out
+}
+
+/// A command line as the summary shows it: as it was, or, with data or
+/// padding in it, a list of its pieces in order. A string in the list is
+/// the line's own text, and an object is the summary's word for what stood
+/// there:
+///
+/// - `{"hex": 8192, "text": "…"}` for a run of 8,192 hex digits, with the
+///   text they decode to; `{"hex": 8192, "bytes": 4096, "kind": "gzip",
+///   "strings": "…"}` when they are not text ([`decoded`]). A blob costs a
+///   model a token a character and tells it nothing; what it decodes to is
+///   what the command was given, at a quarter of the tokens.
+/// - `{"base64": …}` the same for base64, when it decodes to text or to a
+///   file of a known kind. A long path is base64's characters too, and
+///   decodes to nothing: a run that is neither stays as it was, as does a
+///   run of digits alone, which is a number.
+/// - `{"repeated": "A", "times": 5000}` for padding ([`repeats`]).
+/// - `{"decoded": "hex", "text": "curl -s …"}` after a run of [`TEXT`]
+///   characters or more and fewer than [`RUN`] that is text in hex or in
+///   base64. The run stays in the line before it: a run this short is as
+///   a rule a name, and a name is never taken out, whatever it reads as.
+///
+/// It goes by the form of the line alone, and only for runs of [`TEXT`]
+/// characters or more: a line with none is the string it was. Decoding is
+/// done once: text that was decoded is shown as it came out, whatever is
+/// encoded in it. Nothing else is taken out or cut short, however long the
+/// line: what is left is text somebody wrote to be run, and the summary
+/// goes out in parts for it.
+///
+/// A command line cannot write one of these itself. Whatever it holds is
+/// inside a string, and the objects are the summary's alone: a line that
+/// spells out `{"hex": 8, "text": "ls"}` is a string that says so. What an
+/// object holds of the line (decoded text, a unit) is as much its author's
+/// as the rest of the line.
+pub fn shown(line: &str) -> Value {
+    if line.len() < TEXT {
+        return json!(line);
+    }
+    let each = |pieces: Vec<Value>, cut: &dyn Fn(&str) -> Vec<Value>| -> Vec<Value> {
+        pieces
+            .into_iter()
+            .flat_map(|p| match p.as_str() {
+                Some(text) => cut(text),
+                None => vec![p],
+            })
+            .collect()
+    };
+    let hex = |text: &str| {
+        runs(text, |c| c.is_ascii_hexdigit(), |run| {
+            // digits alone are a number
+            let lettered = run.bytes().any(|b| b.is_ascii_alphabetic());
+            decoded("hex", run.len(), &unhex(run).filter(|_| lettered)?, true)
+        })
+    };
+    let base64 = |text: &str| {
+        runs(text, |c| c.is_ascii_alphanumeric() || "+/-_".contains(c), |run| {
+            decoded("base64", run.len(), &unbase64(run)?, false)
+        })
+    };
+    let pieces = each(each(hex(line), &base64), &repeats);
+    match pieces.as_slice() {
+        [Value::String(_)] => json!(line),
+        _ => Value::Array(pieces),
+    }
+}
+
 /// Whether a session's records in one window are macOS starting a service
 /// of its own and nothing more. Every one of them is a program starting:
 /// an Apple platform binary, by its code signature; from the sealed system
@@ -670,7 +970,8 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
 }
 
 /// A program's command lines as the summary shows them, the most run first:
-/// each with how often, when more than once.
+/// each with how often, when more than once, and with the data and the
+/// padding in it said for what they are ([`shown`]).
 ///
 /// `fold` is for a program that did nothing on record but start, and is not
 /// one that runs the code it is handed. Past [`ALIKE_BYTES`] of command
@@ -685,17 +986,20 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
 /// the one that explains it; nor for a shell, an interpreter or a runtime,
 /// whose arguments are what it does.
 fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
-    let said = |line: &str, n: usize| {
-        if n > 1 {
-            format!("{line} ×{n}")
-        } else {
-            line.to_string()
+    let said = |line: &str, n: usize| match shown(line) {
+        Value::Array(mut pieces) => {
+            if n > 1 {
+                pieces.push(json!(format!(" ×{n}")));
+            }
+            Value::Array(pieces)
         }
+        _ if n > 1 => json!(format!("{line} ×{n}")),
+        _ => json!(line),
     };
     let bytes: usize = ran.iter().map(|r| r.line.len()).sum();
     if !fold || bytes <= ALIKE_BYTES {
         ran.sort_by_key(|r| std::cmp::Reverse(r.n));
-        return ran.iter().map(|r| json!(said(&r.line, r.n))).collect();
+        return ran.iter().map(|r| said(&r.line, r.n)).collect();
     }
     // (the first line, how often all of them ran, how many lines)
     let mut kinds: Vec<(Ran, usize, usize)> = Vec::new();
@@ -720,7 +1024,7 @@ fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
         .into_iter()
         .map(|(first, n, lines)| {
             if lines == 1 {
-                return json!(said(&first.line, n));
+                return said(&first.line, n);
             }
             json!(format!(
                 "{} … and {} more like it but for paths and option values ({n} starts in all)",
