@@ -527,6 +527,10 @@ private func acceptLoop(
 // Keep dispatch sources alive for the lifetime of the daemon.
 private var activeSources: [DispatchSourceProtocol] = []
 
+/// The sensor's job, as launchd names it to the process it starts
+/// (jobs/, service.swift).
+private let daemonJob = "com.ethanblackburn.tangent.sensor.daemon"
+
 /// Entrypoint for `tangent-sensor daemon`.
 func runDaemon() -> Never {
     signal(SIGPIPE, SIG_IGN)
@@ -575,6 +579,13 @@ func runDaemon() -> Never {
         sigSource.setEventHandler(handler: shutdown)
         sigSource.resume()
         activeSources.append(sigSource)
+    }
+
+    // The app was replaced: launchd starts the new sensor in this one's
+    // place (replaced.swift). The watch, which ends for the same reason,
+    // finds it there when it starts again.
+    if isLaunchdJob(daemonJob) {
+        endWhenReplaced(on: acceptQueue, end: shutdown)
     }
 
     dispatchMain()

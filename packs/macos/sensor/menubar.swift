@@ -501,6 +501,11 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             let shown = self.store.install?.state == .fetching || self.store.onboarding != nil
             if shown || self.installTicks % 5 == 0 { self.refreshInstall() }
         }
+
+        // Only launchd's: one opened by hand would end and not come back.
+        if isLaunchdJob(menuBarJob) {
+            endWhenReplaced(on: .main) { [weak self] in self?.endForTheNewApp(windowOpen: false) }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -534,7 +539,25 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     }
 
     @objc private func openedAgain() {
+        // Opened by an update that has just put a new app where this one
+        // runs from: the window is the new menu bar's to open, not this
+        // one's to open and take away again a few seconds on.
+        if isLaunchdJob(menuBarJob), programWasReplaced() {
+            endForTheNewApp(windowOpen: true)
+            return
+        }
         openMainWindow()
+    }
+
+    /// The app was replaced under this menu bar (replaced.swift): it ends,
+    /// and launchd starts the new one, which opens its window where this
+    /// one's was open.
+    private func endForTheNewApp(windowOpen: Bool) {
+        if windowOpen || windowController?.window?.isVisible == true {
+            let mark = (store.watchDir as NSString).appendingPathComponent(windowWasOpen)
+            FileManager.default.createFile(atPath: mark, contents: nil)
+        }
+        NSApp.terminate(nil)
     }
 
     private func ensureWindowController() -> TangentWindowController {

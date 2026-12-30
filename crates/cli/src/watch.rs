@@ -196,6 +196,9 @@ pub async fn cloud(
 /// pipeline `tangent init mac` writes, kept in tangent's own directory, and
 /// run.
 pub async fn mac(no_notify: bool) -> Result<()> {
+    // Before anything is waited for: the model's download can take longer
+    // than it takes an app to be replaced.
+    crate::replaced::end_when_replaced(crate::service::WATCH_LABEL);
     let (who, model) = mac::BRIEF;
     mac::runs_here()?;
     let mac = Mac::new().watched();
