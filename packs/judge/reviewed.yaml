@@ -1,34 +1,21 @@
-# judge, reviewed, with no model named: the judge for a hosted model
-# (hosted.yaml), the reviewer (review.yaml) without Claude on Bedrock's
-# settings, the lake the reviewer reads, and where the reviews go. Your
-# config names the two models; anthropic.yaml and openrouter.yaml are this
-# with a measured pair. Route each pack's plugin to lake, baseline_builder
-# and baseline_renderer:
+# judge, reviewed, whole: the judge (ingest.yaml), the reviewer
+# (review.yaml), the lake the reviewer reads, and where the reviews go. Both
+# models are on a server of yours (JUDGE_URL and JUDGE_MODEL, REVIEW_URL and
+# REVIEW_MODEL), or your config names them. Route each pack's plugin to
+# lake, baseline_builder and baseline_renderer:
 #
 #   include: [pack:judge/reviewed, pack:cloudtrail]
 #   models:
-#     judge: { type: ..., url: ..., model: ..., api_key: ... }
-#     reviewer: { type: ..., url: ..., model: ..., api_key: ... }
+#     judge: { url: ..., model: ... }
+#     reviewer: { url: ..., model: ... }
 #   plugins:
 #     baseline_builder: { inputs: [cloudtrail] }
 #     baseline_renderer: { inputs: [cloudtrail] }
 #   sinks:
 #     lake: { inputs: [cloudtrail] }
-#
-# A null here removes what review.yaml set, as hosted.yaml's do ingest.yaml's.
 include:
-  - hosted.yaml
+  - ingest.yaml
   - review.yaml
-
-models:
-  reviewer:
-    type: ~
-    model: ~
-    aws: ~
-
-inference:
-  reviewer:
-    extra: ~
 
 sinks:
   lake:                          # every finished record, kept: what the reviewer queries

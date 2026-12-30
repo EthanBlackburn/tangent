@@ -1,9 +1,8 @@
-# The example with the second reviewer: haiku.yaml, and each alert settled by
-# a stronger model with the lake to query (packs/macos/review.yaml: Claude
-# Sonnet 5 on Bedrock, REVIEW_MODEL for another). An alert is reviewed as
-# soon as it is raised, and goes to reviews.ndjson with
-# its review: malicious, benign or unresolved. It costs money and sends
-# records to a second model, so it is its own config.
+# The example with the second reviewer: tangent.yaml, and each alert settled
+# by a model with the lake to query (packs/macos/review.yaml: a server of
+# yours, REVIEW_URL and REVIEW_MODEL). An alert is reviewed as soon as it is
+# raised, and goes to reviews.ndjson with its review: malicious, benign or
+# unresolved.
 #
 #   tangent watch --config review.yaml
 #
@@ -12,7 +11,7 @@
 # what is written to reviews.ndjson here. With --no-notify nothing asks, and
 # reviews.ndjson is what there is to read.
 include:
-  - haiku.yaml
+  - tangent.yaml
   - ../../packs/macos/review.yaml  # inference node reviewer, and plugin macos_review, which holds a conversation with it
 
 sinks:

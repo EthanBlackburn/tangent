@@ -16,7 +16,12 @@
     "status"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 12
+   "env_count": 12,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/zsh",
@@ -69,7 +74,12 @@
    "env": {
     "ANTHROPIC_BASE_URL": "https://proxy.example.com/v1"
    },
-   "env_count": 40
+   "env_count": 40,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/zsh",
@@ -438,7 +448,12 @@
     "-w"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 40
+   "env_count": 40,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/Users/dev/.local/share/agent/versions/2.0.0/agent",
@@ -490,7 +505,12 @@
     "npm install"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 41
+   "env_count": 41,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/Users/dev/.local/share/agent/versions/2.0.0/agent",
@@ -544,7 +564,12 @@
     "/Users/dev/code/x/node_modules/evil-pkg/postinstall.js"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 45
+   "env_count": 45,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "/bin/sh",
@@ -570,7 +595,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -620,7 +646,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -670,7 +697,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -719,7 +747,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -769,7 +798,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -819,7 +849,8 @@
    "ppid": 302,
    "responsible": 99,
    "team": "NODEJS1234",
-   "uid": 501
+   "uid": 501,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -849,7 +880,12 @@
     "./agentd"
    ],
    "cwd": "/private/tmp/.x",
-   "env_count": 45
+   "env_count": 45,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "node ~/code/x/node_modules/evil-pkg/postinstall.js",
@@ -1454,7 +1490,12 @@
     "ls"
    ],
    "cwd": "/Users/dev/code/x",
-   "env_count": 12
+   "env_count": 12,
+   "secret_env": [
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN"
+   ]
   },
   "lineage": [
    "(unknown)"
@@ -1478,6 +1519,129 @@
    "id": "200",
    "turn": "2026-11-03T20:00:45",
    "window": "2026-11-03T20:00:45+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:52.000000000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "/usr/libexec/xpcproxy"
+  },
+  "_facts": {
+   "notes": []
+  },
+  "event": "exec",
+  "exec": {
+   "args": [
+    "xpcproxy",
+    "com.example.backup"
+   ],
+   "cwd": "/",
+   "env_count": 1
+  },
+  "lineage": [
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/sbin/launchd"
+  ],
+  "process": {
+   "path": "/usr/libexec/xpcproxy",
+   "pid": 900,
+   "platform": true,
+   "ppid": 1,
+   "signer": "com.apple.xpc.proxy",
+   "uid": 0
+  },
+  "session": {
+   "entry": "/usr/libexec/xpcproxy",
+   "id": "900",
+   "window": "2026-11-03T20:00"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:52.020000000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "bash ~/bin/backup.sh"
+  },
+  "_facts": {
+   "notes": []
+  },
+  "event": "exec",
+  "exec": {
+   "args": [
+    "/bin/bash",
+    "/Users/dev/bin/backup.sh"
+   ],
+   "cwd": "/",
+   "env_count": 1
+  },
+  "lineage": [
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "bash ~/bin/backup.sh",
+   "path": "/bin/bash",
+   "pid": 900,
+   "platform": true,
+   "ppid": 1,
+   "signer": "com.apple.bash",
+   "uid": 501
+  },
+  "session": {
+   "entry": "bash ~/bin/backup.sh",
+   "id": "900",
+   "job": "501/com.example.backup",
+   "window": "2026-11-03T20:00"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:53.010000000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "bash ~/bin/backup.sh"
+  },
+  "_facts": {
+   "notes": []
+  },
+  "event": "exec",
+  "exec": {
+   "args": [
+    "tar",
+    "-czf",
+    "/Users/dev/backup.tgz",
+    "/Users/dev/Documents"
+   ],
+   "cwd": "/",
+   "env_count": 1
+  },
+  "lineage": [
+   "bash ~/bin/backup.sh",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "bash ~/bin/backup.sh",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "path": "/usr/bin/tar",
+   "pid": 901,
+   "platform": true,
+   "ppid": 900,
+   "responsible": 900,
+   "signer": "com.apple.bsdtar",
+   "uid": 501
+  },
+  "responsible": "bash ~/bin/backup.sh",
+  "session": {
+   "entry": "bash ~/bin/backup.sh",
+   "id": "900",
+   "job": "501/com.example.backup",
+   "window": "2026-11-03T20:00"
   }
  }
 ]

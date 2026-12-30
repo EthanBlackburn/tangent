@@ -72,7 +72,7 @@ fn tools() -> Value {
         {
             "name": "query",
             "description": "Run one SQL statement (Apache DataFusion's SQL) on the `records` table and get the result as a \
-                            table. A large result is cut, and so is a cell over 2000 characters (read on into one with `substr`), \
+                            table. A result over 12,000 characters is an error and none of it is shown, and a cell over 2000 characters is cut (read on into one with `substr`), \
                             so select the fields you need and filter, group or limit. Write a time whole, \
                             `'2026-03-02T10:05:00Z'`, and name each GROUP BY column. `->` and `->>` read JSON text, a \
                             key at a time: `record->'userIdentity'->>'type' = 'Root'`.",
@@ -150,7 +150,10 @@ fn lines(alerts: &[Value]) -> (String, usize) {
     let mut size = 0;
     for alert in alerts {
         let mut a = alert.clone();
-        let shared = alert.get("_baseline").filter(|b| said.contains(b)).is_some();
+        let shared = alert
+            .get("_baseline")
+            .filter(|b| said.contains(b))
+            .is_some();
         if shared {
             a.as_object_mut().map(|o| o.remove("_baseline"));
         }
@@ -167,12 +170,19 @@ fn lines(alerts: &[Value]) -> (String, usize) {
     (out.join("\n"), out.len())
 }
 
-/// The first message: what the table holds, its columns, and the alerts.
-fn first_message(alerts: &[Value], held: &Value) -> String {
+/// The static column guide shared across every review, sent as a leading system
+/// message so it sits ahead of the system cache checkpoint and is reused across
+/// reviews rather than rewritten with each alert.
+fn reference() -> String {
     let guide: Vec<String> = COLUMNS
         .iter()
         .map(|(name, _, says)| format!("- `{name}`: {says}"))
         .collect();
+    format!("The `records` table's columns:\n\n{}", guide.join("\n"))
+}
+
+/// The first user message: what the table holds for this review, and the alerts.
+fn first_message(alerts: &[Value], held: &Value) -> String {
     let at = |k: &str| {
         held.get(k)
             .map(Value::to_string)
@@ -192,46 +202,49 @@ fn first_message(alerts: &[Value], held: &Value) -> String {
         ),
     };
     format!(
-        "The `records` table holds {} records, from {} to {}.{early} Its columns:\n\n{}\n\nThe alerts, {} of them{rest}:\n\n{lines}",
+        "The `records` table holds {} records, from {} to {}.{early}\n\nThe alerts, {} of them{rest}:\n\n{lines}",
         at("n"),
         at("first").trim_matches('"'),
         at("last").trim_matches('"'),
-        guide.join("\n"),
         alerts.len(),
     )
 }
 
 /// What is wrong with a `report`, or None.
 fn checked(answer: &Value) -> Option<&'static str> {
-    let explanation = answer.get("explanation").and_then(Value::as_str).unwrap_or("");
+    let explanation = answer
+        .get("explanation")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if explanation.trim().is_empty() {
         return Some("`explanation` is missing");
     }
     match answer.get("verdict").and_then(Value::as_str) {
         Some("malicious" | "benign" | "unresolved") => None,
-        None => Some("`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved"),
+        None => Some(
+            "`verdict` is missing: it is a field of its own, one of malicious, benign, unresolved",
+        ),
         _ => Some("`verdict` is one of malicious, benign, unresolved"),
     }
 }
 
-/// A query's result as the model is shown it: cut at [`RESULT_LIMIT`].
-fn shown(mut text: String) -> String {
+/// A query's result as the model is shown it, and whether it is one: a result
+/// over [`RESULT_LIMIT`] is not shown in part, the query is an error that says
+/// how to ask for less.
+fn shown(text: String) -> (String, bool) {
     if text.trim().is_empty() {
-        return "(no rows)".into();
+        return ("(no rows)".into(), true);
     }
     let total = text.chars().count();
     if total > RESULT_LIMIT {
-        let cut = text
-            .char_indices()
-            .nth(RESULT_LIMIT)
-            .map_or(text.len(), |(i, _)| i);
-        text.truncate(cut);
-        text.push_str(&format!(
-            "\n[cut: {} more characters; select fewer columns or rows]",
-            total - RESULT_LIMIT
-        ));
+        return (
+            format!(
+                "error: the result is {total} characters and the most shown is {RESULT_LIMIT}, so none of it is shown. Ask again for less: only the columns you need, fewer rows (a narrower WHERE, a LIMIT), or a count"
+            ),
+            false,
+        );
     }
-    text
+    (text, true)
 }
 
 /// What a review took.
@@ -261,10 +274,44 @@ impl Took {
     }
 }
 
+/// What a query asked a second time is answered with, in place of its result.
+const ASKED: &str = "You have run this query already, and what it gave is above. Ask a different one, or call `report`.";
+/// What a result is replaced with when the conversation, with it, is more
+/// than the model reads.
+const NO_ROOM: &str = "error: this result is not shown: with it, this review is longer than you can read. Call `report` with what you have.";
+
+/// Whether the model refused the conversation for its length: by the code
+/// OpenAI's API gives and servers that speak it repeat, or by the error
+/// type llama.cpp's server gives in its place.
+fn too_long(error: &str) -> bool {
+    error.contains("context_length_exceeded") || error.contains("exceed_context_size_error")
+}
+
+/// Takes back the results the model was last given, each for [`NO_ROOM`];
+/// false when the conversation does not end in results.
+fn withdraw(messages: &mut [Value]) -> bool {
+    let Some(results) = messages
+        .last_mut()
+        .and_then(|last| last.get_mut("results"))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    for result in results {
+        result["text"] = json!(NO_ROOM);
+        result["error"] = json!(true);
+    }
+    true
+}
+
 /// The model's review of one actor's alerts: its report or `{"error"}`, the
 /// SQL it ran, and what it took. `converse` is one turn with the model (the
 /// request and the reply as `model.chat` has them); `run_query` the model's
-/// SQL on the view, the text to show and whether it ran.
+/// SQL on the view, the text to show and whether it ran. A query asked a
+/// second time is not run, and is one of the `max_queries` all the same. Once
+/// they are spent only `report` is offered; and when the model refuses the
+/// conversation for its length, the results it was last given are withdrawn
+/// and it reports on the rest.
 fn review(
     alerts: &[Value],
     held: &Value,
@@ -273,13 +320,33 @@ fn review(
     mut converse: impl FnMut(&Value) -> Result<Value, String>,
 ) -> (Value, Vec<String>, Took) {
     let tools = tools();
-    let mut messages = vec![json!({"role": "user", "text": first_message(alerts, held)})];
+    let only_report: Vec<&Value> = tools
+        .as_array()
+        .map(|t| t.iter().filter(|t| t["name"] == "report").collect())
+        .unwrap_or_default();
+    let mut messages = vec![
+        json!({"role": "system", "text": reference()}),
+        json!({"role": "user", "text": first_message(alerts, held)}),
+    ];
     let mut took = Took::default();
     let mut ran: Vec<String> = Vec::new();
+    // queries asked for, which `max_queries` bounds
+    let mut spent = 0;
     let mut nudged = 0;
+    let mut withdrawn = false;
     while (took.calls as usize) < max_queries + 6 {
-        let reply = match converse(&json!({"messages": messages, "tools": tools, "cache": true})) {
+        let request = if spent >= max_queries {
+            json!({"messages": messages, "tools": only_report})
+        } else {
+            json!({"messages": messages, "tools": tools})
+        };
+        let reply = match converse(&request) {
             Ok(reply) => reply,
+            Err(e) if too_long(&e) && !withdrawn && withdraw(&mut messages) => {
+                withdrawn = true;
+                spent = max_queries;
+                continue;
+            }
             Err(e) => return (json!({"error": e}), ran, took),
         };
         took.calls += 1;
@@ -303,17 +370,25 @@ fn review(
                     None => return (given.clone(), ran, took),
                     Some(wrong) => (wrong.to_string(), false),
                 },
-                Some("query") if ran.len() >= max_queries => (
+                Some("query") if spent >= max_queries => (
                     "No queries are left. Call `report` with what you have.".to_string(),
                     false,
                 ),
                 Some("query") => {
                     let sql = given.get("sql").and_then(Value::as_str).unwrap_or("");
-                    ran.push(sql.to_string());
-                    let (mut text, ok) = run_query(sql);
-                    took.failed_queries += u64::from(!ok);
-                    if ran.len() == max_queries {
-                        text.push_str("\n\nThat was the last query. Call `report` with what you have.");
+                    spent += 1;
+                    let (mut text, ok) = if ran.iter().any(|asked| asked.trim() == sql.trim()) {
+                        (ASKED.to_string(), false)
+                    } else {
+                        ran.push(sql.to_string());
+                        let (text, ok) = run_query(sql);
+                        took.failed_queries += u64::from(!ok);
+                        (text, ok)
+                    };
+                    if spent == max_queries {
+                        text.push_str(
+                            "\n\nThat was the last query. Call `report` with what you have.",
+                        );
                     }
                     (text, ok)
                 }
@@ -372,7 +447,12 @@ fn reviewed(alerts: Vec<Value>) -> Vec<Value> {
         Some(until) => {
             let views = vec![(
                 "records".to_string(),
-                view(&table, &until, setting("days", 30), setting("settle_seconds", 0)),
+                view(
+                    &table,
+                    &until,
+                    setting("days", 30),
+                    setting("settle_seconds", 0),
+                ),
             )];
             let ask = |sql: &str, json: bool, max_rows: u32| {
                 lake::query(&lake::Statement {
@@ -415,8 +495,8 @@ fn reviewed(alerts: Vec<Value>) -> Vec<Value> {
                                 return ("error: one SQL statement, please".to_string(), false);
                             }
                             match ask(sql, false, ROWS) {
-                                Ok(rows) => (shown(rows), true),
-                                Err(e) => (shown(format!("error: {e}")), false),
+                                Ok(rows) => shown(rows),
+                                Err(e) => (format!("error: {e}"), false),
                             }
                         },
                         |request| {
@@ -479,7 +559,9 @@ impl Guest for Component {
             let Ok(alert) = serde_json::from_str::<Value>(&lv.log()) else {
                 continue;
             };
-            let key = alert.get("_norm").map_or(Value::Null, |n| json!([n.get("org"), n.get("actor")]));
+            let key = alert
+                .get("_norm")
+                .map_or(Value::Null, |n| json!([n.get("org"), n.get("actor")]));
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, alerts)) => alerts.push(alert),
                 None => groups.push((key, vec![alert])),
@@ -555,10 +637,15 @@ mod tests {
     #[test]
     fn a_report_without_a_verdict_is_told_it_is_missing() {
         let packed = json!({"explanation": "It sent the keys out.</explanation>\n<verdict>malicious</verdict>"});
-        assert!(checked(&packed).unwrap().starts_with("`verdict` is missing"));
+        assert!(checked(&packed)
+            .unwrap()
+            .starts_with("`verdict` is missing"));
         let odd = json!({"explanation": "It sent the keys out.", "verdict": "suspicious"});
         assert!(checked(&odd).unwrap().starts_with("`verdict` is one of"));
-        assert_eq!(checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})), None);
+        assert_eq!(
+            checked(&json!({"explanation": "It sent the keys out.", "verdict": "malicious"})),
+            None
+        );
     }
 
     fn query(sql: &str) -> (&'static str, Value) {
@@ -575,7 +662,12 @@ mod tests {
             |sql| {
                 asked.push(sql.to_string());
                 (
-                    if sql.contains("nope") { "error: no column nope" } else { "| n |\n| 3 |" }.into(),
+                    if sql.contains("nope") {
+                        "error: no column nope"
+                    } else {
+                        "| n |\n| 3 |"
+                    }
+                    .into(),
                     !sql.contains("nope"),
                 )
             },
@@ -611,22 +703,30 @@ mod tests {
                 answers(request)
             },
         );
-        let first = seen[0]["messages"][0]["text"].as_str().unwrap();
+        assert_eq!(seen[0]["messages"][0]["role"], "system");
+        let guide = seen[0]["messages"][0]["text"].as_str().unwrap();
+        assert!(guide.contains("- `actor`: who acted"));
+        assert!(!guide.contains("3 records"));
+        assert!(!guide.contains("AttachUserPolicy"));
+        assert_eq!(seen[0]["messages"][1]["role"], "user");
+        let first = seen[0]["messages"][1]["text"].as_str().unwrap();
         assert!(first.starts_with(
-            "The `records` table holds 3 records, from 2026-02-01T00:00:00Z to 2026-03-02T10:05:00Z. Its columns:"
+            "The `records` table holds 3 records, from 2026-02-01T00:00:00Z to 2026-03-02T10:05:00Z."
         ));
-        assert!(first.contains("- `actor`: who acted"));
+        assert!(!first.contains("- `actor`: who acted"));
         assert!(first.contains("The alerts, 2 of them:"));
         assert!(first.contains("AttachUserPolicy"));
-        assert_eq!(seen[0]["cache"], true);
         assert_eq!(
-            (seen[0]["tools"][0]["name"].as_str(), seen[0]["tools"][1]["name"].as_str()),
+            (
+                seen[0]["tools"][0]["name"].as_str(),
+                seen[0]["tools"][1]["name"].as_str()
+            ),
             (Some("query"), Some("report"))
         );
         // the second request: the model's turn as it came, then the result under the call's id
         let messages = seen[1]["messages"].as_array().unwrap();
-        assert_eq!(messages[1]["role"], "assistant");
-        let result = &messages[2]["results"][0];
+        assert_eq!(messages[2]["role"], "assistant");
+        let result = &messages[3]["results"][0];
         assert_eq!(result["id"], json!({"provider": "call_1"}));
         assert_eq!(
             (result["name"].as_str(), result["error"].as_bool()),
@@ -640,7 +740,12 @@ mod tests {
     #[test]
     fn a_burst_is_shown_from_its_first_alerts() {
         let burst: Vec<Value> = (0..400)
-            .map(|n| alert(&format!("2026-03-02T10:{:02}:{:02}Z", n / 60, n % 60), "Login"))
+            .map(|n| {
+                alert(
+                    &format!("2026-03-02T10:{:02}:{:02}Z", n / 60, n % 60),
+                    "Login",
+                )
+            })
             .collect();
         let said = first_message(&burst, &held());
         let (lines, shown) = lines(&burst);
@@ -663,7 +768,10 @@ mod tests {
         let mut all = alerts();
         all.push(other);
         let (text, _) = lines(&all);
-        let rows: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0]["_baseline"]["seen_days"], 120);
         assert!(rows[1].get("_baseline").is_none());
@@ -709,7 +817,7 @@ mod tests {
         );
         assert_eq!(answer["verdict"], "malicious");
         assert_eq!(ran, ["SELECT 1"]);
-        let results = seen[1]["messages"][2]["results"].as_array().unwrap();
+        let results = seen[1]["messages"][3]["results"].as_array().unwrap();
         assert_eq!(results[0]["error"], false);
         assert_eq!(results[1]["error"], true);
         assert!(results[1]["text"].as_str().unwrap().contains("on its own"));
@@ -766,10 +874,91 @@ mod tests {
         assert_eq!(ran, ["SELECT 1", "SELECT 2"]);
         let last = |i: usize| {
             let m = seen[i]["messages"].as_array().unwrap();
-            m[m.len() - 1]["results"][0]["text"].as_str().unwrap().to_string()
+            m[m.len() - 1]["results"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
         };
         assert!(last(2).ends_with("That was the last query. Call `report` with what you have."));
-        assert_eq!(last(3), "No queries are left. Call `report` with what you have.");
+        assert_eq!(
+            last(3),
+            "No queries are left. Call `report` with what you have."
+        );
+    }
+
+    /// The tools' names in a request.
+    fn offered(request: &Value) -> Vec<&str> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_query_asked_again_is_not_run_again_and_is_one_of_those_allowed() {
+        let mut run = 0;
+        let mut seen = Vec::new();
+        let mut answers = model(vec![
+            vec![query("SELECT 1")],
+            vec![query("SELECT 1")],
+            vec![report("unresolved")],
+        ]);
+        let (answer, ran, took) = review(
+            &alerts(),
+            &held(),
+            2,
+            |_| {
+                run += 1;
+                ("error: too much".into(), false)
+            },
+            |request| {
+                seen.push(request.clone());
+                answers(request)
+            },
+        );
+        assert_eq!((run, ran.len(), took.failed_queries), (1, 1, 1));
+        let again = seen[2]["messages"].as_array().unwrap().last().unwrap()["results"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(again.starts_with(ASKED) && again.ends_with("Call `report` with what you have."));
+        // the two allowed are spent, and only `report` is offered
+        assert_eq!(offered(&seen[1]), ["query", "report"]);
+        assert_eq!(offered(&seen[2]), ["report"]);
+        assert_eq!(answer["verdict"], "unresolved");
+    }
+
+    #[test]
+    fn results_the_model_has_no_room_for_are_withdrawn_and_it_reports() {
+        let long = r#"status 400 Bad Request: {"error":{"message":"prompt is too long","code":"context_length_exceeded"}}"#;
+        let mut seen = Vec::new();
+        let mut answers = model(vec![vec![query("SELECT 1")], vec![report("unresolved")]]);
+        let (answer, ran, took) = review(
+            &alerts(),
+            &held(),
+            20,
+            |_| ("a long result".into(), true),
+            |request| {
+                seen.push(request.clone());
+                if seen.len() == 2 {
+                    return Err(long.to_string());
+                }
+                answers(request)
+            },
+        );
+        let shown = |i: usize| {
+            seen[i]["messages"].as_array().unwrap().last().unwrap()["results"][0]["text"].clone()
+        };
+        assert_eq!((offered(&seen[1]), shown(1)), (vec!["query", "report"], json!("a long result")));
+        assert_eq!((offered(&seen[2]), shown(2)), (vec!["report"], json!(NO_ROOM)));
+        assert_eq!(answer["verdict"], "unresolved");
+        assert_eq!((ran.len(), took.calls), (1, 2));
+        // alerts that are themselves too long leave nothing to withdraw
+        let (answer, _, _) = review(&alerts(), &held(), 20, |_| unreachable!(), |_| {
+            Err(long.to_string())
+        });
+        assert_eq!(answer["error"], long);
     }
 
     #[test]
@@ -787,7 +976,10 @@ mod tests {
             },
         );
         assert_eq!(answer["verdict"], "benign");
-        assert_eq!(seen[1]["messages"][2]["text"], "Answer by calling `report`.");
+        assert_eq!(
+            seen[1]["messages"][3]["text"],
+            "Answer by calling `report`."
+        );
 
         let (answer, _, took) = review(&alerts(), &held(), 20, |_| unreachable!(), model(vec![]));
         assert_eq!(answer["error"], "the model gave no report");
@@ -801,17 +993,23 @@ mod tests {
             &held(),
             20,
             |_| unreachable!(),
-            |_| Err("bedrock: content filtered".to_string()),
+            |_| Err("the model: content filtered".to_string()),
         );
-        assert_eq!(answer, json!({"error": "bedrock: content filtered"}));
+        assert_eq!(answer, json!({"error": "the model: content filtered"}));
         assert!(ran.is_empty());
         assert_eq!(took.calls, 0);
     }
 
     #[test]
     fn a_time_is_utc_to_the_second_or_it_is_not_one() {
-        assert_eq!(sql_time("2026-03-02T10:05:00Z").as_deref(), Some("2026-03-02T10:05:00+00:00"));
-        assert_eq!(sql_time("2026-03-02T10:05:00.250Z").as_deref(), Some("2026-03-02T10:05:00+00:00"));
+        assert_eq!(
+            sql_time("2026-03-02T10:05:00Z").as_deref(),
+            Some("2026-03-02T10:05:00+00:00")
+        );
+        assert_eq!(
+            sql_time("2026-03-02T10:05:00.250Z").as_deref(),
+            Some("2026-03-02T10:05:00+00:00")
+        );
         for not in [
             "2026-03-02T10:05:00+02:00",
             "2026-03-02T10:05:00",
@@ -837,11 +1035,22 @@ mod tests {
     }
 
     #[test]
-    fn a_long_result_is_cut_and_an_empty_one_says_so() {
-        assert_eq!(shown(" \n".into()), "(no rows)");
-        assert_eq!(shown("| n |".into()), "| n |");
-        let cut = shown("é".repeat(RESULT_LIMIT + 5));
-        assert!(cut.starts_with(&"é".repeat(RESULT_LIMIT)));
-        assert!(cut.ends_with("[cut: 5 more characters; select fewer columns or rows]"));
+    fn a_long_result_is_an_error_and_an_empty_one_says_so() {
+        let (long, ok) = shown("é".repeat(RESULT_LIMIT + 40));
+        assert!(!ok);
+        assert!(long.starts_with(&format!("error: the result is {} characters", RESULT_LIMIT + 40)), "{long}");
+        assert!(!long.contains('é'));
+        assert_eq!(shown("é".repeat(RESULT_LIMIT)), ("é".repeat(RESULT_LIMIT), true));
+        assert_eq!(shown("  \n".into()), ("(no rows)".into(), true));
+        assert_eq!(shown("| n |".into()), ("| n |".into(), true));
+    }
+
+    #[test]
+    fn llama_cpps_refusal_for_length_is_known() {
+        // as llama.cpp's server answered a review 35,560 tokens long
+        assert!(too_long(
+            r#"status 400 Bad Request: {"error":{"code":400,"message":"request (35560 tokens) exceeds the available context size (32768 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":35560,"n_ctx":32768}}"#
+        ));
+        assert!(!too_long("status 500 Internal Server Error: the model is loading"));
     }
 }

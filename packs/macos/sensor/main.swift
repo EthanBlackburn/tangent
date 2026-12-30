@@ -6,8 +6,10 @@
 // The lines are in the shape of eslogger's, Apple's own Endpoint Security
 // tool, with its field names. A line holds what the plugin reads and leaves
 // out the rest (the stat blocks, the code hashes), so it is about half the
-// size of eslogger's. Nothing is filtered yet: every event of the ten kinds
-// is written.
+// size of eslogger's. One field is not eslogger's: an exec of a shell or an
+// interpreter has `hashes`, the script it was started on by what is in it
+// (hash.swift). Nothing is filtered yet: every event of the ten kinds is
+// written.
 //
 // It needs root, Full Disk Access for the terminal that starts it, and the
 // com.apple.developer.endpoint-security.client entitlement, which Apple
@@ -100,6 +102,9 @@ func destination(
 
 // MARK: the ten events
 
+/// The scripts of this run, hashed once for each state of each (hash.swift).
+let scriptHashes = ScriptHashes()
+
 /// Each with eslogger's name for it. The last is the one a macOS this is built
 /// for (13 and later) may not know: tcc_modify came with 15.4.
 let subscribed: [(kind: es_event_type_t, name: String, since: String?)] = [
@@ -120,14 +125,22 @@ func event(_ m: UnsafePointer<es_message_t>) -> (String, [String: Any])? {
         // event's own address
         let offset = MemoryLayout<es_message_t>.offset(of: \es_message_t.event)!
         let e = (UnsafeRawPointer(m) + offset).assumingMemoryBound(to: es_event_exec_t.self)
+        let args = (0..<es_exec_arg_count(e)).map { text(es_exec_arg(e, $0)) }
         var body: [String: Any] = [
             "target": process(UnsafePointer(e.pointee.target), v),
-            "args": (0..<es_exec_arg_count(e)).map { text(es_exec_arg(e, $0)) },
+            "args": args,
             "env": (0..<es_exec_env_count(e)).map { text(es_exec_env(e, $0)) },
         ]
         if v >= 2 { body["script"] = file(e.pointee.script) }
         if v >= 3 { body["cwd"] = file(UnsafePointer(e.pointee.cwd)) }
         if v >= 7 { body["dyld_exec_path"] = text(e.pointee.dyld_exec_path) }
+        // not eslogger's: the script a shell or an interpreter was started
+        // on, by what is in it (hash.swift)
+        let hashes = scriptHashes.of(
+            executable: text(e.pointee.target.pointee.executable.pointee.path), args: args,
+            cwd: v >= 3 ? text(e.pointee.cwd.pointee.path) : nil,
+            script: v >= 2 ? e.pointee.script.map { text($0.pointee.path) } : nil)
+        if !hashes.isEmpty { body["hashes"] = hashes }
         return ("exec", body)
     case ES_EVENT_TYPE_NOTIFY_FORK:
         return ("fork", ["child": process(UnsafePointer(m.pointee.event.fork.child), v)])

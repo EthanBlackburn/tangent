@@ -63,20 +63,24 @@ ensure_pipx() {
   fi
 }
 
+# The componentize-py this installs: the newest a scaffolded plugin is known to
+# build with. 0.26.0 fails the scaffold's own build (`No module named 'wit_world'`).
+COMPONENTIZE_PY_VERSION="0.25.1"
+
 install_componentize_py() {
   if has_cmd componentize-py; then
     echo "componentize-py already installed"
     return
   fi
-  echo "Installing componentize-py..."
+  echo "Installing componentize-py ${COMPONENTIZE_PY_VERSION}..."
   ensure_pipx
   # Prefer pipx for isolated install
   if has_cmd pipx; then
-    pipx install --python python3 componentize-py || pipx upgrade componentize-py || true
+    pipx install --python python3 "componentize-py==${COMPONENTIZE_PY_VERSION}" || true
   else
     # Fallback to user install
     if has_cmd python3; then
-      python3 -m pip install --user componentize-py
+      python3 -m pip install --user "componentize-py==${COMPONENTIZE_PY_VERSION}"
     else
       echo "python3 not found. Please install Python 3.10+ and re-run." && exit 1
     fi

@@ -19,7 +19,6 @@ unchanged.
 ```yaml
 models:
   glm:
-    type: openai
     url: http://localhost:8080/v1
     model: mlx-community/GLM-4.7-Flash-4bit
     concurrency: 8
@@ -71,9 +70,7 @@ requests at once, and mlx_lm.server batches their decodes (llama-server needs
 is per record and bounds the occasional runaway reply. `temperature: 0` gives
 a record the same verdict every run; at a server's default (0.7 or so) a small
 model's verdict on a borderline record, such as the upload below, changes from
-run to run. See
-[../inference-bedrock](../inference-bedrock) for the same pipeline on a hosted
-model.
+run to run.
 
 ## Run
 

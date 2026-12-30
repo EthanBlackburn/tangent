@@ -37,7 +37,8 @@ export!(Component);
 /// `DYLD_INSERT_LIBRARIES`); the proxy and certificates traffic goes
 /// through; and npm's names for the package script that is running, which
 /// say a postinstall from a dependency. Every other variable is dropped,
-/// with its value: a program's environment is where its keys are.
+/// with its value: a program's environment is where its keys are. Of
+/// those that hold one, the name alone is kept ([`secret_names`]).
 const ENV_KEEP: &[&str] = &[
     "ANTHROPIC_BASE_URL",
     "OPENAI_BASE_URL",
@@ -65,6 +66,22 @@ const ENV_KEEP: &[&str] = &[
     "http_proxy",
     "https_proxy",
     "all_proxy",
+    // where a package tool fetches from, and what it trusts
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "PIP_TRUSTED_HOST",
+    "PIP_CONFIG_FILE",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "npm_config_registry",
+    "NPM_CONFIG_REGISTRY",
+    "npm_config_userconfig",
+    "NPM_CONFIG_USERCONFIG",
+    "CURL_HOME",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_CONFIG_GLOBAL",
+    "PYTHONHTTPSVERIFY",
     "npm_lifecycle_event",
     "npm_lifecycle_script",
     "npm_package_name",
@@ -209,6 +226,11 @@ struct Proc {
     team: Option<String>,
     /// for an interpreter or a shell running a file, the script it runs
     name: Option<String>,
+    /// what that script held when it was started, as the sensor hashed it
+    /// (SHA-256, in hex): the script's own identity, which its
+    /// interpreter's signature is not. None for a script the sensor could
+    /// not read, and for a capture without the sensor's hashes
+    script: Option<String>,
     /// the arguments it was given after its program, or after its script
     /// when it has a name: what its children's `parents` say it was doing
     command: Option<String>,
@@ -226,6 +248,9 @@ struct Proc {
     /// when its parent started, where the tree saw its fork: the process
     /// that has the parent's pid at another start is not its parent
     pstart: Option<String>,
+    /// the launchd job it is a run of ([`run_of`]): the job's own program and
+    /// everything that run went on to start
+    job: Option<String>,
 }
 
 /// A time to the second, as far as `ps` knows a process's start.
@@ -248,6 +273,7 @@ fn proc_of(v: &Value) -> Option<Proc> {
             .filter(|t| !t.is_empty())
             .map(str::to_string),
         name: None,
+        script: None,
         command: None,
         uid: int_at(v, "/audit_token/euid"),
         tty: str_at(v, "/tty/path").map(str::to_string),
@@ -255,6 +281,7 @@ fn proc_of(v: &Value) -> Option<Proc> {
         group: int_at(v, "/group_id"),
         start: str_at(v, "/start_time").and_then(second),
         pstart: None,
+        job: None,
     })
 }
 
@@ -282,6 +309,7 @@ impl Proc {
         m.insert("ppid".into(), json!(self.ppid));
         m.insert("path".into(), json!(self.path));
         put(&mut m, "name", self.name.clone());
+        put(&mut m, "script_sha256", self.script.clone());
         put(&mut m, "signer", self.signer.clone());
         put(&mut m, "team", self.team.clone());
         m.insert("platform".into(), json!(self.platform));
@@ -293,15 +321,15 @@ impl Proc {
 }
 
 // The process tree, in state: `p:<pid>` holds
-// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>",
+// "<ppid>\t<program>\t<name>\t<command>\t<ident>\t<entry pid>\t<entry ident>\t<signer>\t<team>\t<platform>\t<start>\t<written>\t<parent's start>\t<script's hash>\t<job>",
 // each field with its tabs, newlines and backslashes escaped ([`esc`]): a
 // path is the program's to choose, and one with a tab in it would otherwise
 // be read back as the fields after it, its signer among them.
-// fork adds the child with its parent's program, name and command and its
-// session's entry point, exec replaces the program and keeps the rest, exit
-// leaves the entry for [`EXITED_TTL_MS`], or for as long as something it
-// started is at work ([`hold`]); a process seen before any of those
-// is added as the event shows it. The tree answers which programs are above
+// fork adds the child with its parent's program, name, script's hash and
+// command and its session's entry point, exec replaces the program and
+// keeps the rest, exit leaves the entry for [`EXITED_TTL_MS`], or for as
+// long as something it started is at work ([`hold`]); a process seen before
+// any of those is added as the event shows it. The tree answers which programs are above
 // this one and what each was doing, the name of a process whose exec it saw,
 // who a process group's leader is, and which session a process is in.
 
@@ -329,6 +357,10 @@ struct Known {
     written: Option<i64>,
     /// when its parent started, where its fork was seen
     pstart: Option<String>,
+    /// what its script held, as [`Proc::script`] says
+    script: Option<String>,
+    /// the launchd job it is a run of, as [`run_of`] names it
+    job: Option<String>,
     /// the row's fields as stored, to write it again as it is
     fields: Vec<String>,
 }
@@ -412,6 +444,8 @@ fn read_row(s: &str) -> Option<Known> {
         start: field(10),
         written: field(11).and_then(|w| w.parse().ok()),
         pstart: field(12),
+        script: field(13),
+        job: field(14),
         fields,
     })
 }
@@ -483,6 +517,8 @@ fn fields_of(p: &Proc, entry: Option<&(i64, String)>, written: Option<i64>) -> V
         opt(&p.start),
         written.map(|w| w.to_string()).unwrap_or_default(),
         opt(&p.pstart),
+        opt(&p.script),
+        opt(&p.job),
     ]
 }
 
@@ -665,6 +701,56 @@ fn entry(pid: i64) -> (i64, String) {
     (cur, known(cur).map(|k| k.ident).unwrap_or_default())
 }
 
+/// What launchd starts a job as: `xpcproxy <label>`, as root, which then
+/// becomes the job's program under the same pid and as the job's user.
+const XPCPROXY: &str = "/usr/libexec/xpcproxy";
+
+/// The most a job's label is read to. The tree keeps a command's first
+/// [`COMMAND_BYTES`], and a label cut short is not the job's.
+const LABEL_BYTES: usize = COMMAND_BYTES;
+
+/// Whether `label` is one a job keeps from run to run. launchd gives what
+/// it starts once a label of that one start: an app's
+/// (`application.<bundle>.<numbers>`), and a service's instance, which ends
+/// in a UUID. Those are told by pid, as before. Only letters, digits, `.`,
+/// `_` and `-` are read as a label: a job's author chooses it, and one with
+/// anything else in it is not worth the doubt.
+fn lasting(label: &str) -> bool {
+    let b = label.as_bytes();
+    let uuid = |w: &[u8]| {
+        w.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+    };
+    !b.is_empty()
+        && b.len() <= LABEL_BYTES
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        && !label.starts_with("application.")
+        && !b.windows(36).any(uuid)
+}
+
+/// The launchd job a program is a run of, when the process it took over was
+/// launchd's `xpcproxy` started with that job's label and nothing else:
+/// `<uid>/<label>`, the user the job runs as and the label launchd knows it
+/// by. launchd keeps one job loaded under a label for a user at a time, and
+/// the same label under another user is another job. The job is those two
+/// here; what is kept of a job's earlier runs is kept under its program as
+/// well (`memory` in sessions/src/lib.rs), so a label loaded again later
+/// with another program is told of as new. A service started for an app has a second argument
+/// (the app's pid) and is no job; nor is anything whose xpcproxy launchd
+/// did not start, or that is not Apple's own.
+///
+/// The pid is one run's and the job is every run's: a job that runs every
+/// two minutes is otherwise seven hundred sessions a day, each with no
+/// memory of the last.
+fn run_of(was: &Known, uid: Option<i64>) -> Option<String> {
+    let label = was.command.as_deref()?;
+    (was.path == XPCPROXY && was.platform && was.ppid <= 1 && lasting(label))
+        .then(|| uid.map(|uid| format!("{uid}/{label}")))?
+}
+
 /// The five minutes an event's time falls in, as its start
 /// (`2026-11-03T21:25`): a session's records are summarized a window at a
 /// time by when they happened, so a replay groups as a live run does.
@@ -781,6 +867,18 @@ fn short_flags(interp: &str) -> (&'static str, &'static str) {
 /// code (`-c`, `-lc`, `-e`), a program on stdin (`python -`, `sh -s`) and a
 /// bare shell.
 fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, usize)> {
+    script_at(path, args, cwd).map(|(name, at, _)| (name, at))
+}
+
+/// [`script_name`], and with it the script's file as the argument and the
+/// working directory give it, which is how the sensor names the file it
+/// hashed (`scriptPath` in sensor/hash.swift). None for a module, which is
+/// no one file.
+fn script_at(
+    path: &str,
+    args: &[&str],
+    cwd: Option<&str>,
+) -> Option<(String, usize, Option<String>)> {
     let interp = interpreter(path)?;
     let (inline, valued) = short_flags(interp);
     let mut i = 1;
@@ -790,7 +888,11 @@ fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, 
         match *a {
             "run" if run => run = false,
             "--eval" | "--print" | "-" => return None,
-            "-m" => return args.get(i + 1).map(|m| (format!("{interp} -m {m}"), i + 2)),
+            "-m" => {
+                return args
+                    .get(i + 1)
+                    .map(|m| (format!("{interp} -m {m}"), i + 2, None))
+            }
             f if VALUE_FLAGS.contains(&f) => i += 1,
             f if f.starts_with("--") => {}
             f if f.starts_with('-') => {
@@ -817,8 +919,8 @@ fn script_name(path: &str, args: &[&str], cwd: Option<&str>) -> Option<(String, 
                         None => rel.to_string(),
                     }
                 };
-                let shown = home(&full).map(|(_, t)| t).unwrap_or(full);
-                return Some((format!("{interp} {shown}"), i + 1));
+                let shown = home(&full).map(|(_, t)| t).unwrap_or(full.clone());
+                return Some((format!("{interp} {shown}"), i + 1, Some(full)));
             }
         }
         i += 1;
@@ -863,7 +965,10 @@ fn environment(env: Option<&Value>) -> (Map<String, Value>, usize) {
         if ENV_KEEP.contains(&k) || otel_matters(k) {
             let v = if k.ends_with("_HEADERS") {
                 header_names(v)
-            } else if k.to_ascii_lowercase().ends_with("_proxy") {
+            } else if k.to_ascii_lowercase().ends_with("_proxy")
+                || k.ends_with("_INDEX_URL")
+                || k.to_ascii_lowercase().ends_with("_registry")
+            {
                 without_userinfo(v)
             } else {
                 v.to_string()
@@ -872,6 +977,21 @@ fn environment(env: Option<&Value>) -> (Map<String, Value>, usize) {
         }
     }
     (kept, entries.len())
+}
+
+/// The names of the variables in `K=V` entries that hold a secret
+/// ([`secrets::in_variable`]), sorted and each once. Never a value: what
+/// a record says is that the program was started holding it.
+fn secret_names(env: Option<&Value>) -> Vec<String> {
+    let entries = env.and_then(Value::as_array);
+    let names: std::collections::BTreeSet<&str> = entries
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str()?.split_once('='))
+        .filter(|(k, v)| secrets::in_variable(k, v))
+        .map(|(k, _)| k)
+        .collect();
+    names.into_iter().map(str::to_string).collect()
 }
 
 /// A record's place in the tree: the programs above `pid` (`parents`, with
@@ -912,6 +1032,10 @@ fn situate(out: &mut Map<String, Value>, pid: i64, ppid: i64, rec: &Map<String, 
                 session["window"] = json!(w);
             }
         }
+    }
+    // the job this is a run of: the pid is this run's, the job every run's
+    if let Some(job) = known(pid).and_then(|k| k.job) {
+        session["job"] = json!(job);
     }
     out.insert("session".into(), session);
 }
@@ -984,6 +1108,7 @@ fn connection(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             p.insert("ppid".into(), json!(k.ppid));
             p.insert("path".into(), json!(k.path));
             put(&mut p, "name", k.name.clone());
+            put(&mut p, "script_sha256", k.script.clone());
             put(&mut p, "command", k.command.clone());
             put(&mut p, "signer", k.signer.clone());
             put(&mut p, "team", k.team.clone());
@@ -1235,10 +1360,16 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             if let Some(mut child) = proc_of(&body["child"]) {
                 if let Some(k) = &mine {
                     child.name = k.name.clone();
+                    child.script = k.script.clone();
                     child.command = k.command.clone();
                 }
                 child.pstart = actor.start.clone();
                 let e = inherited(&actor, &child);
+                // a job's run is its session: what a login or sshd under it
+                // starts is a session of its own, and no part of the job
+                if e.0 != child.pid {
+                    child.job = mine.as_ref().and_then(|k| k.job.clone());
+                }
                 remember(&child, Some(&e), now);
             }
             return None;
@@ -1248,8 +1379,10 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 let mut gone = actor;
                 gone.ppid = k.ppid;
                 gone.name = k.name;
+                gone.script = k.script;
                 gone.command = k.command;
                 gone.pstart = k.pstart;
+                gone.job = k.job;
                 store(&gone, k.entry.as_ref(), None, EXITED_TTL_MS);
             }
             return None;
@@ -1295,15 +1428,25 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                         .position(|a| a.rsplit('/').next() == Some(base))
                         .map_or(1, |p| p + 2);
                     let shown = home(s).map(|(_, t)| t).unwrap_or(s.to_string());
-                    Some((format!("{i} {shown}"), at))
+                    Some((format!("{i} {shown}"), at, Some(s.to_string())))
                 }
-                _ => script_name(&target.path, &args, str_at(body, "/cwd/path")),
+                _ => script_at(&target.path, &args, str_at(body, "/cwd/path")),
             };
-            let from = named.as_ref().map_or(1, |(_, at)| *at);
-            target.name = named.map(|(n, _)| n);
+            let from = named.as_ref().map_or(1, |(_, at, _)| *at);
+            // the script's hash, where the sensor read the file it names
+            target.script = named
+                .as_ref()
+                .and_then(|(_, _, file)| file.as_deref())
+                .and_then(|file| body.get("hashes")?.get(file)?.as_str())
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_string);
+            target.name = named.map(|(n, _, _)| n);
             target.command = command(&args, from);
             target.ppid = first_ppid(target.ppid);
             target.pstart = mine.as_ref().and_then(|k| k.pstart.clone());
+            target.job = mine
+                .as_ref()
+                .and_then(|k| run_of(k, target.uid).or_else(|| k.job.clone()));
             // an exec keeps the process's session; an entry point that execs
             // (login's shell, a shell's `exec`) takes its new name
             let e = mine.and_then(|k| k.entry).map(|(pid, who)| {
@@ -1323,6 +1466,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             // path is `ps`'s and may be written another way
             let k = mine.filter(|k| k.path == a.path || !k.seen);
             a.name = k.as_ref().and_then(|k| k.name.clone());
+            a.script = k.as_ref().and_then(|k| k.script.clone());
             a.command = k.and_then(|k| k.command);
             a
         }
@@ -1384,6 +1528,10 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                     "the environment sets code every process loads, where traffic goes, an AI agent's config or telemetry, or names the package script that is running",
                 );
                 x.insert("env".into(), Value::Object(env));
+            }
+            let holds = secret_names(body.get("env"));
+            if !holds.is_empty() {
+                x.insert("secret_env".into(), json!(holds));
             }
             // the program, or the script an interpreter runs
             let script = str_at(body, "/script/path")
@@ -1631,7 +1779,9 @@ mod tests {
         }))
         .unwrap();
         p.name = Some("node ~/x/back\\slash\nline.js".into());
+        p.script = Some("ab".repeat(32));
         let k = read_row(&row(&fields_of(&p, Some(&(700, "zsh".into())), Some(5)))).unwrap();
+        assert_eq!(k.script, p.script);
         // a tab in a path is part of the path, not a signer after it
         assert_eq!(k.path, p.path);
         assert_eq!((&k.signer, &k.team, k.platform), (&None, &None, false));
@@ -1650,6 +1800,67 @@ mod tests {
             ("/bin/zsh", true, None)
         );
         assert!(!old.other(Some("2026-03-03T08:00:00")));
+        // and the job a process is a run of
+        assert_eq!((&k.job, &old.job), (&None, &None));
+        p.job = Some("501/com.example.backup".into());
+        let k = read_row(&row(&fields_of(&p, None, Some(5)))).unwrap();
+        assert_eq!(k.job.as_deref(), Some("501/com.example.backup"));
+    }
+
+    #[test]
+    fn a_launchd_job_is_its_user_and_label_and_a_single_start_is_none() {
+        // launchd's xpcproxy as the tree has it once it has started
+        let proxy = |path: &str, ppid: i64, platform: bool, command: &str| {
+            let mut p = proc_of(&json!({
+                "audit_token": {"pid": 812, "euid": 0},
+                "ppid": ppid,
+                "executable": {"path": path},
+                "signing_id": "com.apple.xpc.proxy",
+                "is_platform_binary": platform,
+            }))
+            .unwrap();
+            p.command = Some(command.into());
+            read_row(&row(&fields_of(&p, None, Some(5)))).unwrap()
+        };
+        let started = |command: &str| run_of(&proxy(XPCPROXY, 1, true, command), Some(501));
+        // the job's user is the one its program runs as, not xpcproxy's root
+        assert_eq!(
+            started("com.example.backup").as_deref(),
+            Some("501/com.example.backup")
+        );
+        assert_eq!(
+            run_of(&proxy(XPCPROXY, 1, true, "com.example.backup"), Some(0)).as_deref(),
+            Some("0/com.example.backup")
+        );
+        // a service started for an app comes with the app's pid
+        assert_eq!(started("com.apple.Safari.CacheDeleteExtension 83308"), None);
+        // labels of one start: an app's, and a service's instance
+        assert_eq!(
+            started("application.com.apple.mail.1152921500311886815.1152921500311886820"),
+            None
+        );
+        assert_eq!(
+            started("com.apple.mdworker.shared.0B000000-0700-0000-0000-000000000000"),
+            None
+        );
+        assert_eq!(
+            started("com.apple.MTLCompilerService.FD0CD7C7-0D51-4161-9997-9A20DAEFC304"),
+            None
+        );
+        // a label the tree cut short, or with more in it than a label has
+        assert_eq!(started(&format!("com.example.{}…", "a".repeat(68))), None);
+        assert_eq!(started("com.example/../backup"), None);
+        assert_eq!(started(""), None);
+        // not launchd's: run from a shell, another program at another path,
+        // one that is not Apple's, or a user that is not known
+        let named = "com.example.backup";
+        assert_eq!(run_of(&proxy(XPCPROXY, 700, true, named), Some(501)), None);
+        assert_eq!(
+            run_of(&proxy("/tmp/xpcproxy", 1, true, named), Some(501)),
+            None
+        );
+        assert_eq!(run_of(&proxy(XPCPROXY, 1, false, named), Some(501)), None);
+        assert_eq!(run_of(&proxy(XPCPROXY, 1, true, named), None), None);
     }
 
     #[test]
@@ -1667,6 +1878,33 @@ mod tests {
             "http://proxy.example:8080"
         );
         assert_eq!(without_userinfo("proxy.example:8080"), "proxy.example:8080");
+    }
+
+    /// The file a script's hash is looked up by is the one the sensor
+    /// hashed: the argument as it is from the root, else under the working
+    /// directory. A module and a line of code are no file.
+    #[test]
+    fn a_script_s_file_is_its_argument_under_the_working_directory() {
+        let file = |path: &str, args: &[&str]| {
+            script_at(path, args, Some("/Users/a/x")).and_then(|(_, _, file)| file)
+        };
+        assert_eq!(
+            file("/bin/bash", &["bash", "/Users/a/bin/backup.sh", "--all"]).as_deref(),
+            Some("/Users/a/bin/backup.sh")
+        );
+        assert_eq!(
+            file(
+                "/usr/local/bin/node",
+                &["node", "--require", "./pre.cjs", "./scripts/run.mjs"]
+            )
+            .as_deref(),
+            Some("/Users/a/x/scripts/run.mjs")
+        );
+        assert_eq!(
+            file("/usr/bin/python3", &["python3", "-m", "http.server"]),
+            None
+        );
+        assert_eq!(file("/bin/zsh", &["zsh", "-c", "ls"]), None);
     }
 
     #[test]
@@ -1795,6 +2033,23 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_that_holds_a_secret_is_named_without_its_value() {
+        let key = format!("sk-ant-{}", "a1B2".repeat(8));
+        let env = json!([
+            "PATH=/usr/bin:/bin",
+            "SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners",
+            "PAYMENTS_API_KEY=hunter2",
+            format!("CLAUDE={key}"),
+            "EMPTY_TOKEN=",
+            "PAYMENTS_API_KEY=hunter2",
+        ]);
+        assert_eq!(secret_names(Some(&env)), ["CLAUDE", "PAYMENTS_API_KEY"]);
+        assert!(secret_names(None).is_empty());
+        // the kept variables are as they were: none of these steers
+        assert!(environment(Some(&env)).0.is_empty());
+    }
+
+    #[test]
     fn a_postinstall_and_an_injected_library_are_kept_a_proxy_password_is_not() {
         let env = json!([
             "npm_lifecycle_event=postinstall",
@@ -1811,6 +2066,21 @@ mod tests {
         assert_eq!(kept["DYLD_INSERT_LIBRARIES"], "/tmp/libx.dylib");
         assert_eq!(kept["HTTPS_PROXY"], "http://…@proxy.example.com:8080");
         assert!(kept.get("npm_config__authToken").is_none());
+    }
+
+    #[test]
+    fn where_a_package_tool_fetches_from_is_kept_without_its_password() {
+        let env = json!([
+            "PIP_INDEX_URL=https://bob:hunter2@pypi.internal.example/simple",
+            "PIP_TRUSTED_HOST=pypi.internal.example",
+            "npm_config_registry=https://bob:hunter2@npm.internal.example/",
+            "GIT_SSL_NO_VERIFY=1",
+        ]);
+        let (kept, _) = environment(Some(&env));
+        assert_eq!(kept["PIP_INDEX_URL"], "https://…@pypi.internal.example/simple");
+        assert_eq!(kept["PIP_TRUSTED_HOST"], "pypi.internal.example");
+        assert_eq!(kept["npm_config_registry"], "https://…@npm.internal.example/");
+        assert_eq!(kept["GIT_SSL_NO_VERIFY"], "1");
     }
 
     #[test]

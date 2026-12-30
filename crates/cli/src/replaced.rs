@@ -75,25 +75,40 @@ fn is_launchd_job(job: &str) -> bool {
     std::env::var("XPC_SERVICE_NAME").is_ok_and(|name| name == job)
 }
 
-/// Returns once this process's program has been replaced, when launchd
-/// runs it as `job`. Never returns otherwise.
-pub async fn replaced(job: &str) {
-    let started = std::env::current_exe()
-        .ok()
-        .and_then(|path| ProgramFile::at(&path).map(|file| (path, file)));
-    let Some((path, started_from)) = started.filter(|_| is_launchd_job(job)) else {
-        return std::future::pending().await;
-    };
-    let mut looks = Looks {
-        started_from,
-        last: None,
-    };
-    loop {
-        tokio::time::sleep(EVERY).await;
-        if looks.replaced(ProgramFile::at(&path)) {
-            return;
-        }
+/// Ends this process as a signal does once its program has been replaced,
+/// when launchd runs it as `job`. The file it was started from is read
+/// here and not later, when the one at the path may be the new one already.
+pub fn end_when_replaced(job: &str) {
+    if !is_launchd_job(job) {
+        return;
     }
+    let Some((path, started_from)) = std::env::current_exe()
+        .ok()
+        .and_then(|path| ProgramFile::at(&path).map(|file| (path, file)))
+    else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut looks = Looks {
+            started_from,
+            last: None,
+        };
+        loop {
+            tokio::time::sleep(EVERY).await;
+            if looks.replaced(ProgramFile::at(&path)) {
+                break;
+            }
+        }
+        println!(
+            "Tangent.app was replaced: stopping, for launchd to start the watch that is in it now."
+        );
+        // the signal the pipeline hears, and that ends a watch which has
+        // not started one yet
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(libc::getpid(), libc::SIGTERM)
+        };
+    });
 }
 
 #[cfg(test)]

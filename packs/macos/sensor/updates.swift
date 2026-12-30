@@ -57,6 +57,12 @@ private final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriver
         tell(update.displayVersionString)
     }
 
+    /// Nothing newer is to be had, the one found before included: its
+    /// release may have been taken back.
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        tell(nil)
+    }
+
     /// Skipped, it is not to be had as far as the person is concerned.
     func updater(
         _ updater: SPUUpdater,

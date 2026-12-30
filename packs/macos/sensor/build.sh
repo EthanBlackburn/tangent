@@ -63,7 +63,7 @@ fi
 # the list of watched paths, the one plugin macos reads, as edits.swift's rules
 { echo 'let pathRules = #"""'; cat ../paths.txt; echo '"""#'; } > build/paths.swift
 for arch in arm64 x86_64; do
-  swiftc -O -target "$arch-apple-macos14.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift service.swift replaced.swift updater.swift app.swift onboarding.swift howitworks.swift report.swift session.swift flow.swift drill.swift edits.swift build/paths.swift -lEndpointSecurity -lbsm
+  swiftc -O -target "$arch-apple-macos14.0" -o "build/tangent-sensor.$arch" main.swift notify.swift daemon.swift menubar.swift keychain.swift service.swift replaced.swift updater.swift app.swift onboarding.swift howitworks.swift report.swift session.swift flow.swift drill.swift edits.swift hash.swift build/paths.swift -lEndpointSecurity -lbsm
 done
 lipo -create build/tangent-sensor.arm64 build/tangent-sensor.x86_64 -output "$app/Contents/MacOS/tangent-sensor"
 rm build/tangent-sensor.arm64 build/tangent-sensor.x86_64
@@ -92,7 +92,7 @@ sign_frameworks() {
   sign "$frameworks/libTangentUpdates.dylib"
 }
 # A build that is not a release's looks for no updates.
-no_updates() { for key in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do plutil -remove "$key" "$app/Contents/Info.plist"; done; }
+no_updates() { for key in SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do plutil -remove "$key" "$app/Contents/Info.plist"; done; }
 
 if [ -z "$profile" ]; then
   sed -e "s/BUNDLE_ID/dev.tangent.sensor/" -e "s/VERSION/$version/" Info.plist > "$app/Contents/Info.plist"

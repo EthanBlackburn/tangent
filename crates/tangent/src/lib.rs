@@ -56,22 +56,12 @@ pub struct InferenceTotals {
     pub requests: u64,
     /// The seconds the requests took together.
     pub seconds: f64,
-    pub tokens: inference::price::Tokens,
-    /// What the tokens cost, in USD: of the requests whose model has a
-    /// price ([`inference::price`]).
-    pub cost: f64,
-    /// The requests whose model has no price, which `cost` leaves out.
-    pub unpriced: u64,
+    pub tokens: inference::Tokens,
 }
 
 /// A model's request answered in `seconds`, counted for `node` with its
-/// tokens and what they cost, when its model has a price.
-pub(crate) fn inference_took(
-    node: &str,
-    seconds: f64,
-    tokens: &inference::price::Tokens,
-    cost: Option<f64>,
-) {
+/// tokens.
+pub(crate) fn inference_took(node: &str, seconds: f64, tokens: &inference::Tokens) {
     INFERENCE_SECONDS.with_label_values(&[node]).observe(seconds);
     for (kind, n) in [
         ("input", tokens.input),
@@ -80,9 +70,6 @@ pub(crate) fn inference_took(
         ("output", tokens.output),
     ] {
         INFERENCE_TOKENS.with_label_values(&[node, kind]).inc_by(n);
-    }
-    if let Some(cost) = cost {
-        INFERENCE_COST.with_label_values(&[node]).inc_by(cost);
     }
     {
         let mut totals = INFERENCE_TOTALS.lock();
@@ -93,10 +80,6 @@ pub(crate) fn inference_took(
         of.tokens.cache_read += tokens.cache_read;
         of.tokens.cache_write += tokens.cache_write;
         of.tokens.output += tokens.output;
-        match cost {
-            Some(cost) => of.cost += cost,
-            None => of.unpriced += 1,
-        }
     }
     let mut recent = INFERENCE_RECENT.lock();
     let of = recent.entry(node.to_string()).or_default();
@@ -131,14 +114,6 @@ lazy_static::lazy_static! {
         "tangent_inference_tokens_total",
         "Tokens of model requests, by inference node and kind",
         &["node", "kind"]
-    ).unwrap();
-
-    /// What a node's requests cost at its provider's listed prices, for the
-    /// models that have one.
-    pub static ref INFERENCE_COST: prometheus::CounterVec = prometheus::register_counter_vec!(
-        "tangent_inference_cost_usd_total",
-        "Listed cost of model requests in USD, by inference node",
-        &["node"]
     ).unwrap();
 
     pub static ref GUEST_LATENCY: HistogramVec = register_histogram_vec!(

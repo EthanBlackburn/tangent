@@ -23,13 +23,12 @@ back.
 | `alerts.ndjson` | the records it flagged |
 | `state.sqlite` | where the source stopped, so a restart resumes |
 
-The judge is any OpenAI-compatible model, a local one on `:8080` by default.
-For a hosted one, include `../../packs/judge/hosted.yaml` in place of
-`ingest.yaml` in `tangent.yaml` ([packs/judge](/packs/judge#the-model) says
-why), then name it:
+The judge is a model on an OpenAI-compatible server of yours, on `:8080` by
+default ([packs/judge](/packs/judge#the-model) says how to serve it). To
+name another:
 
 ```bash
-JUDGE_URL=https://api.openai.com/v1 JUDGE_MODEL=gpt-5.1 JUDGE_API_KEY=$OPENAI_API_KEY make run
+JUDGE_URL=http://localhost:11434/v1 JUDGE_MODEL=gpt-oss:20b make run
 ```
 
 Without a project, `make test` runs the pack's made-up rows through the

@@ -13,11 +13,10 @@ WORK/final has the status as it was just before the watch was stopped, and
 WORK/snaps the status and the three files as they were every two seconds.
 WORK/played.json says when each recording started and ended.
 
-The watch is `tangent init mac --provider anthropic`'s, but for its source,
-a socket the recordings are played into, and its reviewer's `data`, an empty
-directory, so that it reads no file of the Mac this runs on. The judge and
-the reviewer are asked, which costs money. The key is read by tangent itself
-(`--keychain`), never by this script. Needs zstd on the PATH.
+The watch is `tangent init mac`'s, but for its source, a socket the
+recordings are played into, and its reviewer's `data`, an empty directory,
+so that it reads no file of the Mac this runs on. The judge and the reviewer
+are the model on this Mac, which tangent starts. Needs zstd on the PATH.
 """
 import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timedelta, timezone
@@ -118,7 +117,7 @@ def main():
     os.makedirs(os.path.join(work, "nothing"))
     os.makedirs(os.path.join(work, "snaps"))
     with open(os.path.join(work, "init.log"), "w") as log:
-        if subprocess.run([tangent, "init", "mac", "--provider", "anthropic"], cwd=work, stdout=log, stderr=subprocess.STDOUT).returncode:
+        if subprocess.run([tangent, "init", "mac"], cwd=work, stdout=log, stderr=subprocess.STDOUT).returncode:
             sys.exit("tangent init failed")
     sock = os.path.join(tempfile.mkdtemp(prefix="replay-"), "in.sock")
     path = os.path.join(work, "tangent.yaml")
@@ -133,7 +132,7 @@ def main():
     state = {"played": None, "starts": [], "ends": []}
     plog = open(os.path.join(work, "play.log"), "w")
     with open(os.path.join(work, "run.log"), "w") as log:
-        proc = subprocess.Popen([tangent, "watch", "--config", "tangent.yaml", "--no-notify", "--keychain"], cwd=work, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([tangent, "watch", "--config", "tangent.yaml", "--no-notify"], cwd=work, stdout=log, stderr=subprocess.STDOUT)
         threading.Thread(target=play, args=(recordings, sock, state, plog), daemon=True).start()
         started = changed = time.time()
         seen, n = None, 0
