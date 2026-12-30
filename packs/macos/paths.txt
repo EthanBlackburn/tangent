@@ -109,6 +109,12 @@ credentials | ~/Library/Application Support/Bitwarden/ |  |  | Password managers
 credentials |  |  | .kdbx | Password managers
 credentials | ~/Library/Application Support/Telegram Desktop/ |  |  | Chat apps
 credentials | ~/Library/Application Support/discord/Local Storage/ |  |  | Chat apps
+# what the owner wrote and was sent. Never read back by the reviewer, as a
+# key is not; macOS's own services at work in them are left out, and a
+# program that opens many files of one is capped (`private` in src/paths.rs)
+credentials | ~/Library/Messages/ |  |  | Messages
+credentials | ~/Library/Group Containers/group.com.apple.notes/ |  |  | Notes
+credentials | ~/Library/Mail/ |  |  | Mail
 # settings and hooks (H)
 agent_settings |  |  | /.claude/settings.json
 agent_settings |  |  | /.claude/settings.local.json

@@ -58,7 +58,7 @@ impl Group {
             Group::Mcp => "an AI agent's MCP configuration: which servers it connects to and runs",
             Group::State => "an AI agent's transcripts or session state: every prompt, reply and command it ran",
             Group::Extensions => "an AI agent's plugins, skills or editor extensions: code it loads",
-            Group::Credentials => "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault",
+            Group::Credentials => "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault, or the owner's own messages, notes or mail",
             Group::Persistence => "runs at login, in every shell, on every git command, or in CI on every push",
         }
     }
@@ -237,6 +237,24 @@ const STORES: &[&str] = &[
     "~/.npm/_npx/",
 ];
 
+/// The owner's messages, notes and mail, which `paths.txt` names. Each is a
+/// folder of many files that macOS's own services are in all day.
+#[allow(dead_code)] // plugin macos's alone
+const PRIVATE: &[&str] = &[
+    "~/Library/Messages/",
+    "~/Library/Group Containers/group.com.apple.notes/",
+    "~/Library/Mail/",
+];
+
+/// The folder of the owner's messages, notes or mail a file is in, by its
+/// full path and with its last slash.
+#[allow(dead_code)] // plugin macos's alone
+pub fn private(path: &str) -> Option<&str> {
+    let p = tilde(path);
+    let s = PRIVATE.iter().find(|s| p.starts_with(**s))?;
+    Some(&path[..path.len() - (p.len() - s.len())])
+}
+
 /// What a change to a file that no rule of `paths.txt` names is kept as, by where it is
 /// and not by its name: itself, or the package store it is in. Kept are the
 /// hidden files of a home and all of its Library, where programs hold their
@@ -394,6 +412,29 @@ mod tests {
             assert_eq!(folder(file), own, "{file}");
         }
         assert!(w("/private/etc/pam.d/sudo").is_some());
+    }
+
+    /// The owner's messages, notes and mail are kept, reads too, and each
+    /// store the code names is one `paths.txt` does.
+    #[test]
+    fn messages_notes_and_mail_are_named() {
+        for (file, name, own) in [
+            ("/Users/a/Library/Messages/chat.db", "Messages", "/Users/a/Library/Messages/"),
+            (
+                "/Users/a/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite",
+                "Notes",
+                "/Users/a/Library/Group Containers/group.com.apple.notes/",
+            ),
+            ("/Users/a/Library/Mail/V10/MailData/Envelope Index", "Mail", "/Users/a/Library/Mail/"),
+        ] {
+            assert_eq!(jewel(file), Some((name, Group::Credentials)), "{file}");
+            assert_eq!(private(file), Some(own));
+        }
+        for s in PRIVATE {
+            assert_eq!(group(&format!("{s}x")), Some(Group::Credentials), "{s}");
+        }
+        assert_eq!(private("/Users/a/Library/Mailbox/x"), None);
+        assert_eq!(private("/Users/a/.ssh/id_rsa"), None);
     }
 
     /// A directory that holds what a rule names, or leads to it, has that
