@@ -41,11 +41,15 @@ terminal that starts it, Full Disk Access.
 
 ```bash
 sudo build/Tangent.app/Contents/MacOS/tangent-sensor freezes >> freezes.ndjson
+sudo build/Tangent.app/Contents/MacOS/tangent-sensor freezes --hold 5 >> freezes.ndjson
 build/Tangent.app/Contents/MacOS/tangent-sensor freezes --replay es.ndjson net.ndjson
 ```
 
-A trial, apart from the capture: it freezes nothing, and writes a line for
-each program a rule would have stopped (`freezes.swift` has the rule). Code
+A trial, apart from the capture: it writes a line for each program a rule
+would have stopped (`freezes.swift` has the rule), and freezes nothing. With
+`--hold 5` it does freeze each, for five seconds, and then always lets it go
+on, also when it is itself stopped or killed: what breaks is what freezing
+would cost. `"held": false` is one that ended before it could be held. Code
 that arrived since it started, and that neither Apple nor a known developer
 signed, is stopped when it opens a secret or sets itself to run at login, and,
 when it came from outside this Mac, when it connects to a host it has not been

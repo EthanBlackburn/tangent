@@ -1,13 +1,15 @@
 // freezes.swift: what the sensor would freeze, said and not done.
 //
 //   sudo tangent-sensor freezes                          this Mac, as it goes
+//   sudo tangent-sensor freezes --hold 5                 and freezes each for 5 s
 //   tangent-sensor freezes --replay es.ndjson net.ndjson  a recording
 //
 // A program can be stopped before it uses a secret it has opened, or sends
 // anything on a connection it has just made. Which programs to stop is the
-// question, and this is a rule for it that stops nothing: it writes a line
-// for each program it would have stopped, so that how often that is can be
-// counted on a Mac in use.
+// question, and this is a rule for it: it writes a line for each program it
+// would have stopped, so that how often that is can be counted on a Mac in
+// use. With `--hold` it does stop each, for as long as deciding about it might
+// take, and then always lets it go on: whether work goes on too is the test.
 //
 // The rule is about where code came from. Code that was here before this
 // started is familiar, and so is what Apple or a known developer signed.
@@ -290,6 +292,88 @@ final class FreezeRule {
     }
 }
 
+// MARK: holding
+
+// The kernel's own suspend of a process, which is not a signal: the shell that
+// started it is not told, so a command in a terminal is not put aside as a
+// stopped job, and nobody's SIGCONT wakes it.
+@_silgen_name("pid_suspend") private func pid_suspend(_ pid: Int32) -> Int32
+@_silgen_name("pid_resume") private func pid_resume(_ pid: Int32) -> Int32
+
+/// Holds programs for a while, and lets every one go again: after its time,
+/// when this ends, and, from a process of its own, when this is killed.
+private final class Holds {
+    let seconds: Int
+    private var held = Set<Int32>()
+    private let lock = NSLock()
+    private let spare: Int32
+
+    /// Starts `freezes --release SECONDS` in a session of its own. It is told
+    /// of each program before it is held, down a pipe that closes when this
+    /// process is gone, however it went.
+    init(seconds: Int) {
+        self.seconds = seconds
+        var ends: [Int32] = [0, 0]
+        guard pipe(&ends) == 0 else { fail("no pipe") }
+        _ = fcntl(ends[1], F_SETFD, FD_CLOEXEC)
+        var attributes: posix_spawnattr_t?, actions: posix_spawn_file_actions_t?
+        posix_spawnattr_init(&attributes)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawn_file_actions_init(&actions)
+        posix_spawn_file_actions_adddup2(&actions, ends[0], 0)
+        let words = ["tangent-sensor", "freezes", "--release", "\(seconds + 1)"]
+        var argv: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
+        var child: pid_t = 0
+        guard let me = Bundle.main.executablePath, posix_spawn(&child, me, &actions, &attributes, &argv, environ) == 0 else {
+            fail("nothing to let programs go again if this is killed: holding none")
+        }
+        close(ends[0])
+        spare = ends[1]
+    }
+
+    /// Whether it is held now. One that has already ended is not.
+    func hold(_ pid: Int32) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard pid > 1, pid != getpid(), !held.contains(pid) else { return false }
+        var told = pid
+        guard Darwin.write(spare, &told, 4) == 4, pid_suspend(pid) == 0 else { return false }
+        held.insert(pid)
+        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(seconds)) { [self] in release(pid) }
+        return true
+    }
+
+    private func release(_ pid: Int32) {
+        lock.lock(); defer { lock.unlock() }
+        if held.remove(pid) != nil { _ = pid_resume(pid) }
+    }
+
+    func releaseAll() {
+        lock.lock(); defer { lock.unlock() }
+        for pid in held { _ = pid_resume(pid) }
+        held.removeAll()
+    }
+
+    /// The other process. Resuming one that is not held does nothing.
+    static func spareProcess(after seconds: Int) -> Never {
+        for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig, SIG_IGN) }
+        let lock = NSLock()
+        var told: [Int32: Int] = [:]
+        while true {
+            var pid: Int32 = 0
+            guard read(0, &pid, 4) == 4 else { break }
+            lock.lock(); told[pid, default: 0] += 1; lock.unlock()
+            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(seconds)) { [pid] in
+                lock.lock(); defer { lock.unlock() }
+                told[pid, default: 1] -= 1
+                if told[pid] == 0 { told[pid] = nil; _ = pid_resume(pid) }
+            }
+        }
+        lock.lock()
+        for pid in told.keys { _ = pid_resume(pid) }
+        Darwin.exit(0)
+    }
+}
+
 // MARK: this Mac
 
 /// Connections as they start, from tcpdump: who made each, and the name DNS
@@ -492,18 +576,27 @@ private func replay(_ rule: FreezeRule, es: String, net: String) {
 // MARK: the command
 
 func runFreezes() -> Never {
+    var args = Array(CommandLine.arguments.dropFirst(2))
+    if args.first == "--release", args.count == 2, let after = Int(args[1]) { Holds.spareProcess(after: after) }
+    var holds: Holds?
+    if args.first == "--hold" {
+        guard args.count == 2, let seconds = Int(args[1]), (1...60).contains(seconds) else { fail("--hold takes 1 to 60 seconds") }
+        holds = Holds(seconds: seconds)
+        args = []
+    }
     let rule = FreezeRule { line in
+        var line = line
+        if let holds, line["freeze"] as? Bool == true, let pid = line["pid"] as? Int { line["held"] = holds.hold(Int32(pid)) }
         guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes, .sortedKeys]) else { return }
         data.append(0x0A)
         write(line: data)
     }
-    let args = Array(CommandLine.arguments.dropFirst(2))
     if args.first == "--replay" {
         guard args.count == 3 else { fail("freezes --replay es.ndjson net.ndjson") }
         replay(rule, es: args[1], net: args[2])
         exit(0)
     }
-    guard args.isEmpty else { fail("freezes, or freezes --replay es.ndjson net.ndjson") }
+    guard args.isEmpty else { fail("freezes, freezes --hold SECONDS, or freezes --replay es.ndjson net.ndjson") }
     signal(SIGPIPE, SIG_IGN)
     let tracker = DropTracker()
     var client: OpaquePointer?
@@ -522,6 +615,14 @@ func runFreezes() -> Never {
     ]
     guard es_subscribe(client, events, UInt32(events.count)) == ES_RETURN_SUCCESS else { fail("es_subscribe refused") }
     watchConnections(rule)
-    warn("writing what would be frozen, and freezing nothing")
+    var stops: [DispatchSourceSignal] = []
+    for sig in [SIGTERM, SIGINT, SIGHUP] {
+        signal(sig, SIG_IGN)
+        let stop = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        stop.setEventHandler { holds?.releaseAll(); exit(0) }
+        stop.resume()
+        stops.append(stop)
+    }
+    warn(holds.map { "holding each program the rule finds for \($0.seconds) s, then letting it go" } ?? "writing what would be frozen, and freezing nothing")
     dispatchMain()
 }
