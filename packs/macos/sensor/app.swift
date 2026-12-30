@@ -1586,6 +1586,35 @@ private struct ModelsSidebarSummary: View {
 
 // MARK: Action Banners (only rendered when permission or key needs attention)
 
+/// The button of a banner that offers something, where the others ask for
+/// something to be mended: the app's own primary button, with a sign of
+/// what it does.
+private struct BannerButton: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .foregroundColor(Theme.primaryBtnFg)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6.5)
+            .background(Theme.primaryBtnBg.opacity(over ? 0.85 : 1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .clickable()
+        .onHover { over = $0 }
+    }
+}
+
 private struct ActionBannerStrip: View {
     @ObservedObject var store: TangentStore
 
@@ -1621,7 +1650,8 @@ private struct ActionBannerStrip: View {
                     tint: Theme.emerald,
                     title: "Tangent \(version) is available",
                     detail: "This is Tangent \(Updater.running).",
-                    buttonTitle: "Update…"
+                    buttonTitle: "Update…",
+                    buttonIcon: "arrow.down.to.line"
                 ) {
                     store.onCheckForUpdates?()
                 }
@@ -1647,6 +1677,7 @@ private struct ActionBannerStrip: View {
         title: String,
         detail: String,
         buttonTitle: String,
+        buttonIcon: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         VStack(spacing: 0) {
@@ -1664,11 +1695,15 @@ private struct ActionBannerStrip: View {
                         .lineLimit(2)
                 }
                 Spacer()
-                Button(buttonTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .clickable()
-                    .tint(tint)
-                    .controlSize(.small)
+                if let buttonIcon {
+                    BannerButton(title: buttonTitle, icon: buttonIcon, action: action)
+                } else {
+                    Button(buttonTitle, action: action)
+                        .buttonStyle(.borderedProminent)
+                        .clickable()
+                        .tint(tint)
+                        .controlSize(.small)
+                }
             }
             .padding(.horizontal, 28)
             .padding(.top, 20)
