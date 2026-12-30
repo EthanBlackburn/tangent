@@ -56,6 +56,8 @@ Download [Tangent.dmg](https://github.com/EthanBlackburn/tangent/releases/latest
 
 Tangent needs macOS 14 or later, on an Apple Silicon Mac (M1 or later) with 16 GB of memory.
 
+Tangent updates itself. Once a day it looks for a newer release, and when there is one the window and the menu say so, with a button that installs it. Nothing is installed until you press it.
+
 ### 2. Open Tangent
 
 Open Tangent from Applications. The first time, its window walks you through three things, a page at a time:
@@ -168,7 +170,7 @@ We recreated eleven real-world developer attacks inside a Mac VM with Tangent wa
 
 ## Privacy & cost
 
-**Nothing leaves your Mac.** The model runs on it, and raw logs stay on it unless you route them somewhere yourself. There is no Tangent server. The only traffic is downloads: Tangent's sensor, the local model, and public address lists (countries, networks, cloud providers' ranges).
+**Nothing leaves your Mac.** The model runs on it, and raw logs stay on it unless you route them somewhere yourself. There is no Tangent server. The only traffic is downloads: Tangent's sensor, the local model, public address lists (countries, networks, cloud providers' ranges), and Tangent's own updates. The daily look for an update fetches one file from this repository's releases on GitHub, and sends nothing about your Mac with it but which Tangent is asking.
 
 **What Tangent itself holds.** Tangent is a sensitive piece of software in its own right. It runs a root sensor and stores a local log of what ran on your Mac. Treat the machine it runs on accordingly.
 

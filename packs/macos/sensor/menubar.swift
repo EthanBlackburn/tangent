@@ -427,6 +427,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         store.onUninstall = { [weak self] in
             self?.confirmUninstall()
         }
+        store.onCheckForUpdates = {
+            Updater.shared.checkNow()
+        }
         store.onReloadRequested = { [weak self] in
             self?.reload()
             self?.refreshModel()
@@ -501,6 +504,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             let shown = self.store.install?.state == .fetching || self.store.onboarding != nil
             if shown || self.installTicks % 5 == 0 { self.refreshInstall() }
         }
+
+        // A release looks for the one after it, and says so here.
+        Updater.shared.onFound = { [weak self] version in
+            self?.store.updatesOn = Updater.shared.isOn
+            self?.store.updateFound = version
+        }
+        Updater.shared.start()
 
         // Only launchd's: one opened by hand would end and not come back.
         if isLaunchdJob(menuBarJob) {
@@ -885,6 +895,13 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         copyDiag.target = self
         menu.addItem(copyDiag)
 
+        if Updater.shared.isOn {
+            let title = Updater.shared.found.map { "Update to Tangent \($0)…" } ?? "Check for Updates…"
+            let update = NSMenuItem(title: title, action: #selector(checkForUpdates), keyEquivalent: "")
+            update.target = self
+            menu.addItem(update)
+        }
+
         // 7. Quit
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Tangent", action: #selector(quitTangent), keyEquivalent: "q")
@@ -1097,6 +1114,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private func launchSimulation(_ name: String) {
         openMainWindow()
         store.drill.begin(name)
+    }
+
+    @objc private func checkForUpdates() {
+        Updater.shared.checkNow()
     }
 
     @objc private func openWatchLog() {

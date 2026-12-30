@@ -14,6 +14,7 @@ cask "tangent" do
   desc "Flags break-ins by having a language model read what programs run and open"
   homepage "https://github.com/EthanBlackburn/tangent"
 
+  auto_updates true
   depends_on macos: :sonoma
 
   app "Tangent.app"
