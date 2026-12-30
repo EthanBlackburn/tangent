@@ -969,6 +969,69 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
     (program_of(r), above)
 }
 
+/// A chain of parents two programs share is said once. Each program keeps
+/// the one program above it, and where what is above that is also above
+/// another program of the summary, `{"chain": "A"}` stands for it: the
+/// summary's `chains` has `A`, the programs in order, nearest first, to
+/// where the chain ends. A build's thirty compilers are under the same
+/// shell, terminal and launchd, and said that thirty times over.
+///
+/// It is the longest run to the chain's end that another program has too,
+/// of two programs or more: one alone is shorter than its name. Nothing is
+/// left out: a chain reads as it did with the named one put back.
+pub fn chains(programs: &mut [Value]) -> Option<Value> {
+    let above = |p: &Value| -> Vec<String> {
+        let all = p["parents"].as_array().map(Vec::as_slice).unwrap_or_default();
+        match all.iter().map(Value::as_str).collect::<Option<Vec<_>>>() {
+            Some(all) => all.into_iter().skip(1).map(str::to_string).collect(),
+            None => Vec::new(),
+        }
+    };
+    // each run to a chain's end, with how many programs have it
+    let mut had: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    for p in programs.iter() {
+        let above = above(p);
+        for from in 0..above.len().saturating_sub(1) {
+            *had.entry(above[from..].to_vec()).or_default() += 1;
+        }
+    }
+    let mut named: Vec<Vec<String>> = Vec::new();
+    for p in programs.iter_mut() {
+        let above = above(p);
+        let Some(from) = (0..above.len().saturating_sub(1)).find(|&from| had[&above[from..]] > 1)
+        else {
+            continue;
+        };
+        let shared = &above[from..];
+        let i = named.iter().position(|n| n == shared).unwrap_or_else(|| {
+            named.push(shared.to_vec());
+            named.len() - 1
+        });
+        if let Some(parents) = p["parents"].as_array_mut() {
+            parents.truncate(1 + from);
+            parents.push(json!({"chain": chain_name(i)}));
+        }
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let all: Map<String, Value> = named
+        .into_iter()
+        .enumerate()
+        .map(|(i, chain)| (chain_name(i), json!(chain)))
+        .collect();
+    Some(Value::Object(all))
+}
+
+/// `A` to `Z`, then `A2` to `Z2`, and on.
+fn chain_name(i: usize) -> String {
+    let letter = (b'A' + (i % 26) as u8) as char;
+    match i / 26 {
+        0 => letter.to_string(),
+        round => format!("{letter}{}", round + 1),
+    }
+}
+
 /// A program's command lines as the summary shows them, the most run first:
 /// each with how often, when more than once, and with the data and the
 /// padding in it said for what they are ([`shown`]).
@@ -1198,6 +1261,8 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             Value::Object(m)
         })
         .collect();
+    let mut shown = shown;
+    let chains = chains(&mut shown);
     let last = &records[records.len() - 1];
     let mut rec = json!({
         "source": "macos_session",
@@ -1235,6 +1300,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);
+    }
+    if let Some(chains) = chains {
+        rec["chains"] = chains;
     }
     rec
 }
