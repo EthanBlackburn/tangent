@@ -427,6 +427,7 @@ case "daemon": runDaemon()
 case "menubar": runMenuBar()
 case "key": runKeyCommand()
 case "service": runService()
+case "freezes": runFreezes()
 default: break
 }
 if openedByMacOS() { opened() }
