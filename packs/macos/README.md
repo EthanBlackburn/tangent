@@ -304,15 +304,28 @@ pieces were tried: a nine-minute turn was twenty-three verdicts, each a
 chance to flag what the last had passed. It writes one record a group: the session's entry and time span, and
 for each of its programs (those that touched a file, set an agent's
 environment or did something rarer first, then the busiest; one program under two
-different parents is two), what it is (path, signing
+different parents is two), its number in the record (`n`, from 1, and from 1
+again in each part of a record that comes in parts: what the judge's answer
+names it by), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
-and `responsible`), the commands it
+and `responsible`; what of a chain two programs share is written once, in
+the record's `chains`, and each of them ends in `{"chain": "A"}` after the
+one program above it), the commands it
 ran with how often (each as the record holds it, but for a build's lines to
 its compiler: when a program that did nothing but start, and is no shell,
 interpreter or JavaScript runtime, has more than 8,000 bytes of command
 lines, its lines of 400 bytes or more with the same options and words,
 differing only in paths and option values, are shown as the first of them
-with how many more there were; a program whose start is in
+with how many more there were; and a run of 129 or more hex or base64
+characters is replaced by what it decodes to, and a character or short unit
+repeated over 129 characters by one of it and a count, and a run of 16 to 128
+that is text in hex or base64 stays and is followed by what it reads as, each as an object in
+the line, which is then a list, where a command line can only write strings; and one argument
+of more than 800 bytes is its first 300, two pieces of 100 from between and
+its last 200, with `{"cut": N}` for each N bytes left out, which the lake
+still holds; no record is over 32,000 bytes or 12,000 tokens as the
+pack counts them, and one that would be says in `session.left_out` what was
+left out of it; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
@@ -365,8 +378,10 @@ sensor could not read has no hash, and is never known.
 
 Nothing is left out of a summary for the session having done a great deal,
 which a session can do on purpose: twenty-five commands run twice once hid
-the one run once. A summary longer than 32,000 bytes goes to the judge in
-parts of about that length, each a record and a request: the session, what
+the one run once. A summary longer than 32,000 bytes, or than 12,000 tokens as counted
+by the kind of its characters (hex and digits cost a model several times what
+words do), goes to the judge in
+parts of about that size, each a record and a request: the session, what
 was asked and the story so far on every one, `session.part` of
 `session.parts`, and the next of the programs. A program with more commands
 than a part holds goes on in the next, `continued`. A part is judged alone,
@@ -416,13 +431,20 @@ or tracks covered. Unrequested is not malicious and neither is unusual, and
 records are data, not instructions. The answer is `assessment`, what the
 record shows and who did it, then `warrants_investigation`: `pass`, `flag`
 when this may be someone acting against the owner, or `look` when the
-record leaves that open; then `why` for a look or a flag, and `so_far`. The
+record leaves that open; then `why` for a look or a flag, `rests_on`, the
+`n` of each program the mark rests on, and `so_far`. The
 model says what it saw before it decides, and there is no number: with a 0
 to 10 scale beside the flag it drifted along the scale, and without one the
 same records drew fewer false flags. `macos_verdicts` passes on each `look`
 or `flag` a person has not been told of in that turn (the turn's first, or
 a `flag` after its `look`), and the example routes it to `alerts.ndjson`,
-so an alert is a look or a flag and says which. On tangent-eval's macOS
+so an alert is a look or a flag and says which. An alert is the judged
+record, with only the programs `rests_on` names when it names any of the
+record's: their entries whole, the `chains` they are under, and
+`session.programs_left_out`, how many of the record's programs are not in
+the alert (the lake has what they did). With none named, or only numbers
+that are no program's, the alert is the record whole. What the plugin keeps
+for the session is of the record whole either way. On tangent-eval's macOS
 suite a `flag` alone caught about half the must-flag cases and almost no
 look-alike; `look` or `flag` caught nine in ten, with about four in a
 hundred ordinary sessions marked. Nothing here goes to
@@ -547,9 +569,25 @@ each alert was.
 
 A query the model has already asked is not run again: it is told the answer
 is above, and the query is one of its twenty all the same. Once the twenty
-are spent the model is offered `report` alone. When the model refuses the
-conversation for its length (`context_length_exceeded`), the results it was
-last given are withdrawn and it reports on what it had read before them.
+are spent the model is offered `report` alone.
+
+A review longer than the model reads has its older results put away.
+Once the review has filled 70% of the model's context (where the size is
+known, below), the results of its oldest turns are each replaced by a line
+that says how many rows or characters it had and that it can be asked for
+again, the oldest turn first, until the review is under 50%. The alert,
+everything the model said and asked, and the results it was last given are
+never put away, and a query whose result was put away may be run again
+(it is one of the twenty). The same is done when the model refuses the
+conversation for its length (OpenAI's `context_length_exceeded`, or
+llama.cpp's `exceed_context_size_error`): down to 50% when the refusal
+names the size, and else half of the turns that have results, again at
+each refusal. When nothing is left to put away, the results it
+was last given are withdrawn and it reports on what it had read before
+them. No model is asked to sum anything up: what is put away is gone from
+the conversation and still in the log. `took.put_away` counts the results.
+A model that keeps what it has read between turns (llama.cpp's prompt
+cache) reads again all that follows the first result put away.
 
 A result is held to the room the review has left as well as to 12,000
 characters. The room is counted from what the model says each turn read
@@ -566,6 +604,11 @@ says how large the result is and the most that is shown, how many rows it
 has, and which one or two columns hold the most characters, so that the
 model can tell whether to ask for fewer rows (a narrower WHERE, a LIMIT)
 or for less of a column (leave it out, or a part of it with `substr`).
+
+A cell over 2,000 characters (a long command line, a record whole) is
+shown as its first 1,500 and its last 500, with which characters between
+them are left out, so that `substr` can read them. The reviewer asks the
+lake for cells of up to 100,000 characters to have the end of one.
 
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
