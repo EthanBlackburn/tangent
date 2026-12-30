@@ -21,7 +21,7 @@ mod secrets;
 
 use exports::tangent::logs::mapper::{Guest, Meta, Pred, Selector};
 use normkit::{Norm, Stamp};
-use paths::{folder, group, home, place, scratch, Group, SERVICES};
+use paths::{folder, group, home, place, private, scratch, Group, SERVICES};
 use serde_json::{json, Map, Value};
 use tangent::logs::enrichment::lookup;
 use tangent::logs::log::{Logview, Scalar};
@@ -935,15 +935,31 @@ fn script_at(
 /// Library all day: Apple's signature, the sealed volume and launchd above
 /// it say so, and none is a name a program chooses.
 fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<String> {
-    // what is in /Library/Apple is XProtect's, which scans every Library
-    if actor.platform
-        && (actor.ppid <= 1 || actor.path.starts_with("/Library/Apple/"))
-        && SERVICES.iter().any(|dir| actor.path.starts_with(dir))
-        && interpreter(&actor.path).is_none()
-    {
+    if service(actor) {
         return None;
     }
     let file = place(file)?;
+    let own = folder(&file).filter(|own| *own != file);
+    once(actor, &file, own, did, time)
+}
+
+/// One of macOS's own services at its work: Apple's signature, the sealed
+/// volume and launchd above it.
+fn service(actor: &Proc) -> bool {
+    // what is in /Library/Apple is XProtect's, which scans every Library
+    actor.platform
+        && (actor.ppid <= 1 || actor.path.starts_with("/Library/Apple/"))
+        && SERVICES.iter().any(|dir| actor.path.starts_with(dir))
+        && interpreter(&actor.path).is_none()
+}
+
+/// The Finder copies what a script tells it to, which is how a stealer takes
+/// the notes without opening them itself. So it is no service there.
+const FINDER: &str = "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder";
+
+/// `file` the first time a process does this to it in a window, and past
+/// [`NAMED`] files of the folder `own`, the folder once.
+fn once(actor: &Proc, file: &str, own: Option<&str>, did: &str, time: Option<&str>) -> Option<String> {
     let start = actor.start.as_deref().unwrap_or("");
     let window = time.and_then(window).unwrap_or_default();
     let of = format!("{}:{start}:{window}:{did}", actor.pid);
@@ -955,8 +971,8 @@ fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<S
         }
         new
     };
-    let Some(own) = folder(&file).filter(|own| *own != file) else {
-        return first(&file).then_some(file);
+    let Some(own) = own else {
+        return first(file).then(|| file.to_string());
     };
     // past [`NAMED`] files of one folder, the folder: a tool unpacking a
     // package, or a search, whatever its folder is called
@@ -968,15 +984,16 @@ fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<S
     if named >= NAMED {
         return first(own).then(|| own.to_string());
     }
-    if !first(&file) {
+    if !first(file) {
         return None;
     }
     let _ = state::set(&count, &Scalar::Int(named + 1), Some(UNLISTED_TTL_MS));
-    Some(file)
+    Some(file.to_string())
 }
 
-/// How many files of one folder that no list names are kept by name, for a
-/// process and a window. A listed file is kept however many came before it.
+/// How many files of one folder that no list names, or of the owner's
+/// messages, notes or mail, are kept by name, for a process and a window. Any
+/// other listed file is kept however many came before it.
 const NAMED: i64 = 12;
 
 const UNLISTED: &str = "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is";
@@ -1705,6 +1722,23 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         }
     }
 
+    // macOS's own services are in the owner's messages, notes and mail all
+    // day, and a backup opens every file of them
+    if let Some((file, _)) = touched.as_mut() {
+        if let Some(own) = private(file).map(str::to_string) {
+            if service(&actor) && actor.path != FINDER {
+                return None;
+            }
+            if kind != "rename" {
+                let did = match out.get("access").and_then(Value::as_str) {
+                    Some("read") => "read",
+                    _ if kind == "unlink" => "unlink",
+                    _ => "write",
+                };
+                *file = once(&actor, file, Some(&own), did, time)?;
+            }
+        }
+    }
     if let Some((file, g)) = touched {
         match g {
             Some(g) => n.fact(g.key(), g.note()),
