@@ -447,6 +447,9 @@ pub fn idle_service(records: &[Value]) -> bool {
 /// `_facts` keys that are not a file's group.
 pub const NOT_GROUPS: &[&str] = &["rename_over", "scratch_program", "unsigned", "steering_env"];
 
+/// The `_facts` key of a file kept for where it is and in no group.
+const UNLISTED: &str = "/_facts/unlisted";
+
 pub fn s<'a>(v: &'a Value, ptr: &str) -> Option<&'a str> {
     v.pointer(ptr).and_then(Value::as_str)
 }
@@ -862,6 +865,10 @@ pub struct Program {
     earlier: Option<String>,
     /// (group, path) -> its changes in order
     files: BTreeMap<(String, String), Vec<&'static str>>,
+    /// path -> its changes in order, of the files no list names, kept for
+    /// where they are: apart from `files`, so that however many there are
+    /// none of those is folded or cut for them
+    home_files: BTreeMap<String, Vec<&'static str>>,
     /// path -> the lines its writes added and removed, and how many more
     /// there were than are kept
     edits: BTreeMap<String, Edit>,
@@ -1035,6 +1042,16 @@ pub fn collapse(paths: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Files by what was done to them, each list collapsed ([`collapse`]).
+fn by_change<'a>(files: impl Iterator<Item = (&'a String, &'a Vec<&'static str>)>) -> Value {
+    let mut by: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (path, seq) in files {
+        by.entry(change(seq)).or_default().insert(path.clone());
+    }
+    let lists = by.into_iter().map(|(c, ps)| (c.to_string(), json!(collapse(&ps))));
+    Value::Object(lists.collect())
+}
+
 pub fn note(p: &mut Program, r: &Value) {
     p.events += 1;
     let event = s(r, "/event").unwrap_or("");
@@ -1162,6 +1179,13 @@ pub fn note(p: &mut Program, r: &Value) {
         Some(from) if event == "rename" => format!("{} (from {})", tilde(path), tilde(from)),
         _ => tilde(path),
     };
+    if r.pointer(UNLISTED) == Some(&json!(true)) {
+        p.home_files.entry(shown).or_default().push(ch);
+        // not among `events`, which orders the programs: the rest of the
+        // summary is what it would be without these
+        p.events -= 1;
+        return;
+    }
     for g in groups {
         p.files.entry((g, shown.clone())).or_default().push(ch);
     }
@@ -1529,15 +1553,11 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             // by what was done to them, not by the group that chose them: a
             // file's group is a judgment, and a model reads it as one
             if !p.files.is_empty() {
-                let mut by: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-                for ((_, path), seq) in &p.files {
-                    by.entry(change(seq)).or_default().insert(path.clone());
-                }
-                let files: Map<String, Value> = by
-                    .into_iter()
-                    .map(|(c, ps)| (c.to_string(), json!(collapse(&ps))))
-                    .collect();
-                m.insert("files".into(), Value::Object(files));
+                let files = p.files.iter().map(|((_, path), seq)| (path, seq));
+                m.insert("files".into(), by_change(files));
+            }
+            if !p.home_files.is_empty() {
+                m.insert("home_files".into(), by_change(p.home_files.iter()));
             }
             if !p.edits.is_empty() {
                 let edits: Map<String, Value> = p

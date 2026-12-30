@@ -21,7 +21,7 @@ mod secrets;
 
 use exports::tangent::logs::mapper::{Guest, Meta, Pred, Selector};
 use normkit::{Norm, Stamp};
-use paths::{group, home, scratch, Group};
+use paths::{folder, group, home, place, scratch, Group, SERVICES};
 use serde_json::{json, Map, Value};
 use tangent::logs::enrichment::lookup;
 use tangent::logs::log::{Logview, Scalar};
@@ -928,6 +928,62 @@ fn script_at(
     None
 }
 
+/// A changed file no list names, as it is kept by where it is ([`place`]): once for
+/// a process, a file and what was done to it in the window the event falls
+/// in, so a database written all day is one record a window. Not for one of
+/// macOS's own services that launchd started, which are at work in every
+/// Library all day: Apple's signature, the sealed volume and launchd above
+/// it say so, and none is a name a program chooses.
+fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<String> {
+    // what is in /Library/Apple is XProtect's, which scans every Library
+    if actor.platform
+        && (actor.ppid <= 1 || actor.path.starts_with("/Library/Apple/"))
+        && SERVICES.iter().any(|dir| actor.path.starts_with(dir))
+        && interpreter(&actor.path).is_none()
+    {
+        return None;
+    }
+    let file = place(file)?;
+    let start = actor.start.as_deref().unwrap_or("");
+    let window = time.and_then(window).unwrap_or_default();
+    let of = format!("{}:{start}:{window}:{did}", actor.pid);
+    let first = |file: &str| {
+        let key = format!("u:{of}:{file}");
+        let new = !matches!(state::get(&key), Ok(Some(_)));
+        if new {
+            let _ = state::set(&key, &Scalar::Str(String::new()), Some(UNLISTED_TTL_MS));
+        }
+        new
+    };
+    let Some(own) = folder(&file).filter(|own| *own != file) else {
+        return first(&file).then_some(file);
+    };
+    // past [`NAMED`] files of one folder, the folder: a tool unpacking a
+    // package, or a search, whatever its folder is called
+    let count = format!("c:{of}:{own}");
+    let named = match state::get(&count) {
+        Ok(Some(Scalar::Int(n))) => n,
+        _ => 0,
+    };
+    if named >= NAMED {
+        return first(own).then(|| own.to_string());
+    }
+    if !first(&file) {
+        return None;
+    }
+    let _ = state::set(&count, &Scalar::Int(named + 1), Some(UNLISTED_TTL_MS));
+    Some(file)
+}
+
+/// How many files of one folder that no list names are kept by name, for a
+/// process and a window. A listed file is kept however many came before it.
+const NAMED: i64 = 12;
+
+const UNLISTED: &str = "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is";
+
+/// Longer than a window, by which a file kept once is known.
+const UNLISTED_TTL_MS: u64 = 600_000;
+
 /// The path a `create` or `rename` wrote to: an existing file, or a new name
 /// in a directory.
 fn destination(body: &Value) -> Option<String> {
@@ -1510,6 +1566,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
 
     // what the event touched, and whether that is worth a model's time
     let mut touched: Option<(String, Option<Group>)> = None;
+    let time = rec.get("time").and_then(Value::as_str);
     match kind.as_str() {
         "exec" => {
             let mut x = Map::new();
@@ -1557,21 +1614,25 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         "open" => {
             let file = str_at(body, "/file/path")?.to_string();
             let write = int_at(body, "/fflag").unwrap_or(0) & FWRITE != 0;
-            let g = group(&file)?;
-            if !write && !g.read_matters() {
-                return None;
-            }
-            out.insert("access".into(), json!(if write { "write" } else { "read" }));
-            touched = Some((file, Some(g)));
+            let did = if write { "write" } else { "read" };
+            touched = Some(match group(&file) {
+                Some(g) if !write && !g.read_matters() => return None,
+                Some(g) => (file, Some(g)),
+                None if !write => return None,
+                None => (unlisted(&actor, &file, did, time)?, None),
+            });
+            out.insert("access".into(), json!(did));
         }
         "close" => {
             if !body["modified"].as_bool().unwrap_or(false) {
                 return None;
             }
             let file = str_at(body, "/target/path")?.to_string();
-            let g = group(&file)?;
+            touched = Some(match group(&file) {
+                Some(g) => (file, Some(g)),
+                None => (unlisted(&actor, &file, "write", time)?, None),
+            });
             out.insert("modified".into(), json!(true));
-            touched = Some((file, Some(g)));
         }
         // the sensor's own line for a write it held: the lines that changed,
         // and no more of the file
@@ -1594,23 +1655,37 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         }
         "create" => {
             let file = destination(body)?;
-            let g = group(&file)?;
-            touched = Some((file, Some(g)));
+            touched = Some(match group(&file) {
+                Some(g) => (file, Some(g)),
+                None => (unlisted(&actor, &file, "write", time)?, None),
+            });
         }
         "unlink" => {
             let file = str_at(body, "/target/path")?.to_string();
-            let g = group(&file)?;
-            touched = Some((file, Some(g)));
+            touched = Some(match group(&file) {
+                Some(g) => (file, Some(g)),
+                None => (unlisted(&actor, &file, "unlink", time)?, None),
+            });
         }
         "rename" => {
             let from = str_at(body, "/source/path")?.to_string();
             let to = destination(body)?;
-            // a directory moved takes every file under it to another name, or
-            // brings files to names a rule has, with no event on any of them
+            // by either name; and a directory moved takes every file under it to
+            // another name, or brings files to names a rule has, with no event
+            // on any of them
             let g = group(&to)
                 .or_else(|| group(&from))
                 .or_else(|| paths::held(&to))
-                .or_else(|| paths::held(&from))?;
+                .or_else(|| paths::held(&from));
+            // else for where it is, so what is moved out of a watched place is seen
+            let to = match g {
+                Some(_) => to,
+                None => match unlisted(&actor, &to, "rename", time) {
+                    Some(kept) => kept,
+                    None if place(&to).is_some() => return None,
+                    None => unlisted(&actor, &from, "rename", time).map(|_| to)?,
+                },
+            };
             if body.pointer("/destination/existing_file").is_some() {
                 n.fact(
                     "rename_over",
@@ -1618,7 +1693,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 );
             }
             out.insert("from".into(), json!(from));
-            touched = Some((to, Some(g)));
+            touched = Some((to, g));
         }
         // rare and each its own story (btm_launch_item_add, tcc_modify, ...): as it came, less the stat blocks
         _ => {
@@ -1631,8 +1706,9 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
     }
 
     if let Some((file, g)) = touched {
-        if let Some(g) = g {
-            n.fact(g.key(), g.note());
+        match g {
+            Some(g) => n.fact(g.key(), g.note()),
+            None => n.fact("unlisted", UNLISTED),
         }
         org = org.or_else(|| home(&file).map(|(name, _)| name.to_string()));
         n.target = Some(file.clone());

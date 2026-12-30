@@ -50,4 +50,5 @@ sinks:
           scratch_program: bool
           unsigned: bool
           rename_over: bool
+          unlisted: bool
           notes: [string]

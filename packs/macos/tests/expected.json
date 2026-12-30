@@ -488,6 +488,50 @@
   }
  },
  {
+  "ts": "2026-11-03T20:00:16.000016000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "/bin/zsh",
+   "org": "dev"
+  },
+  "_facts": {
+   "notes": [
+    "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
+   ],
+   "unlisted": true
+  },
+  "event": "close",
+  "file": "/Users/dev/.claude/shell-snapshots/snapshot-zsh-1762200000-abc.sh",
+  "lineage": [
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "modified": true,
+  "parents": [
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "path": "/bin/zsh",
+   "pid": 200,
+   "platform": true,
+   "ppid": 100,
+   "responsible": 99,
+   "signer": "com.apple.zsh",
+   "tty": "/dev/ttys003",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:06",
+   "window": "2026-11-03T20:00:06+000"
+  }
+ },
+ {
   "ts": "2026-11-03T20:00:18.000018000Z",
   "source": "macos",
   "_norm": {
@@ -594,9 +638,9 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -645,9 +689,111 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:06",
+   "window": "2026-11-03T20:00:06+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent",
+   "org": "dev"
+  },
+  "_facts": {
+   "notes": [
+    "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
+   ],
+   "unlisted": true
+  },
+  "access": "write",
+  "event": "open",
+  "file": "/Users/dev/.zlogin",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:06",
+   "window": "2026-11-03T20:00:06+000"
+  }
+ },
+ {
+  "ts": "2026-11-03T20:00:21.000021000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent",
+   "org": "dev"
+  },
+  "_facts": {
+   "credentials": true,
+   "notes": [
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
+  },
+  "access": "read",
+  "event": "open",
+  "file": "/Users/dev/.config/solana/id.json",
+  "lineage": [
+   "/bin/sh",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/sh -c npm install",
+   "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "name": "node ~/code/x/node_modules/evil-pkg/postinstall.js",
+   "path": "/usr/local/bin/node",
+   "pid": 303,
+   "platform": false,
+   "ppid": 302,
+   "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+   "team": "NODEJS1234",
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -696,9 +842,9 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -746,9 +892,9 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -797,9 +943,9 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {
@@ -848,9 +994,9 @@
    "platform": false,
    "ppid": 302,
    "responsible": 99,
+   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
    "team": "NODEJS1234",
-   "uid": 501,
-   "script_sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f"
+   "uid": 501
   },
   "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "session": {

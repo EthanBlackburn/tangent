@@ -3861,6 +3861,588 @@
   "action_type": 1,
   "event": {
    "open": {
+    "fflag": 2,
+    "file": {
+     "path": "/Users/dev/.zlogin",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
+    "fflag": 2,
+    "file": {
+     "path": "/Users/dev/.zlogin",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
+    "fflag": 1,
+    "file": {
+     "path": "/Users/dev/.config/solana/id.json",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
+    "fflag": 1,
+    "file": {
+     "path": "/Users/dev/.config/starship.toml",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
+    "fflag": 1,
+    "file": {
+     "path": "/Users/dev/.cargo/registry/src/a/lib.rs",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
+    "fflag": 2,
+    "file": {
+     "path": "/Users/dev/Library/Caches/a",
+     "path_truncated": false
+    }
+   }
+  },
+  "event_type": 10,
+  "global_seq_num": 21,
+  "mach_time": 1021000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 303,
+    "pidversion": 2122,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000bb43a9087f",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/usr/local/bin/node",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 302,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 302,
+    "pidversion": 2115,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 302,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": null,
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "NODEJS1234",
+   "tty": null
+  },
+  "schema_version": 1,
+  "seq_num": 21,
+  "thread": {
+   "thread_id": 7021
+  },
+  "time": "2026-11-03T20:00:21.000021000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "open": {
     "fflag": 1,
     "file": {
      "path": "/Users/dev/.claude/projects/-Users-dev-code-x/0f3a-session.jsonl",

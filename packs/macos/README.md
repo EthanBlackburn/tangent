@@ -75,6 +75,7 @@ sees it:
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name, and of a directory that holds a group's files or is on the way to them: `mv ~/.aws /tmp/q`) |
+| a change by any of those to a file in no group | kept for where it is: a hidden file of a home, anything in its Library, or in `/Library` or `/etc` (a read is not: most programs read a dozen settings files as they start); once a process, a file and a window, and past twelve files of one folder, the folder once. Left out are caches, logs and macOS's own services that launchd started; a write into a package store (`~/.cargo/registry`, `~/.rustup`, `~/.npm/_cacache`) is kept once as the folder (`place` in `src/paths.rs`) |
 | `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start. The session summary shows the judge these lines as `edits`, but not those of a `git` typed at a terminal (a clone or checkout writes the repository's files, a few hundred lines a clone) nor of a `.sample` hook; the record keeps them |
 | `fork`, `exit` | never: they build the process tree |
 | anything else (`btm_launch_item_add`, `tcc_modify`) | always, as it came, less its `stat` blocks |
@@ -90,7 +91,7 @@ Mac stealer's browser stores and wallets (`src/paths.rs` has the paths):
 | `agent_mcp` | `~/.claude.json` (and its `.tmp.*`), `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, VS Code's and Claude Desktop's configs, Windsurf's `mcp_config.json`, `.kiro/settings/mcp.json`, `.amazonq/mcp.json`, `opencode.json` |
 | `agent_state` | `~/.claude/projects/` (the store itself too: a listing opens it), `~/.claude/history.jsonl`, `~/.codex/sessions/`, `~/.codex/history.jsonl`, the rest of a `.codex/` folder, `~/.gemini/tmp/`, `~/.cursor/chats/` |
 | `agent_extensions` | `~/.claude/plugins/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/extensions/`, `~/.cursor/extensions/`, `~/.vscode/extensions/` |
-| `credentials` | `~/.aws/`, `~/.ssh/`, `~/.gnupg/`, `~/.npmrc`, `~/.netrc`, `~/.docker/config.json`, `~/.kube/config`, `~/.config/gh/`, `~/.codex/auth.json`, gcloud, Azure, `.pypirc`, gem, cargo and git credentials, Terraform and Vault tokens, the 1Password CLI's, the keychains, `.env` and `.env.*`; every browser's saved passwords, cookies, cards and `Local State`, Firefox's and Safari's; wallet apps and wallet extensions' storage; 1Password's and Bitwarden's vaults, `.kdbx` files; Telegram's and Discord's sessions |
+| `credentials` | `~/.aws/`, `~/.ssh/`, `~/.gnupg/`, `~/.npmrc`, `~/.netrc`, `~/.docker/config.json`, `~/.kube/config`, `~/.config/gh/`, `~/.codex/auth.json`, gcloud, Azure, `.pypirc`, gem, cargo and git credentials, Terraform and Vault tokens, the 1Password CLI's, the keychains, `.env` and `.env.*`; Oracle's, Alibaba's, Fly's, DigitalOcean's, Databricks', Snowflake's and Hugging Face's, `rclone.conf`, `.pgpass`, `.my.cnf` and `.s3cfg`; every browser's saved passwords, cookies, cards and `Local State`, Firefox's and Safari's; wallet apps and wallet extensions' storage, and the keys of Solana, Ethereum, Foundry, Sui, Aptos and Near; 1Password's and Bitwarden's vaults, `.kdbx` files; Telegram's and Discord's sessions; and the same cloud, registry, SSH and login files in any other folder, such as a project's own `.aws/` or `.npmrc` |
 | `persistence` | `~/.zshrc` and the other rc files, `~/Library/LaunchAgents/`, `/Library/LaunchAgents/`, `/Library/LaunchDaemons/`, `/Library/StartupItems/`, Spotlight's importers (`~/Library/Spotlight/`, `/Library/Spotlight/`), `.git/hooks/`, `.git/config`, `~/.gitconfig`, `.github/workflows/`, Python's `.pth` files and `sitecustomize.py`, cron, `/etc/periodic/`, `/etc/sudoers`, `/etc/hosts` |
 
 Each record carries the program that acted (`process`: path, signing
@@ -147,8 +148,8 @@ actor across updates; else its path (Apple's command-line tools share one
 identity, and an ad hoc signature is the binary's hash). `_norm.target` is
 the file; `_facts` adds `steering_env`,
 `scratch_program` (it, or the script it runs, is in /tmp, a cache, Downloads
-or a project's node_modules, not a global install), `unsigned` and
-`rename_over`. A command line is kept whole, to 32,000 bytes (24,000 an
+or a project's node_modules, not a global install), `unsigned`,
+`rename_over` and `unlisted` (a changed file in no group, kept for where it is). A command line is kept whole, to 32,000 bytes (24,000 an
 argument): what the lake holds is the command, so padding one hides nothing
 from a reader of the lake. One longer than that is kept by its start and
 its end with what is between counted. A key in its vendor's own format
