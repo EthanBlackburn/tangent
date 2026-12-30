@@ -43,6 +43,29 @@ credentials | ~/.config/git/credentials
 credentials | ~/.terraform.d/credentials.tfrc.json
 credentials | ~/.vault-token
 credentials | ~/.config/op/
+# other clouds' and services' logins and keys
+credentials | ~/.oci/
+credentials | ~/.aliyun/
+credentials | ~/.fly/config.yml
+credentials | ~/.config/doctl/
+credentials | ~/Library/Application Support/doctl/
+credentials | ~/.databrickscfg
+credentials | ~/.snowflake/
+credentials | ~/.huggingface/token
+credentials | ~/.cache/huggingface/token
+credentials | ~/.config/rclone/
+credentials | ~/.s3cfg
+credentials | ~/.pgpass
+credentials | ~/.my.cnf
+# the keys command-line wallets keep in plain files
+credentials | ~/.config/solana/ |  |  | Crypto wallets
+credentials | ~/.solana/ |  |  | Crypto wallets
+credentials | ~/Library/Ethereum/keystore/ |  |  | Crypto wallets
+credentials | ~/.ethereum/keystore/ |  |  | Crypto wallets
+credentials | ~/.foundry/keystores/ |  |  | Crypto wallets
+credentials | ~/.sui/ |  |  | Crypto wallets
+credentials | ~/.aptos/ |  |  | Crypto wallets
+credentials | ~/.near-credentials/ |  |  | Crypto wallets
 # the same names in any folder: a project's own `.aws` is as good to a thief
 credentials |  | /.aws/ |  | AWS keys
 credentials |  | /.ssh/ |  | SSH keys

@@ -928,7 +928,7 @@ fn script_at(
     None
 }
 
-/// A file no list names, as it is kept by where it is ([`place`]): once for
+/// A changed file no list names, as it is kept by where it is ([`place`]): once for
 /// a process, a file and what was done to it in the window the event falls
 /// in, so a database written all day is one record a window. Not for one of
 /// macOS's own services that launchd started, which are at work in every
@@ -943,7 +943,7 @@ fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<S
     {
         return None;
     }
-    let file = place(file, did != "read")?;
+    let file = place(file)?;
     let start = actor.start.as_deref().unwrap_or("");
     let window = time.and_then(window).unwrap_or_default();
     let of = format!("{}:{start}:{window}:{did}", actor.pid);
@@ -979,7 +979,7 @@ fn unlisted(actor: &Proc, file: &str, did: &str, time: Option<&str>) -> Option<S
 /// process and a window. A listed file is kept however many came before it.
 const NAMED: i64 = 12;
 
-const UNLISTED: &str = "a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is";
+const UNLISTED: &str = "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is";
 
 /// Longer than a window, by which a file kept once is known.
 const UNLISTED_TTL_MS: u64 = 600_000;
@@ -1618,6 +1618,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
             touched = Some(match group(&file) {
                 Some(g) if !write && !g.read_matters() => return None,
                 Some(g) => (file, Some(g)),
+                None if !write => return None,
                 None => (unlisted(&actor, &file, did, time)?, None),
             });
             out.insert("access".into(), json!(did));
@@ -1675,7 +1676,7 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
                 Some(_) => to,
                 None => match unlisted(&actor, &to, "rename", time) {
                     Some(kept) => kept,
-                    None if place(&to, true).is_some() => return None,
+                    None if place(&to).is_some() => return None,
                     None => unlisted(&actor, &from, "rename", time).map(|_| to)?,
                 },
             };

@@ -194,15 +194,13 @@ const NOISE: &[&str] = &[
     "~/Library/Caches/",
     "~/Library/Logs/",
     "~/.cache/",
-    "~/.CFUserTextEncoding", // the text encoding, which most programs read as they start
     "/Library/Caches/",
     "/Library/Logs/",
     "/Library/Apple/", // System Integrity Protection lets only Apple's updates write it
 ];
 
 /// Where a package tool unpacks what it fetched, thousands of files at a
-/// time. A write in one is said once for the folder, not for each file, and
-/// a read is not said.
+/// time. A write in one is said once for the folder, not for each file.
 #[allow(dead_code)] // plugin macos's alone
 const STORES: &[&str] = &[
     "~/.cargo/registry/",
@@ -215,25 +213,26 @@ const STORES: &[&str] = &[
     "~/.npm/_npx/",
 ];
 
-/// What a file that no rule of `paths.txt` names is kept as, by where it is
+/// What a change to a file that no rule of `paths.txt` names is kept as, by where it is
 /// and not by its name: itself, or the package store it is in. Kept are the
 /// hidden files of a home and all of its Library, where programs hold their
-/// settings, keys and what they start with, and writes to the system's own
-/// two such folders. `paths.txt` says what a file is; this is what is
+/// settings, keys and what they start with, and the system's own two such
+/// folders. Changes only: every program that starts reads a dozen settings
+/// files, and a read is kept when a rule names the file. `paths.txt` says what a file is; this is what is
 /// watched, so a file nobody thought to list is seen. The lists here are of
 /// what is left out: one missing from them is noise, not something unseen.
 #[allow(dead_code)] // plugin macos's alone
-pub fn place(path: &str, write: bool) -> Option<String> {
+pub fn place(path: &str) -> Option<String> {
     let p = tilde(path);
     let system = p.starts_with("/Library/") || p.starts_with("/private/etc/");
-    if !(p.starts_with("~/.") || p.starts_with("~/Library/") || (write && system))
+    if !(p.starts_with("~/.") || p.starts_with("~/Library/") || system)
         || NOISE.iter().any(|n| p.starts_with(n))
     {
         return None;
     }
     match STORES.iter().find(|s| p.starts_with(**s)) {
         // the store by its full path, as every record names a file
-        Some(s) => write.then(|| path[..path.len() - (p.len() - s.len())].to_string()),
+        Some(s) => Some(path[..path.len() - (p.len() - s.len())].to_string()),
         None => Some(path.to_string()),
     }
 }
@@ -341,24 +340,21 @@ mod tests {
     /// package store is one place.
     #[test]
     fn a_file_no_list_names_is_kept_by_its_place() {
-        let w = |p: &str| place(p, true);
-        let r = |p: &str| place(p, false);
+        let w = |p: &str| place(p);
         for p in [
             "/Users/a/.zlogin",
             "/Users/a/.config/fish/config.fish",
-            "/Users/a/.config/solana/id.json",
+            "/Users/a/.config/starship.toml",
             "/Users/a/.zsh_history",
             "/Users/a/.a-tool-made-tomorrow/token",
             "/Users/a/Library/Application Support/Google/Chrome/Default/Secure Preferences",
         ] {
             assert_eq!(group(p).map(Group::key), None, "{p}");
             assert_eq!(w(p).as_deref(), Some(p));
-            assert_eq!(r(p).as_deref(), Some(p));
         }
         let crate_file = "/Users/a/.cargo/registry/src/x/lib.rs";
         assert_eq!(w(crate_file).as_deref(), Some("/Users/a/.cargo/registry/"));
-        assert_eq!(r(crate_file), None);
-        assert_eq!(r("/Users/a/.cargo/config.toml").as_deref(), Some("/Users/a/.cargo/config.toml"));
+        assert_eq!(w("/Users/a/.cargo/config.toml").as_deref(), Some("/Users/a/.cargo/config.toml"));
         assert_eq!(w("/Users/a/Library/Caches/x"), None);
         assert_eq!(w("/Users/a/code/x/main.rs"), None);
         assert_eq!(w("/Users/Shared/.x"), None);
@@ -373,9 +369,7 @@ mod tests {
         ] {
             assert_eq!(folder(file), own, "{file}");
         }
-        // the system's own: a write, not a read
         assert!(w("/private/etc/pam.d/sudo").is_some());
-        assert_eq!(r("/private/etc/hosts"), None);
     }
 
     #[test]
@@ -494,6 +488,9 @@ mod tests {
             "/Users/a/.config/gcloud/application_default_credentials.json",
             "/Users/a/.pypirc",
             "/Users/a/Documents/vault.kdbx",
+            "/Users/a/.config/solana/id.json",
+            "/Users/a/.oci/oci_api_key.pem",
+            "/Users/a/.foundry/keystores/deployer",
             // in a project, as in the home
             "/Users/a/code/x/.aws/credentials",
             "/Users/a/code/x/.ssh/id_ed25519",

@@ -496,7 +496,7 @@
   },
   "_facts": {
    "notes": [
-    "a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
+    "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
    ],
    "unlisted": true
   },
@@ -710,7 +710,7 @@
   },
   "_facts": {
    "notes": [
-    "a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
+    "a change to a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
    ],
    "unlisted": true
   },
@@ -760,10 +760,10 @@
    "org": "dev"
   },
   "_facts": {
+   "credentials": true,
    "notes": [
-    "a hidden file or a Library file, where programs keep settings and keys, that no list names: kept for where it is"
-   ],
-   "unlisted": true
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
   },
   "access": "read",
   "event": "open",

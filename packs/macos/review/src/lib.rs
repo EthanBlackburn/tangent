@@ -172,7 +172,7 @@ const COLUMNS: &[(&str, &str, &str)] = &[
      "a struct of marks the pack made, null when not set: which kept group a file is in (`credentials`, `persistence`, \
       `agent_settings`, `agent_instructions`, `agent_mcp`, `agent_state`, `agent_extensions`), `scratch_program` \
       (the program or its script is in /tmp, a cache, Downloads or node_modules), `unsigned`, `steering_env`, \
-      `rename_over`, `unlisted` (in no group: a hidden file, or one of a Library, kept for where it is; once a process, \
+      `rename_over`, `unlisted` (a change to a file in no group: a hidden file, or one of a Library, kept for where it is, and never a read; once a process, \
       a file and a five-minute window, and past twelve files of one folder, or for a package store, the folder alone, ending in `/`); read one as `facts['credentials']`"),
     ("record", "record",
      "the whole record, as JSON text, for what has no column: `record->>'key'`, `record->'detail'->>'key'`, \
