@@ -128,6 +128,10 @@ struct Pipeline {
     shown: Option<&'static str>,
     /// Whether it shows no notifications (--no-notify).
     no_notify: bool,
+    /// Whether it installs a model that is missing without asking: the job
+    /// launchd runs, which has nobody to ask and was agreed to at
+    /// `tangent up` or in the app.
+    installs: bool,
 }
 
 /// Whether there is something to watch: `tangent watch cloud` asks it
@@ -183,6 +187,7 @@ pub async fn cloud(
                is reviewed a little over an hour after it.",
         shown: None,
         no_notify,
+        installs: false,
     })
     .await
 }
@@ -212,6 +217,7 @@ pub async fn mac(no_notify: bool) -> Result<()> {
                reviewed as soon as it is raised.",
         shown: Some("To see it catch an attack, run `tangent simulate`."),
         no_notify,
+        installs: true,
     })
     .await
 }
@@ -538,12 +544,20 @@ async fn start(pipeline: Pipeline) -> Result<()> {
         let root = local::root()?;
         let missing = local::missing(&root);
         if !missing.nothing() {
-            if !init::ask_to_fetch(&missing, &root) {
-                let msg = "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it";
-                status.set_error(msg);
-                bail!("{msg}");
-            }
-            if let Err(e) = local::fetch(&root).await {
+            let installed = if pipeline.installs {
+                // Nobody is here to ask, and it was agreed to where the
+                // watch was started: the install is gone on with, or
+                // waited for where another has it. The watch is starting
+                // until it is done, and `tangent model status` says how far.
+                local::ensure(&root).await
+            } else if init::ask_to_fetch(&missing, &root) {
+                local::fetch(&root).await
+            } else {
+                Err(anyhow::anyhow!(
+                    "the model is not on this Mac, so there is nothing to judge with: `tangent model fetch` downloads it"
+                ))
+            };
+            if let Err(e) = installed {
                 status.set_error(&format!("{e:#}"));
                 return Err(e);
             }

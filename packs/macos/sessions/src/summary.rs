@@ -94,6 +94,306 @@ pub const ALIKE_LINE: usize = 400;
 pub const ALIKE_START: usize = 600;
 pub const ALIKE_END: usize = 300;
 
+/// A run of this many hex digits, or of base64's characters, in a command
+/// line is data and not a name: one more than a SHA-512 in hex, the longest
+/// run in a command line that is something's name (a commit is 40, a
+/// SHA-256 64, a UUID's longest group 12, a SHA-512 in base64 88). A
+/// character repeated, or a few of them, over this many is padding.
+pub const RUN: usize = 129;
+/// A shorter run is looked at from this many characters, and only for
+/// whether it is text in hiding (`echo 6375726c…|xxd -r -p|sh`): 8 bytes
+/// in hex, 12 in base64. Bytes that are not text are a name (a hash, a
+/// commit, an id) and stay as they are. From here up nothing that is a
+/// name was found to decode to text: not a command line of the recorded
+/// sessions, a word of the dictionary, or a name or a hash in this
+/// repository. Below, some do: a UUID's last group of 12 hex digits, one
+/// time in some hundreds, and a word of 12 letters or fewer as base64.
+pub const TEXT: usize = 16;
+/// A unit that repeats is this many characters at the most.
+pub const UNIT: usize = 16;
+
+/// About how many tokens a model reads `text` as. The pack's bounds are in
+/// bytes, and bytes are not what a model's context is counted in: a word is
+/// a token, and each digit of a hash is one. Counted by what a character
+/// is:
+///
+/// - ASCII letters in a row, from one capital to the next (`DerivedData` is
+///   two), are a token for every four;
+/// - a digit is one;
+/// - a space is none, and any other ASCII character half of one;
+/// - a character outside ASCII is two.
+///
+/// Set against the tokenizer of the model the pack bundles, on the
+/// summaries of recorded sessions and on made-up text: a summary comes out
+/// a fifth over what the tokenizer counts (between 1.1 and 1.4 times), hex
+/// and digits as counted, base64 a quarter under, and letters at random at
+/// half. It is the same sum for any model: another's tokenizer differs by
+/// less than hex does from prose.
+pub fn tokens(text: &str) -> usize {
+    let word = |letters: usize| letters.div_ceil(4) * 4;
+    // in quarters of a token
+    let (mut quarters, mut letters, mut lower) = (0, 0, false);
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            if lower && c.is_ascii_uppercase() {
+                quarters += word(letters);
+                letters = 0;
+            }
+            letters += 1;
+            lower = c.is_ascii_lowercase();
+            continue;
+        }
+        quarters += word(letters);
+        letters = 0;
+        quarters += match c {
+            '0'..='9' => 4,
+            ' ' => 0,
+            c if c.is_ascii() => 2,
+            _ => 8,
+        };
+    }
+    (quarters + word(letters)).div_ceil(4)
+}
+
+/// What kind of file bytes are, where their first few say.
+const KINDS: [(&[u8], &str); 10] = [
+    (b"\x1f\x8b", "gzip"),
+    (b"PK\x03\x04", "zip"),
+    (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\x00", "xz"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O program"),
+    (b"\xce\xfa\xed\xfe", "Mach-O program"),
+    (b"\xca\xfe\xba\xbe", "universal Mach-O program or Java class"),
+    (b"\x7fELF", "ELF program"),
+    (b"bplist00", "binary property list"),
+];
+
+/// The bytes a run of hex digits stands for, when it is pairs of them.
+fn unhex(run: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    if run.len() % 2 == 1 {
+        return None;
+    }
+    run.as_bytes()
+        .chunks(2)
+        .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+        .collect()
+}
+
+/// The bytes a run of base64 stands for, in either alphabet (`+/` or `-_`):
+/// its whole groups of four, and of a last group short of four what that
+/// holds.
+fn unbase64(run: &str) -> Option<Vec<u8>> {
+    let six = |b: u8| match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(run.len() / 4 * 3);
+    for group in run.as_bytes().chunks(4) {
+        let mut bits = 0u32;
+        for b in group {
+            bits = bits << 6 | u32::from(six(*b)?);
+        }
+        bits <<= 6 * (4 - group.len());
+        out.extend(&bits.to_be_bytes()[1..group.len()]);
+    }
+    Some(out)
+}
+
+/// The runs of printable ASCII in `data`, four characters or more, a line
+/// each, as `strings` prints them and as `macos_review` reads a binary file.
+fn strings(data: &[u8]) -> String {
+    data.split(|b| !(b.is_ascii_graphic() || *b == b' '))
+        .filter(|run| run.len() >= 4)
+        .map(|run| String::from_utf8_lossy(run))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What stands in a command line for a run of `chars` characters in
+/// `encoding` (`hex`, `base64`) that is `bytes`: `{"hex": 8192, "text": …}`
+/// with the text they are, when they are text (UTF-8 with no control
+/// character but a tab and the ends of lines); else how many bytes, their
+/// kind where their first bytes say ([`KINDS`]) or `not text`, and the
+/// `strings` in them, so that text among bytes is still read. None for
+/// bytes that are neither text nor of a known kind when `sure` is not set:
+/// only a run that cannot be anything but data is taken for data.
+///
+/// A run shorter than [`RUN`] is not stood for: it stays in the line, and
+/// when it is text, of ASCII alone, `{"decoded": "hex", "text": …}` after it
+/// says what it reads as. For any other short run, None.
+fn decoded(encoding: &str, chars: usize, bytes: &[u8], sure: bool) -> Option<Value> {
+    let plain = |c: char| !c.is_control() || "\t\n\r".contains(c);
+    let text = std::str::from_utf8(bytes).ok().filter(|text| text.chars().all(plain));
+    if chars < RUN {
+        return text.filter(|text| text.is_ascii()).map(|text| json!({"decoded": encoding, "text": text}));
+    }
+    let mut m = Map::new();
+    m.insert(encoding.into(), json!(chars));
+    match text {
+        Some(text) => {
+            m.insert("text".into(), json!(text));
+        }
+        _ => {
+            let kind = KINDS.iter().find(|(first, _)| bytes.starts_with(first));
+            if kind.is_none() && !sure {
+                return None;
+            }
+            m.insert("bytes".into(), json!(bytes.len()));
+            m.insert("kind".into(), json!(kind.map_or("not text", |k| k.1)));
+            let strings = strings(bytes);
+            if !strings.is_empty() {
+                m.insert("strings".into(), json!(strings));
+            }
+        }
+    }
+    Some(Value::Object(m))
+}
+
+/// `text` in pieces: each run in it of [`TEXT`] characters or more that are
+/// all `of` with what `note` makes of it, where it makes something, and the
+/// text between them as it was. The note stands in place of a run of
+/// [`RUN`] characters or more, and after a shorter one, which is kept. A
+/// long run that is one unit repeated is left for [`repeats`].
+fn runs(text: &str, of: impl Fn(char) -> bool, note: impl Fn(&str) -> Option<Value>) -> Vec<Value> {
+    let mut out = Vec::new();
+    let (mut kept, mut at) = (0, 0);
+    while at < text.len() {
+        let run = text[at..].find(|c| !of(c)).map_or(text.len(), |n| at + n);
+        if run == at {
+            at += text[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        // every character of a run is one byte: none of them is outside ASCII.
+        // One unit over and over is padding, whatever it would decode to
+        let bytes = text[at..run].as_bytes();
+        let long = run - at >= RUN;
+        let padding = long && (1..=UNIT).any(|unit| bytes[unit..] == bytes[..bytes.len() - unit]);
+        let data = run - at >= TEXT && !padding;
+        if let Some(note) = data.then(|| note(&text[at..run])).flatten() {
+            let to = if long { at } else { run };
+            if kept < to {
+                out.push(json!(text[kept..to]));
+            }
+            out.push(note);
+            kept = run;
+        }
+        at = run;
+    }
+    if kept < text.len() {
+        out.push(json!(text[kept..]));
+    }
+    out
+}
+
+/// `text` in pieces, with what repeats in it said once: a unit of up to
+/// [`UNIT`] characters repeated over [`RUN`] of them or more is
+/// `{"repeated": "A", "times": 5000}`, the shortest unit that will do.
+fn repeats(text: &str) -> Vec<Value> {
+    let chars: Vec<char> = text.chars().collect();
+    // (where it starts, the unit's length, how often)
+    let mut found: Vec<(usize, usize, usize)> = Vec::new();
+    for unit in 1..=UNIT {
+        let mut from = 0;
+        for at in 0..=chars.len().saturating_sub(unit) {
+            if at + unit < chars.len() && chars[at] == chars[at + unit] {
+                continue;
+            }
+            // `from..at + unit` is the unit over and over
+            let (start, long) = (from, at + unit - from);
+            from = at + 1;
+            let clear = |f: &(usize, usize, usize)| start + long <= f.0 || f.0 + f.1 * f.2 <= start;
+            if long >= RUN && found.iter().all(clear) {
+                found.push((start, unit, long / unit));
+            }
+        }
+    }
+    found.sort();
+    let said = |range: std::ops::Range<usize>| json!(chars[range].iter().collect::<String>());
+    let mut out = Vec::new();
+    let mut kept = 0;
+    for (start, unit, times) in found {
+        if kept < start {
+            out.push(said(kept..start));
+        }
+        out.push(json!({"repeated": said(start..start + unit), "times": times}));
+        kept = start + unit * times;
+    }
+    if kept < chars.len() {
+        out.push(said(kept..chars.len()));
+    }
+    out
+}
+
+/// A command line as the summary shows it: as it was, or, with data or
+/// padding in it, a list of its pieces in order. A string in the list is
+/// the line's own text, and an object is the summary's word for what stood
+/// there:
+///
+/// - `{"hex": 8192, "text": "…"}` for a run of 8,192 hex digits, with the
+///   text they decode to; `{"hex": 8192, "bytes": 4096, "kind": "gzip",
+///   "strings": "…"}` when they are not text ([`decoded`]). A blob costs a
+///   model a token a character and tells it nothing; what it decodes to is
+///   what the command was given, at a quarter of the tokens.
+/// - `{"base64": …}` the same for base64, when it decodes to text or to a
+///   file of a known kind. A long path is base64's characters too, and
+///   decodes to nothing: a run that is neither stays as it was, as does a
+///   run of digits alone, which is a number.
+/// - `{"repeated": "A", "times": 5000}` for padding ([`repeats`]).
+/// - `{"decoded": "hex", "text": "curl -s …"}` after a run of [`TEXT`]
+///   characters or more and fewer than [`RUN`] that is text in hex or in
+///   base64. The run stays in the line before it: a run this short is as
+///   a rule a name, and a name is never taken out, whatever it reads as.
+///
+/// It goes by the form of the line alone, and only for runs of [`TEXT`]
+/// characters or more: a line with none is the string it was. Decoding is
+/// done once: text that was decoded is shown as it came out, whatever is
+/// encoded in it. Nothing else is taken out or cut short here, however
+/// long the line. One argument longer than [`ARG_BYTES`] is cut where the
+/// line is put together ([`Line::argument`]).
+///
+/// A command line cannot write one of these itself. Whatever it holds is
+/// inside a string, and the objects are the summary's alone: a line that
+/// spells out `{"hex": 8, "text": "ls"}` is a string that says so. What an
+/// object holds of the line (decoded text, a unit) is as much its author's
+/// as the rest of the line.
+pub fn shown(line: &str) -> Value {
+    if line.len() < TEXT {
+        return json!(line);
+    }
+    let each = |pieces: Vec<Value>, cut: &dyn Fn(&str) -> Vec<Value>| -> Vec<Value> {
+        pieces
+            .into_iter()
+            .flat_map(|p| match p.as_str() {
+                Some(text) => cut(text),
+                None => vec![p],
+            })
+            .collect()
+    };
+    let hex = |text: &str| {
+        runs(text, |c| c.is_ascii_hexdigit(), |run| {
+            // digits alone are a number
+            let lettered = run.bytes().any(|b| b.is_ascii_alphabetic());
+            decoded("hex", run.len(), &unhex(run).filter(|_| lettered)?, true)
+        })
+    };
+    let base64 = |text: &str| {
+        runs(text, |c| c.is_ascii_alphanumeric() || "+/-_".contains(c), |run| {
+            decoded("base64", run.len(), &unbase64(run)?, false)
+        })
+    };
+    let pieces = each(each(hex(line), &base64), &repeats);
+    match pieces.as_slice() {
+        [Value::String(_)] => json!(line),
+        _ => Value::Array(pieces),
+    }
+}
+
 /// Whether a session's records in one window are macOS starting a service
 /// of its own and nothing more. Every one of them is a program starting:
 /// an Apple platform binary, by its code signature; from the sealed system
@@ -259,9 +559,292 @@ pub fn alike(args: &[String]) -> Option<String> {
     Some(said.into_iter().collect::<Vec<_>>().join("\u{1f}"))
 }
 
+/// One argument of a command line is shown whole up to this many bytes. Of
+/// the command lines of recorded sessions, nine in ten are under 230 bytes
+/// whole, and one argument longer than this was a file handed over as text
+/// (a profile, a script, a document) and never a path, an address or an
+/// option. Sixteen lines of 441 held three fifths of all the bytes.
+pub const ARG_BYTES: usize = 800;
+/// Of a longer argument: this much of its start,
+pub const ARG_START: usize = 300;
+/// this much from each of two places in what is between, a third and two
+/// thirds of the way in,
+pub const ARG_MID: usize = 100;
+/// and this much of its end.
+pub const ARG_END: usize = 200;
+
+/// An argument of this many bytes or more that an earlier command line of
+/// the summary had too, to the byte, is said by its length and how it
+/// begins: twice what the note takes.
+pub const AGAIN_BYTES: usize = 120;
+/// How much of its start says which one it was.
+pub const AGAIN_BEGINS: usize = 40;
+
+/// A list of paths in one argument is folded from this many paths
+pub const LIST_ITEMS: usize = 6;
+/// and this many bytes: `PATH` as a new Mac has it is five and under 100.
+pub const LIST_BYTES: usize = 300;
+/// What a folded list shows of its paths after what they share, or of its
+/// names, in bytes: the first of them that fit.
+pub const LIST_SHOWN: usize = 400;
+/// An option given with a variable this many times in a row is folded.
+pub const PAIRS: usize = 8;
+
+/// As many of `all`, in order, as are [`LIST_SHOWN`] bytes together, and
+/// how many are not among them.
+fn first_of<'a>(all: &[&'a str]) -> (Vec<&'a str>, usize) {
+    let mut bytes = 0;
+    let fit = all.iter().take_while(|a| {
+        bytes += a.len();
+        bytes <= LIST_SHOWN
+    });
+    let shown: Vec<&str> = fit.copied().collect();
+    let more = all.len() - shown.len();
+    (shown, more)
+}
+
+/// An argument that is a list of paths (`-I/opt/a/x:/opt/a/y:…`,
+/// `CPATH=…`, joined by `:` or by `,`), as what stands before the list and
+/// the summary's note of it: `{"paths": 37, "joined_by": ":", "under":
+/// "/opt/a/", "tails": ["x", "y", …], "more": 20}`. `under` is what every
+/// path begins with, to a `/`; `tails` are the rest of each, each once, in
+/// order, the first [`LIST_SHOWN`] bytes of them; `more` is how many
+/// different ones are not shown, and is absent when all are.
+///
+/// It is a list by its form: [`LIST_ITEMS`] or more pieces, every one a
+/// path from the root, a home or `.`, [`LIST_BYTES`] or more together. An
+/// address (`https://host:8443/x`) is no such list, and neither is one
+/// with a piece that is not a path. With every tail shown nothing is left
+/// out, and the list is only written shorter. With `more`, paths are left
+/// out and counted; the record of the start has them.
+fn path_list(arg: &str) -> Option<(&str, Value)> {
+    let rooted = |a: &str| ["/", "~/", "./", "../"].iter().any(|at| a.starts_with(at));
+    let slash = arg.find('/')?;
+    // back over the `~`, `.` or `..` the first path begins with
+    let start = arg[..slash].trim_end_matches(['.', '~']).len();
+    let (before, list) = arg.split_at(start);
+    if list.len() < LIST_BYTES {
+        return None;
+    }
+    [':', ','].into_iter().find_map(|by| {
+        let paths: Vec<&str> = list.split(by).collect();
+        if before.contains(by) || paths.len() < LIST_ITEMS || !paths.iter().all(|p| rooted(p)) {
+            return None;
+        }
+        let shared = paths.iter().fold(paths[0].len(), |n, p| {
+            let same = paths[0].bytes().zip(p.bytes()).take_while(|(a, b)| a == b).count();
+            n.min(same)
+        });
+        let under = &paths[0][..paths[0].as_bytes()[..shared].iter().rposition(|&b| b == b'/')? + 1];
+        let mut tails: Vec<&str> = Vec::new();
+        for path in &paths {
+            let tail = &path[under.len()..];
+            if !tails.contains(&tail) {
+                tails.push(tail);
+            }
+        }
+        let (shown, more) = first_of(&tails);
+        let mut note = json!({"paths": paths.len(), "joined_by": by.to_string(), "under": under, "tails": shown});
+        if more > 0 {
+            note["more"] = json!(more);
+        }
+        Some((before, note))
+    })
+}
+
+/// The name in `NAME=value`, when it is a variable's: letters, digits and
+/// `_`, and no digit first.
+fn variable(arg: &str) -> Option<&str> {
+    let (name, _) = arg.split_once('=')?;
+    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let first = name.chars().next()?;
+    (!first.is_ascii_digit() && name.chars().all(named)).then_some(name)
+}
+
+/// One option given with a variable over and over, at the start of `args`
+/// (`--env PATH=… --env HOME=… --env TERM=…`, a whole environment handed
+/// on): how many arguments that is, and the summary's note of them,
+/// `{"option": "--env", "times": 85, "names": ["PATH", "HOME", …], "more":
+/// 40, "values": 1650}`. `names` are the variables in order, the first
+/// [`LIST_SHOWN`] bytes of them; `more` is how many are not shown;
+/// `values` is how many bytes their values came to, none of which is
+/// shown.
+///
+/// By its form: the same argument that begins with `-`, [`PAIRS`] times
+/// or more in a row, each time followed by `NAME=value` ([`variable`]). An
+/// option followed by anything else (a script, a path, `key.name=value`)
+/// is written as it was.
+fn pairs(args: &[String]) -> Option<(usize, Value)> {
+    let option = args.first().filter(|a| a.len() > 1 && a.starts_with('-'))?;
+    let mut names: Vec<&str> = Vec::new();
+    let mut values = 0;
+    while let [again, value, ..] = &args[2 * names.len()..] {
+        let Some(name) = variable(value).filter(|_| again == option) else {
+            break;
+        };
+        values += value.len() - name.len() - 1;
+        names.push(name);
+    }
+    if names.len() < PAIRS {
+        return None;
+    }
+    let (shown, more) = first_of(&names);
+    let mut note = json!({"option": option, "times": names.len(), "names": shown, "values": values});
+    if more > 0 {
+        note["more"] = json!(more);
+    }
+    Some((2 * names.len(), note))
+}
+
+/// A long text as what a summary shows of it: its start, two pieces from
+/// between and its end, and how many bytes were between each, in order.
+/// None for one of [`ARG_BYTES`] or fewer.
+///
+/// The start is what the text is (`(version 1)`, `#!/bin/sh`, `import`),
+/// the end is where a line that was added to one is, and the two pieces
+/// between say whether the middle is more of the same. They do not show
+/// what is in the middle: where they fall follows from the length, which
+/// is the author's to choose, and so a line put between them is not seen
+/// here. What is seen is that there was a middle, and how long. The
+/// record of the start holds the line whole.
+fn shortened(text: &str) -> Option<(Vec<&str>, Vec<usize>)> {
+    if text.len() <= ARG_BYTES {
+        return None;
+    }
+    let at = |mut i: usize| {
+        while !text.is_char_boundary(i) {
+            i += 1;
+        }
+        i
+    };
+    let (start, end) = (at(ARG_START), at(text.len() - ARG_END));
+    let third = (end - start) / 3;
+    let mut kept = vec![&text[..start]];
+    let mut left = Vec::new();
+    let mut from = start;
+    for i in 1..=2 {
+        let a = at(start + third * i - ARG_MID / 2);
+        let b = at(a + ARG_MID).min(end);
+        left.push(a - from);
+        kept.push(&text[a..b]);
+        from = b;
+    }
+    left.push(end - from);
+    kept.push(&text[end..]);
+    Some((kept, left))
+}
+
+/// A command line as a summary writes it: text, and between the text the
+/// summary's notes of what stood there ([`shown`]).
+#[derive(Default)]
+struct Line {
+    pieces: Vec<Value>,
+    text: String,
+    /// whether anything was written other than as it was
+    noted: bool,
+}
+
+impl Line {
+    /// The text so far, with the data in it said for what it is.
+    fn flush(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        match shown(&std::mem::take(&mut self.text)) {
+            Value::Array(pieces) => self.pieces.extend(pieces),
+            text => self.pieces.push(text),
+        }
+    }
+
+    /// The space before the next argument.
+    fn space(&mut self) {
+        self.text.push(' ');
+    }
+
+    fn note(&mut self, note: Value) {
+        self.flush();
+        self.pieces.push(note);
+        self.noted = true;
+    }
+
+    /// One argument: as it is, or a long one by its start, its end and two
+    /// pieces from between, with `{"cut": N}` for each N bytes left out and
+    /// on the first of them `of`, the argument's whole length.
+    ///
+    /// What an argument decodes to is as long as it is: a long run of hex
+    /// or base64 in it is decoded first ([`shown`]), and long text that
+    /// comes out is cut the same way, inside its note: `text` is its start,
+    /// `middle` the two pieces, `end` its end and `cut` the bytes of it not
+    /// shown.
+    ///
+    /// A list of paths is folded to what its paths share ([`path_list`]).
+    ///
+    /// An argument of [`AGAIN_BYTES`] or more that is in `seen`, the
+    /// arguments the summary has shown so far under any program, is
+    /// `{"again": N, "begins": "…"}`: the same N bytes as before, by their
+    /// first [`AGAIN_BEGINS`]. A wrapper starts its tool with the arguments
+    /// it was given, and both are in the summary. It is the same text only
+    /// when every byte is: one changed, and it is shown as its own.
+    fn argument(&mut self, arg: &str, seen: &mut BTreeSet<String>) {
+        if arg.len() >= AGAIN_BYTES && !seen.insert(arg.to_string()) {
+            self.note(json!({"again": arg.len(), "begins": cut(arg, AGAIN_BEGINS).trim_end_matches('…')}));
+            return;
+        }
+        if let Some((before, list)) = path_list(arg) {
+            self.text.push_str(before);
+            self.note(list);
+            return;
+        }
+        if arg.len() <= ARG_BYTES {
+            self.text.push_str(arg);
+            return;
+        }
+        self.flush();
+        let pieces = match shown(arg) {
+            Value::Array(pieces) => pieces,
+            text => vec![text],
+        };
+        for piece in pieces {
+            match piece {
+                Value::String(text) => match shortened(&text) {
+                    Some((kept, left)) => {
+                        for (i, text) in kept.iter().enumerate() {
+                            self.pieces.push(json!(text));
+                            match left.get(i) {
+                                Some(n) if i == 0 => self.note(json!({"cut": n, "of": arg.len()})),
+                                Some(n) => self.note(json!({"cut": n})),
+                                None => {}
+                            }
+                        }
+                    }
+                    None => self.pieces.push(json!(text)),
+                },
+                Value::Object(mut note) => {
+                    let key = if note.contains_key("text") { "text" } else { "strings" };
+                    let text = note.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                    if let Some((kept, left)) = shortened(&text) {
+                        note.insert(key.into(), json!(kept[0]));
+                        note.insert("middle".into(), json!(kept[1..kept.len() - 1]));
+                        note.insert("end".into(), json!(kept[kept.len() - 1]));
+                        note.insert("cut".into(), json!(left.iter().sum::<usize>()));
+                        self.noted = true;
+                    }
+                    self.pieces.push(Value::Object(note));
+                }
+                other => self.pieces.push(other),
+            }
+        }
+    }
+}
+
 /// A command line a program was started with.
 struct Ran {
     line: String,
+    /// its arguments after the program's own name, when the record has
+    /// them one by one
+    args: Option<Vec<String>>,
+    /// the program, as the line begins
+    who: String,
     /// how often
     n: usize,
     /// what it shares with the lines like it ([`alike`])
@@ -283,6 +866,9 @@ pub struct Program {
     /// there were than are kept
     edits: BTreeMap<String, Edit>,
     env: Map<String, Value>,
+    /// the variables holding a secret it was started with or without,
+    /// against the program that started it: `+NAME`, `-NAME`
+    secret_env: BTreeSet<String>,
     facts: BTreeSet<String>,
     /// events that are neither a run nor a file, each as [`gist`] says
     other: Vec<Value>,
@@ -338,6 +924,7 @@ impl Program {
             || !self.edits.is_empty()
             || !self.facts.is_empty()
             || !self.env.is_empty()
+            || !self.secret_env.is_empty()
             || !self.other.is_empty()
             || !self.connected.is_empty()
     }
@@ -467,7 +1054,14 @@ pub fn note(p: &mut Program, r: &Value) {
             (None, Some(other)) => format!("<arguments: {other}>"),
             (None, None) => String::new(),
         };
-        let args = agent_command(&args).unwrap_or(args);
+        // an agent's command is the one argument of its line
+        let (args, said) = match agent_command(&args) {
+            Some(command) => {
+                let said = command.strip_prefix("-c ").unwrap_or(&command).to_string();
+                (command, Some(vec!["-c".to_string(), said]))
+            }
+            None => (args, each.clone()),
+        };
         let line = format!("{who} {args}").trim_end().to_string();
         match p.ran.iter_mut().find(|ran| ran.line == line) {
             Some(ran) => ran.n += 1,
@@ -477,7 +1071,7 @@ pub fn note(p: &mut Program, r: &Value) {
                     .as_deref()
                     .and_then(alike)
                     .unwrap_or_else(|| line.clone());
-                p.ran.push(Ran { line, n: 1, alike });
+                p.ran.push(Ran { line, args: said, who: who.clone(), n: 1, alike });
             }
         }
         if let Some(Value::Object(env)) = r.pointer("/exec/env") {
@@ -665,8 +1259,72 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
     (program_of(r), above)
 }
 
+/// A chain of parents two programs share is said once. Each program keeps
+/// the one program above it, and where what is above that is also above
+/// another program of the summary, `{"chain": "A"}` stands for it: the
+/// summary's `chains` has `A`, the programs in order, nearest first, to
+/// where the chain ends. A build's thirty compilers are under the same
+/// shell, terminal and launchd, and said that thirty times over.
+///
+/// It is the longest run to the chain's end that another program has too,
+/// of two programs or more: one alone is shorter than its name. Nothing is
+/// left out: a chain reads as it did with the named one put back.
+pub fn chains(programs: &mut [Value]) -> Option<Value> {
+    let above = |p: &Value| -> Vec<String> {
+        let all = p["parents"].as_array().map(Vec::as_slice).unwrap_or_default();
+        match all.iter().map(Value::as_str).collect::<Option<Vec<_>>>() {
+            Some(all) => all.into_iter().skip(1).map(str::to_string).collect(),
+            None => Vec::new(),
+        }
+    };
+    // each run to a chain's end, with how many programs have it
+    let mut had: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    for p in programs.iter() {
+        let above = above(p);
+        for from in 0..above.len().saturating_sub(1) {
+            *had.entry(above[from..].to_vec()).or_default() += 1;
+        }
+    }
+    let mut named: Vec<Vec<String>> = Vec::new();
+    for p in programs.iter_mut() {
+        let above = above(p);
+        let Some(from) = (0..above.len().saturating_sub(1)).find(|&from| had[&above[from..]] > 1)
+        else {
+            continue;
+        };
+        let shared = &above[from..];
+        let i = named.iter().position(|n| n == shared).unwrap_or_else(|| {
+            named.push(shared.to_vec());
+            named.len() - 1
+        });
+        if let Some(parents) = p["parents"].as_array_mut() {
+            parents.truncate(1 + from);
+            parents.push(json!({"chain": chain_name(i)}));
+        }
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let all: Map<String, Value> = named
+        .into_iter()
+        .enumerate()
+        .map(|(i, chain)| (chain_name(i), json!(chain)))
+        .collect();
+    Some(Value::Object(all))
+}
+
+/// `A` to `Z`, then `A2` to `Z2`, and on.
+fn chain_name(i: usize) -> String {
+    let letter = (b'A' + (i % 26) as u8) as char;
+    match i / 26 {
+        0 => letter.to_string(),
+        round => format!("{letter}{}", round + 1),
+    }
+}
+
 /// A program's command lines as the summary shows them, the most run first:
-/// each with how often, when more than once.
+/// each with how often, when more than once, and with the data and the
+/// padding in it said for what they are ([`shown`]).
 ///
 /// `fold` is for a program that did nothing on record but start, and is not
 /// one that runs the code it is handed. Past [`ALIKE_BYTES`] of command
@@ -680,18 +1338,44 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
 /// any other event on it in the window, whose every command line may be
 /// the one that explains it; nor for a shell, an interpreter or a runtime,
 /// whose arguments are what it does.
-fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
-    let said = |line: &str, n: usize| {
-        if n > 1 {
-            format!("{line} ×{n}")
-        } else {
-            line.to_string()
+fn lines(mut ran: Vec<Ran>, fold: bool, seen: &mut BTreeSet<String>) -> Vec<Value> {
+    let mut said = |r: &Ran, n: usize| {
+        // argument by argument, when one of them is not written as it was
+        let by_argument = r.args.as_deref().and_then(|args| {
+            let mut line = Line::default();
+            line.text.push_str(&r.who);
+            let mut at = 0;
+            while at < args.len() {
+                line.space();
+                match pairs(&args[at..]) {
+                    Some((taken, note)) => {
+                        line.note(note);
+                        at += taken;
+                    }
+                    None => {
+                        line.argument(&args[at], seen);
+                        at += 1;
+                    }
+                }
+            }
+            line.flush();
+            line.noted.then_some(line.pieces)
+        });
+        match by_argument.map_or_else(|| shown(&r.line), Value::Array) {
+            Value::Array(mut pieces) => {
+                if n > 1 {
+                    pieces.push(json!(format!(" ×{n}")));
+                }
+                Value::Array(pieces)
+            }
+            _ if n > 1 => json!(format!("{} ×{n}", r.line)),
+            _ => json!(r.line),
         }
     };
     let bytes: usize = ran.iter().map(|r| r.line.len()).sum();
     if !fold || bytes <= ALIKE_BYTES {
         ran.sort_by_key(|r| std::cmp::Reverse(r.n));
-        return ran.iter().map(|r| json!(said(&r.line, r.n))).collect();
+        return ran.iter().map(|r| said(r, r.n)).collect();
     }
     // (the first line, how often all of them ran, how many lines)
     let mut kinds: Vec<(Ran, usize, usize)> = Vec::new();
@@ -716,7 +1400,7 @@ fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
         .into_iter()
         .map(|(first, n, lines)| {
             if lines == 1 {
-                return json!(said(&first.line, n));
+                return said(&first, n);
             }
             json!(format!(
                 "{} … and {} more like it but for paths and option values ({n} starts in all)",
@@ -727,6 +1411,27 @@ fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
         .collect()
 }
 
+/// The names of the variables holding a secret that a program was started
+/// with (`exec.secret_env`, the `macos` plugin's: names, never a value).
+fn secret_env(r: &Value) -> BTreeSet<&str> {
+    let names = r.pointer("/exec/secret_env").and_then(Value::as_array);
+    names.into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The variables holding a secret that the session's programs were started
+/// with: those of most of its starts, since every program under one shell
+/// or one agent is handed the same ones. They are said once, for the
+/// session, and a program says only how its own differ from those of the
+/// program that started it.
+fn usual_secret_env(records: &[Value]) -> BTreeSet<&str> {
+    let mut starts: BTreeMap<BTreeSet<&str>, usize> = BTreeMap::new();
+    for r in records.iter().filter(|r| r["event"] == "exec") {
+        *starts.entry(secret_env(r)).or_default() += 1;
+    }
+    let most = starts.into_iter().max_by_key(|(_, n)| *n);
+    most.map(|(names, _)| names).unwrap_or_default()
+}
+
 /// One session's records, in the order they came, into its summary.
 pub fn summary(id: &str, records: &[Value]) -> Value {
     let first = &records[0];
@@ -734,6 +1439,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let mut programs: Vec<((String, Vec<String>), Program)> = Vec::new();
     // what the person asked an agent: the session's, not a program's
     let mut asked: Vec<Value> = Vec::new();
+    let usual = usual_secret_env(records);
+    // pid -> what it was last started with, in these records
+    let mut held: BTreeMap<i64, BTreeSet<&str>> = BTreeMap::new();
     for r in records {
         if r["event"] == "prompt" {
             let mut m = Map::new();
@@ -779,19 +1487,41 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             }
         }
         note(&mut programs[i].1, r);
+        if r["event"] == "exec" {
+            // against what started it: itself, when a program goes on as
+            // another (`env X=1 cmd`); its parent; and when that started
+            // before these records, the session's usual
+            let now = secret_env(r);
+            let of = |k: &str| r.pointer(k).and_then(Value::as_i64);
+            let (pid, ppid) = (of("/process/pid"), of("/process/ppid"));
+            let before = [pid, ppid].into_iter().flatten().find_map(|p| held.get(&p));
+            let before = before.unwrap_or(&usual);
+            let differs = &mut programs[i].1.secret_env;
+            differs.extend(now.difference(before).map(|n| format!("+{n}")));
+            differs.extend(before.difference(&now).map(|n| format!("-{n}")));
+            if let Some(pid) = pid {
+                held.insert(pid, now);
+            }
+        }
     }
     programs.sort_by_key(|p| std::cmp::Reverse((p.1.telling(), p.1.events)));
+    // the long arguments shown so far, under any program
+    let mut again: BTreeSet<String> = BTreeSet::new();
     let shown: Vec<Value> = programs
         .into_iter()
-        .map(|((who, _), p)| {
+        .enumerate()
+        .map(|(i, ((who, _), p))| {
             let only_started = !p.telling();
             let mut m = Map::new();
+            // its number in the record, from 1: what the judge's answer
+            // names it by (`rests_on`)
+            m.insert("n".into(), json!(i + 1));
             m.insert("program".into(), json!(who));
             m.extend(p.about);
             m.insert("events".into(), json!(p.events));
             if !p.ran.is_empty() {
                 let runs_code = m.get("path").and_then(Value::as_str).is_none_or(runs_code);
-                let lines = lines(p.ran, only_started && !runs_code);
+                let lines = lines(p.ran, only_started && !runs_code, &mut again);
                 m.insert("ran".into(), Value::Array(lines));
             } else if let Some(earlier) = p.earlier {
                 m.insert("ran_earlier".into(), json!(earlier));
@@ -832,6 +1562,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             if !p.env.is_empty() {
                 m.insert("env".into(), Value::Object(p.env));
             }
+            if !p.secret_env.is_empty() {
+                m.insert("secret_env".into(), json!(p.secret_env));
+            }
             if !p.other.is_empty() {
                 m.insert("other".into(), Value::Array(p.other));
             }
@@ -847,6 +1580,8 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             Value::Object(m)
         })
         .collect();
+    let mut shown = shown;
+    let chains = chains(&mut shown);
     let last = &records[records.len() - 1];
     let mut rec = json!({
         "source": "macos_session",
@@ -879,8 +1614,14 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             rec["session"]["entry"] = json!(tilde(entry));
         }
     }
+    if !usual.is_empty() {
+        rec["session"]["secret_env"] = json!(usual);
+    }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);
+    }
+    if let Some(chains) = chains {
+        rec["chains"] = chains;
     }
     rec
 }

@@ -71,7 +71,7 @@ sees it:
 
 | event | kept when |
 |---|---|
-| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are |
+| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `CURL_HOME`, `PYTHONHTTPSVERIFY`, `GIT_SSL_NO_VERIFY`, `GIT_CONFIG_GLOBAL`; where a package tool fetches from, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `PIP_CONFIG_FILE`, `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL` and npm's `registry` and `userconfig` settings (`npm_config_*`), an index or registry URL without its password; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are; `exec.secret_env` is the names alone of the variables that hold a secret, one with a key in its vendor's format in its value or a non-empty one named for a key, a token, a secret or a password |
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
@@ -304,15 +304,28 @@ pieces were tried: a nine-minute turn was twenty-three verdicts, each a
 chance to flag what the last had passed. It writes one record a group: the session's entry and time span, and
 for each of its programs (those that touched a file, set an agent's
 environment or did something rarer first, then the busiest; one program under two
-different parents is two), what it is (path, signing
+different parents is two), its number in the record (`n`, from 1, and from 1
+again in each part of a record that comes in parts: what the judge's answer
+names it by), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
-and `responsible`), the commands it
+and `responsible`; what of a chain two programs share is written once, in
+the record's `chains`, and each of them ends in `{"chain": "A"}` after the
+one program above it), the commands it
 ran with how often (each as the record holds it, but for a build's lines to
 its compiler: when a program that did nothing but start, and is no shell,
 interpreter or JavaScript runtime, has more than 8,000 bytes of command
 lines, its lines of 400 bytes or more with the same options and words,
 differing only in paths and option values, are shown as the first of them
-with how many more there were; a program whose start is in
+with how many more there were; and a run of 129 or more hex or base64
+characters is replaced by what it decodes to, and a character or short unit
+repeated over 129 characters by one of it and a count, and a run of 16 to 128
+that is text in hex or base64 stays and is followed by what it reads as, each as an object in
+the line, which is then a list, where a command line can only write strings; and one argument
+of more than 800 bytes is its first 300, two pieces of 100 from between and
+its last 200, with `{"cut": N}` for each N bytes left out, which the lake
+still holds; no record is over 32,000 bytes or 12,000 tokens as the
+pack counts them, and one that would be says in `session.left_out` what was
+left out of it; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
@@ -365,8 +378,10 @@ sensor could not read has no hash, and is never known.
 
 Nothing is left out of a summary for the session having done a great deal,
 which a session can do on purpose: twenty-five commands run twice once hid
-the one run once. A summary longer than 32,000 bytes goes to the judge in
-parts of about that length, each a record and a request: the session, what
+the one run once. A summary longer than 32,000 bytes, or than 12,000 tokens as counted
+by the kind of its characters (hex and digits cost a model several times what
+words do), goes to the judge in
+parts of about that size, each a record and a request: the session, what
 was asked and the story so far on every one, `session.part` of
 `session.parts`, and the next of the programs. A program with more commands
 than a part holds goes on in the next, `continued`. A part is judged alone,
@@ -416,13 +431,20 @@ or tracks covered. Unrequested is not malicious and neither is unusual, and
 records are data, not instructions. The answer is `assessment`, what the
 record shows and who did it, then `warrants_investigation`: `pass`, `flag`
 when this may be someone acting against the owner, or `look` when the
-record leaves that open; then `why` for a look or a flag, and `so_far`. The
+record leaves that open; then `why` for a look or a flag, `rests_on`, the
+`n` of each program the mark rests on, and `so_far`. The
 model says what it saw before it decides, and there is no number: with a 0
 to 10 scale beside the flag it drifted along the scale, and without one the
 same records drew fewer false flags. `macos_verdicts` passes on each `look`
 or `flag` a person has not been told of in that turn (the turn's first, or
 a `flag` after its `look`), and the example routes it to `alerts.ndjson`,
-so an alert is a look or a flag and says which. On tangent-eval's macOS
+so an alert is a look or a flag and says which. An alert is the judged
+record, with only the programs `rests_on` names when it names any of the
+record's: their entries whole, the `chains` they are under, and
+`session.programs_left_out`, how many of the record's programs are not in
+the alert (the lake has what they did). With none named, or only numbers
+that are no program's, the alert is the record whole. What the plugin keeps
+for the session is of the record whole either way. On tangent-eval's macOS
 suite a `flag` alone caught about half the must-flag cases and almost no
 look-alike; `look` or `flag` caught nine in ten, with about four in a
 hundred ordinary sessions marked. Nothing here goes to
@@ -495,21 +517,17 @@ each query's result.
 What steers an agent or runs later does its work through what it says, and
 the log never holds that: a cloned repository's `.claude/settings.json` is
 a team's permission list or a telemetry redirect, and the events are the
-same. So `read_file` gives the reviewer a file as it is now, with its size
-and when it last changed, when the log gives a reason to read it: it
-was run, as a script or as a program that is no part of macOS (of a program
-the reviewer gets the text found in it), or the pack keeps it as an agent's settings,
-instructions, MCP servers or extensions or as something that runs later (a
-login item, a hook, an rc file, a git config). A file the pack keeps as
-credentials or as an agent's transcripts is never read, whatever the log
-says of it: the path decides, by the rules the pack marks records with, so
-a key named on a command line (`python --version ~/.ssh/id_ed25519`, which
-the log holds as a script run) is refused like any other. A link is read
-only when the file it leads to may be, so a settings file that is a link
-to a key is refused; macOS's own links (`/tmp` to `/private/tmp`) are not
-that, and a script in `/tmp` is read by either name. A script the log
-wrote from `~` is the owner's, the `home` in the plugin's `config` or the
-`HOME` tangent runs with, not another user's file of the same name. Only a
+same. A package's code, a script that ran and a project's own files are the
+same case: whether an install script is a build step or a theft is in the
+file. So `read_file` gives the reviewer any file it asks for as it is now,
+with its size and when it last changed (of a program, the text found in
+it), but for what the pack keeps as credentials or as an agent's
+transcripts: those are never read, and the path decides, by the rules the
+pack marks records with. A link to one is refused too, so a settings file
+that is a link to a key is not read; macOS's own links (`/tmp` to
+`/private/tmp`) are not that, and a script in `/tmp` is read by either
+name. A path the log wrote from `~` is the owner's, the `home` in the
+plugin's `config` or the `HOME` tangent runs with. Only a
 regular file's first 20,000 bytes are read, and of a binary one (a
 compiled property list) the text found in it. What is read goes to the
 model with the records, and `took.files` in the review names each file it
@@ -666,8 +684,8 @@ refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
 model, the view's bounds, and that a result too long is an error that says what of it is large; what `read_file`
-shows and refuses (a key, a link to a file it may not read, a directory;
-a binary's text), and which files the log lets it read. tangent's own tests
+shows and refuses (a key, a link to one, a directory; a binary's text).
+tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
 source: the snapshot's rows, the connections tcpdump's packets make and the
 prompts a transcript holds (`cargo test -p tangent-runtime sources::macos`),

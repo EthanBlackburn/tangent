@@ -651,6 +651,9 @@ final class TangentStore: ObservableObject {
     @Published var status: WatchStatus?
     /// The model that judges this Mac, and whether this Mac can run it.
     @Published var model: LocalModel?
+    /// Where the install of that model and its engine stands, once tangent
+    /// has said: here, under way and how far, failed, or not begun.
+    @Published var install: ModelInstall?
     @Published var answered: [String: String] = [:]
     /// The errored entries a person has opened: an error has nothing to
     /// answer, and is done with once it has been read. Kept between runs.
@@ -700,6 +703,9 @@ final class TangentStore: ObservableObject {
     var onCopyStatus: (() -> Void)?
     var onUninstall: (() -> Void)?
     var onReloadRequested: (() -> Void)?
+    /// Has the model installed where it is not: asked as the first run is
+    /// gone on with, and again (`true`) by the button of one that failed.
+    var onInstallModel: ((Bool) -> Void)?
 
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
@@ -1095,6 +1101,17 @@ private struct SidebarColumn: View {
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(height: 1)
+
+                // The model's install, while it is under way or has
+                // stopped: a Mac whose first run was put off still shows it
+                if let install = store.install, install.state == .fetching || install.state == .failed {
+                    InstallBar(install: install) { store.onInstallModel?(true) }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 1)
+                }
 
                 // Quiet bottom controls
                 HStack(spacing: 8) {
