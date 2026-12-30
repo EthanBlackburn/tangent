@@ -75,6 +75,7 @@ sees it:
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
+| any of those on a file in no group | kept for where it is: a hidden file of a home or anything in its Library, read or changed, and a change in `/Library` or `/etc`; once a process, a file and a window, and past twelve files of one folder, the folder once. Left out are caches, logs and macOS's own services that launchd started; a write into a package store (`~/.cargo/registry`, `~/.rustup`, `~/.npm/_cacache`) is kept once as the folder, a read there is not (`place` in `src/paths.rs`) |
 | `edit` | on a group: the sensor's line for a write it held (sensor/edits.swift), kept as `diff`, the lines added and removed with each key in a vendor's format cut to its start. The session summary shows the judge these lines as `edits`, but not those of a `git` typed at a terminal (a clone or checkout writes the repository's files, a few hundred lines a clone) nor of a `.sample` hook; the record keeps them |
 | `fork`, `exit` | never: they build the process tree |
 | anything else (`btm_launch_item_add`, `tcc_modify`) | always, as it came, less its `stat` blocks |
@@ -147,8 +148,8 @@ actor across updates; else its path (Apple's command-line tools share one
 identity, and an ad hoc signature is the binary's hash). `_norm.target` is
 the file; `_facts` adds `steering_env`,
 `scratch_program` (it, or the script it runs, is in /tmp, a cache, Downloads
-or a project's node_modules, not a global install), `unsigned` and
-`rename_over`. A command line is kept whole, to 32,000 bytes (24,000 an
+or a project's node_modules, not a global install), `unsigned`,
+`rename_over` and `unlisted` (a file in no group, kept for where it is). A command line is kept whole, to 32,000 bytes (24,000 an
 argument): what the lake holds is the command, so padding one hides nothing
 from a reader of the lake. One longer than that is kept by its start and
 its end with what is between counted. A key in its vendor's own format

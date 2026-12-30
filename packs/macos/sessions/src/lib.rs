@@ -610,10 +610,11 @@ fn parts(mut rec: Value) -> Vec<Value> {
 ///
 /// 1. `earlier_in_turn`, then `across`: the pack's second copies of what
 ///    other parts and earlier pieces hold;
-/// 2. from the last program to the first (the summary's order is the most
+/// 2. each program's `home_files`, the files no list names;
+/// 3. from the last program to the first (the summary's order is the most
 ///    telling first), its `edits`, `env`, `files`, `other`, `connected` and
 ///    `ran`;
-/// 3. each prompt's `replying_to`, then `so_far`.
+/// 4. each prompt's `replying_to`, then `so_far`.
 ///
 /// A list loses its last lines and ends in `{"left_out": N, "lines": M}`,
 /// the N bytes and M lines that were there; anything else is replaced by
@@ -629,6 +630,7 @@ fn ceiling(part: &mut Value) {
     let programs = part["programs"].as_array().map_or(0, Vec::len);
     let asked = part["asked"].as_array().map_or(0, Vec::len);
     let mut places: Vec<String> = vec!["/earlier_in_turn".into(), "/across".into()];
+    places.extend((0..programs).rev().map(|i| format!("/programs/{i}/home_files")));
     for i in (0..programs).rev() {
         for k in ["edits", "env", "files", "other", "connected", "ran"] {
             places.push(format!("/programs/{i}/{k}"));
@@ -2588,6 +2590,23 @@ mod tests {
             s["programs"][0]["files"]["renamed into place"][0],
             "/tmp/c (from ~/.aws/credentials)"
         );
+    }
+
+    /// Files no list names are a list of their own: however many there are,
+    /// each listed file is still named.
+    #[test]
+    fn files_kept_for_where_they_are_are_apart_from_the_listed() {
+        let mut rs = vec![json!({"ts": "2026-11-03T20:00:00Z", "event": "open", "access": "read",
+            "session": {"id": "1", "entry": "zsh", "window": "w"}, "process": {"path": "/private/tmp/x"},
+            "file": "/Users/dev/.aws/credentials", "_facts": {"credentials": true}})];
+        for i in 0..60 {
+            rs.push(json!({"ts": "2026-11-03T20:00:01Z", "event": "create",
+                "session": {"id": "1", "entry": "zsh", "window": "w"}, "process": {"path": "/private/tmp/x"},
+                "file": format!("/Users/dev/.tool{i}/a"), "_facts": {"unlisted": true}}));
+        }
+        let p = &summary("1", &rs)["programs"][0];
+        assert_eq!(p["files"], json!({"read": ["~/.aws/credentials"]}));
+        assert_eq!(p["home_files"]["created"].as_array().map(Vec::len), Some(60));
     }
 
     /// The fixture's agent, left running by a postinstall, calls home.
