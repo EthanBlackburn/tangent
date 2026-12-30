@@ -569,9 +569,25 @@ each alert was.
 
 A query the model has already asked is not run again: it is told the answer
 is above, and the query is one of its twenty all the same. Once the twenty
-are spent the model is offered `report` alone. When the model refuses the
-conversation for its length (`context_length_exceeded`), the results it was
-last given are withdrawn and it reports on what it had read before them.
+are spent the model is offered `report` alone.
+
+A review longer than the model reads has its older results put away.
+Once the review has filled 70% of the model's context (where the size is
+known, below), the results of its oldest turns are each replaced by a line
+that says how many rows or characters it had and that it can be asked for
+again, the oldest turn first, until the review is under 50%. The alert,
+everything the model said and asked, and the results it was last given are
+never put away, and a query whose result was put away may be run again
+(it is one of the twenty). The same is done when the model refuses the
+conversation for its length (OpenAI's `context_length_exceeded`, or
+llama.cpp's `exceed_context_size_error`): down to 50% when the refusal
+names the size, and else half of the turns that have results, again at
+each refusal. When nothing is left to put away, the results it
+was last given are withdrawn and it reports on what it had read before
+them. No model is asked to sum anything up: what is put away is gone from
+the conversation and still in the log. `took.put_away` counts the results.
+A model that keeps what it has read between turns (llama.cpp's prompt
+cache) reads again all that follows the first result put away.
 
 A result is held to the room the review has left as well as to 12,000
 characters. The room is counted from what the model says each turn read

@@ -67,6 +67,18 @@ const RESULT_LIMIT: usize = 12_000;
 /// Tokens of the model's context a review keeps clear for its answer: a
 /// report, or the next question.
 const REPLY_TOKENS: u64 = 2_000;
+/// The part of the model's context, in hundredths, a review fills before its
+/// oldest results are put away ([`put_away`]), and the part it is brought
+/// down to. Over the first, a result's share of what is left is less than
+/// [`RESULT_LIMIT`] characters come to in a context of 32,768 tokens; the
+/// second is far enough under it that putting away is done once in several
+/// turns and not in each, since each time the model reads again all that
+/// follows the first result put away.
+const FULL: u64 = 70;
+const ROOMY: u64 = 50;
+/// A result of fewer characters is not put away: what would stand for it is
+/// as long.
+const SMALL: usize = 300;
 /// How long a context size learned from a refusal is kept: a day, so a
 /// server started again with more is not held to less for long.
 const CONTEXT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
@@ -502,6 +514,8 @@ struct Took {
     failed_queries: u64,
     /// the files the model was shown
     files: Vec<String>,
+    /// results put away to make room
+    put_away: u64,
     input_tokens: u64,
     cache_read_tokens: u64,
     cache_write_tokens: u64,
@@ -519,6 +533,7 @@ impl Took {
 
     fn json(&self) -> Value {
         json!({"calls": self.calls, "failed_queries": self.failed_queries, "files": self.files,
+               "put_away": self.put_away,
                "input_tokens": self.input_tokens, "cache_read_tokens": self.cache_read_tokens,
                "cache_write_tokens": self.cache_write_tokens, "output_tokens": self.output_tokens})
     }
@@ -606,11 +621,115 @@ impl Room {
         Some(self.context?.saturating_sub(REPLY_TOKENS + self.used))
     }
 
+    /// Makes room by putting older results away ([`put_away`]), the oldest
+    /// first: down to [`ROOMY`] of a context whose size is known, and else
+    /// (`refused`: the model would not read the conversation, and did not
+    /// say how much it reads) half of the turns that have some. Whether any
+    /// were.
+    fn make(&mut self, messages: &mut [Value], took: &mut Took, refused: bool) -> bool {
+        // the turns with a result that can be put away
+        let whole = |messages: &[Value]| {
+            messages[..messages.len().saturating_sub(1)]
+                .iter()
+                .filter(|m| {
+                    m["results"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r["text"].as_str())
+                        .any(|t| t.chars().count() >= SMALL && !t.starts_with(PUT_AWAY))
+                })
+                .count()
+        };
+        let mut turns = match self.context {
+            Some(_) => usize::MAX,
+            None if refused => whole(messages).div_ceil(2),
+            None => 0,
+        };
+        let before = took.put_away;
+        while turns > 0
+            && self
+                .context
+                .is_none_or(|context| self.used * 100 > context * ROOMY)
+        {
+            let Some((freed, n)) = put_away(messages) else {
+                break;
+            };
+            self.used = self.used.saturating_sub(freed);
+            took.put_away += n;
+            turns -= 1;
+        }
+        took.put_away > before
+    }
+
+    /// Whether the review has filled [`FULL`] of a context whose size is
+    /// known.
+    fn full(&self) -> bool {
+        self.context
+            .is_some_and(|context| self.used * 100 > context * FULL)
+    }
+
     /// The most one result may take: half of what is left, so that no one
     /// result ends the review and each later one has less.
     fn share(&self) -> Option<u64> {
         Some(self.left()? / 2)
     }
+}
+
+/// How a result put away begins.
+const PUT_AWAY: &str = "[put away to make room: ";
+
+/// Puts away the results of the oldest turn that has some still whole: each
+/// over [`SMALL`] is replaced by a line that says what it was (its rows or
+/// its characters) and that it can be had again. The call that asked for it
+/// stays, as all the model said does, and so do the alert and the results
+/// the model was last given, which it has not read. The tokens this freed
+/// and how many results; None when nothing is left to put away.
+fn put_away(messages: &mut [Value]) -> Option<(u64, u64)> {
+    let older = messages.len().saturating_sub(1);
+    for message in &mut messages[..older] {
+        let (mut freed, mut n) = (0, 0);
+        for result in message
+            .get_mut("results")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let text = result["text"].as_str().unwrap_or("");
+            let chars = text.chars().count();
+            if chars < SMALL || text.starts_with(PUT_AWAY) {
+                continue;
+            }
+            let stub = if result["name"] == "read_file" {
+                format!("{PUT_AWAY}{chars} characters of the file. Read it again if you need it.]")
+            } else {
+                let rows = text.lines().filter(|l| l.starts_with('|')).count();
+                format!(
+                    "{PUT_AWAY}this result had {} rows, {chars} characters. Run the query again if you need it.]",
+                    rows.saturating_sub(2)
+                )
+            };
+            freed += tokens(text).saturating_sub(tokens(&stub));
+            n += 1;
+            result["text"] = json!(stub);
+        }
+        if n > 0 {
+            return Some((freed, n));
+        }
+    }
+    None
+}
+
+/// Whether the result `sql` last gave has been put away, so that asking it
+/// again is no repeat: `answered` is each query run with where its result is,
+/// the message and the place in it.
+fn is_put_away(sql: &str, answered: &[(String, usize, usize)], messages: &[Value]) -> bool {
+    answered
+        .iter()
+        .rev()
+        .find(|(asked, _, _)| asked.trim() == sql.trim())
+        .and_then(|(_, message, result)| messages.get(*message)?["results"][*result]["text"].as_str())
+        .is_some_and(|text| text.starts_with(PUT_AWAY))
 }
 
 /// Whether the model refused the conversation for its length: by the code
@@ -644,8 +763,10 @@ fn withdraw(messages: &mut [Value]) -> bool {
 /// whether it was read, is the `read_file` tool, left out when None; a read
 /// counts against `max_queries` as a query does, and so does a query asked
 /// a second time, which is not run. Once they are spent only `report` is
-/// offered; and when the model refuses the conversation for its length, the
-/// results it was last given are withdrawn and it reports on the rest.
+/// offered. A review that has filled most of the model's context, or that
+/// the model refuses for its length, has its older results put away
+/// ([`put_away`]) and goes on; when there are none to put away, the results
+/// it was last given are withdrawn and it reports on the rest.
 /// `context` is the size of the model's context in tokens where it is known,
 /// and is set when a refusal tells it: with it, a result is held to a share
 /// of the room the review has left ([`Room`]).
@@ -689,7 +810,12 @@ fn review(
         context: *context,
         used: tokens(&json!([messages, tools]).to_string()),
     };
+    // each query run and where its result is: the message, the place in it
+    let mut answered: Vec<(String, usize, usize)> = Vec::new();
     while (took.calls as usize) < max_queries + 6 {
+        if room.full() {
+            room.make(&mut messages, &mut took, false);
+        }
         let request = if spent >= max_queries {
             json!({"messages": messages, "tools": only_report})
         } else {
@@ -703,6 +829,13 @@ fn review(
                 if let Some(size) = context_size(&e) {
                     room.context = Some(size);
                     *context = Some(size);
+                }
+                if too_long(&e) {
+                    // it is over, whatever the estimate says
+                    room.used = room.used.max(room.context.unwrap_or(0));
+                    if room.make(&mut messages, &mut took, true) {
+                        continue;
+                    }
                 }
                 if too_long(&e) && !withdrawn && withdraw(&mut messages) {
                     withdrawn = true;
@@ -753,10 +886,12 @@ fn review(
                 (Some("query"), _) => {
                     let sql = given.get("sql").and_then(Value::as_str).unwrap_or("");
                     spent += 1;
-                    let (mut text, ok) = if ran.iter().any(|asked| asked.trim() == sql.trim()) {
+                    let asked = ran.iter().any(|asked| asked.trim() == sql.trim());
+                    let (mut text, ok) = if asked && !is_put_away(sql, &answered, &messages) {
                         (ASKED.to_string(), false)
                     } else {
                         ran.push(sql.to_string());
+                        answered.push((sql.to_string(), messages.len(), results.len()));
                         let (text, ok) = match run_query(sql) {
                             (text, true) => shown(text, room.share()),
                             failed => failed,
@@ -1718,6 +1853,209 @@ mod tests {
         );
         assert_eq!(seen, ["query,report", "report"]);
         assert_eq!(answer["verdict"], "benign");
+    }
+
+    #[test]
+    fn the_oldest_results_are_put_away_and_the_rest_is_as_it_was() {
+        let rows = table(30, &"7".repeat(20));
+        let results = |texts: &[(&str, &str)]| {
+            let results: Vec<Value> = texts
+                .iter()
+                .map(|(name, text)| json!({"id": 1, "name": name, "text": text, "error": false}))
+                .collect();
+            json!({"role": "user", "results": results})
+        };
+        let mut messages = vec![
+            json!({"role": "system", "text": "the guide"}),
+            json!({"role": "user", "text": "the alert ".repeat(100)}),
+            json!({"role": "assistant", "content": ["first I ask ".repeat(100)]}),
+            results(&[("query", &rows), ("query", "| n |\n|---|\n| 3 |\n(1 rows)")]),
+            json!({"role": "assistant", "content": []}),
+            results(&[("read_file", &"x".repeat(900))]),
+            json!({"role": "assistant", "content": []}),
+            results(&[("query", &rows)]),
+        ];
+        let before = messages.clone();
+        // the oldest turn: its long result, and not its short one
+        let (freed, n) = put_away(&mut messages).unwrap();
+        assert_eq!(n, 1);
+        let stub = "[put away to make room: this result had 30 rows, 919 characters. Run the query again if you need it.]";
+        assert_eq!(rows.chars().count(), 919);
+        assert_eq!(messages[3]["results"][0]["text"], stub);
+        assert_eq!(freed, tokens(&rows) - tokens(stub));
+        assert_eq!(messages[3]["results"][1], before[3]["results"][1]);
+        assert_eq!(messages[5], before[5]);
+        // the next: a file
+        assert_eq!(put_away(&mut messages).map(|(_, n)| n), Some(1));
+        assert_eq!(
+            messages[5]["results"][0]["text"],
+            "[put away to make room: 900 characters of the file. Read it again if you need it.]"
+        );
+        // the results last given are not put away, and nothing else changed
+        assert_eq!(put_away(&mut messages), None);
+        for n in [0, 1, 2, 4, 6, 7] {
+            assert_eq!(messages[n], before[n], "{n}");
+        }
+    }
+
+    /// A review of `sqls`, a turn each and then a report, by a model with a
+    /// context of `size` tokens that counts as [`tokens`] does and refuses
+    /// what is over; `said`, whether its refusal names the size. Each query
+    /// gives forty rows, about 960 tokens, which is under a result's share of
+    /// the room in a context of [`SIZE`] however full the review is: over its
+    /// share a result is an error, and a review of errors fills nothing. The
+    /// requests it was sent, those refused too.
+    fn bounded(
+        context: &mut Option<u64>,
+        size: u64,
+        said: bool,
+        sqls: &[&'static str],
+    ) -> (Value, Vec<String>, Took, Vec<Value>) {
+        let mut turns = model(
+            sqls.iter()
+                .map(|sql| vec![("query", json!({"sql": sql}))])
+                .chain([vec![report("benign")]])
+                .collect(),
+        );
+        let mut requests = Vec::new();
+        let (answer, ran, took, _) = review(
+            &alert(),
+            &held(),
+            20,
+            false,
+            context,
+            |_| (table(40, &"7".repeat(20)), true),
+            None,
+            |request| {
+                requests.push(request.clone());
+                let read = tokens(&request.to_string());
+                if read > size {
+                    return Err(match said {
+                        true => format!(r#"status 400: {{"error":{{"message":"This model's maximum context length is {size} tokens.","code":"context_length_exceeded"}}}}"#),
+                        false => r#"status 400: {"error":{"code":"context_length_exceeded"}}"#.to_string(),
+                    });
+                }
+                let mut reply = turns(request)?;
+                reply["usage"] = json!({"input_tokens": read, "output_tokens": 10});
+                Ok(reply)
+            },
+        );
+        (answer, ran, took, requests)
+    }
+
+    /// The results of a request that are whole, and those put away.
+    fn whole_and_away(request: &Value) -> (usize, usize) {
+        let texts: Vec<&str> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["results"].as_array().into_iter().flatten())
+            .filter_map(|r| r["text"].as_str())
+            .collect();
+        let away = texts.iter().filter(|t| t.starts_with(PUT_AWAY)).count();
+        (texts.len() - away, away)
+    }
+
+    /// The context of the model these reviews are by, in tokens. With 70%
+    /// of it filled, half of what is left beside the answer's 2,000 is 1,100.
+    const SIZE: u64 = 14_000;
+    /// Queries enough to fill it: the review begins at about 1,600 tokens
+    /// and a turn adds about 1,050.
+    const SQLS: [&str; 14] = [
+        "SELECT 1", "SELECT 2", "SELECT 3", "SELECT 4", "SELECT 5", "SELECT 6", "SELECT 7",
+        "SELECT 8", "SELECT 9", "SELECT 10", "SELECT 11", "SELECT 12", "SELECT 13", "SELECT 14",
+    ];
+
+    #[test]
+    fn a_review_that_fills_its_context_has_its_oldest_results_put_away() {
+        // ten results of about 960 tokens fill more than 70% of 14,000
+        let (answer, ran, took, requests) = bounded(&mut Some(SIZE), SIZE, true, &SQLS[..10]);
+        assert_eq!(answer["verdict"], "benign");
+        assert_eq!(ran.len(), 10);
+        // nothing was refused and no result was too large to show: every
+        // request was within the context, with room for the answer
+        assert_eq!(requests.len(), 11);
+        for request in &requests {
+            assert!(tokens(&request.to_string()) <= SIZE - REPLY_TOKENS);
+        }
+        assert_eq!(took.failed_queries, 0);
+        // none was sent over 70%, and the first with results put away was
+        // under 50%
+        let sizes: Vec<u64> = requests.iter().map(|r| tokens(&r.to_string())).collect();
+        assert!(sizes.iter().all(|size| *size <= SIZE * FULL / 100), "{sizes:?}");
+        let first = requests.iter().position(|r| whole_and_away(r).1 > 0).unwrap();
+        assert!(sizes[first] <= SIZE * ROOMY / 100, "{sizes:?}");
+        assert!(sizes[first - 1] + 1_100 > SIZE * FULL / 100, "{sizes:?}");
+        assert!(took.put_away >= 3, "{}", took.put_away);
+        let last = requests.last().unwrap();
+        assert_eq!(whole_and_away(last).1 as u64, took.put_away);
+        let messages = last["messages"].as_array().unwrap();
+        // the alert and the model's own turns are all there, the first
+        // result is put away and the last is whole
+        assert_eq!(messages[..2], requests[0]["messages"].as_array().unwrap()[..]);
+        assert_eq!(messages.iter().filter(|m| m["role"] == "assistant").count(), 10);
+        assert_eq!(
+            messages[3]["results"][0]["text"],
+            "[put away to make room: this result had 40 rows, 1219 characters. Run the query again if you need it.]"
+        );
+        assert_eq!(messages.last().unwrap()["results"][0]["text"], table(40, &"7".repeat(20)));
+        // it is done once in several turns: at most three of the eleven
+        // requests differ from the one before in more than their end
+        let rewrites = requests
+            .windows(2)
+            .filter(|pair| whole_and_away(&pair[0]).1 != whole_and_away(&pair[1]).1)
+            .count();
+        assert!((1..=3).contains(&rewrites), "{rewrites}");
+        // a context of room enough: nothing is put away
+        let (_, _, took, _) = bounded(&mut Some(100_000), 100_000, true, &SQLS[..10]);
+        assert_eq!(took.put_away, 0);
+    }
+
+    #[test]
+    fn a_review_the_model_refuses_for_its_length_has_older_results_put_away() {
+        // the size not known, and the refusal says it: the review is
+        // brought under half of it and goes on, and the size is kept
+        let mut context = None;
+        let (answer, ran, took, requests) = bounded(&mut context, SIZE, true, &SQLS);
+        assert_eq!((answer["verdict"].as_str(), ran.len()), (Some("benign"), 14));
+        assert_eq!(context, Some(SIZE));
+        let refused: Vec<usize> = (0..requests.len())
+            .filter(|n| tokens(&requests[*n].to_string()) > SIZE)
+            .collect();
+        assert_eq!(refused.len(), 1);
+        let again = &requests[refused[0] + 1];
+        assert!(tokens(&again.to_string()) <= SIZE / 2 + 1_000, "{}", tokens(&again.to_string()));
+        assert!(took.put_away >= 4);
+        assert_eq!(took.failed_queries, 0);
+        // the refusal says no size: half of the turns with results are put
+        // away at each refusal, the newest kept
+        let mut context = None;
+        let (answer, ran, took, requests) = bounded(&mut context, SIZE, false, &SQLS);
+        assert_eq!((answer["verdict"].as_str(), ran.len()), (Some("benign"), 14));
+        assert_eq!(context, None);
+        let first = (0..requests.len())
+            .find(|n| tokens(&requests[*n].to_string()) > SIZE)
+            .unwrap();
+        let (whole, away) = whole_and_away(&requests[first]);
+        assert_eq!(away, 0);
+        assert_eq!(whole_and_away(&requests[first + 1]), (whole - (whole - 1).div_ceil(2), (whole - 1).div_ceil(2)));
+        assert!(took.put_away >= away as u64);
+    }
+
+    #[test]
+    fn a_query_whose_result_was_put_away_may_be_run_again() {
+        // the first result is put away by the time the model asks for it
+        // again; the last asked is above, and asking it again is a repeat
+        let mut sqls = SQLS[..10].to_vec();
+        sqls.extend(["SELECT 1", "SELECT 10"]);
+        let (answer, ran, took, requests) = bounded(&mut Some(SIZE), SIZE, true, &sqls);
+        assert_eq!(answer["verdict"], "benign");
+        assert_eq!(ran.len(), 11);
+        assert_eq!(ran.iter().filter(|sql| *sql == "SELECT 1").count(), 2);
+        assert_eq!(took.failed_queries, 0);
+        let last = requests.last().unwrap()["messages"].as_array().unwrap();
+        assert_eq!(last.last().unwrap()["results"][0]["text"], ASKED);
+        assert_eq!(last[last.len() - 3]["results"][0]["text"], table(40, &"7".repeat(20)));
     }
 
     #[test]
