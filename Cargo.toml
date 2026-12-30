@@ -11,7 +11,7 @@ wasmtime      = "48.0.8"
 wasmtime-wasi = "48.0.8"
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 repository = "https://github.com/EthanBlackburn/tangent"
 homepage = "https://github.com/EthanBlackburn/tangent"
@@ -34,9 +34,3 @@ panic = "unwind"
 
 [profile.profiling.package."*"]
 debug = 2
-
-# rig-bedrock 0.45.0 with one change, in vendor/rig-bedrock/src/request.rs: a
-# conversation's cache checkpoint is placed after a reasoning turn too. Drop
-# this when a release of rig-bedrock places it.
-[patch.crates-io]
-rig-bedrock = { path = "vendor/rig-bedrock" }

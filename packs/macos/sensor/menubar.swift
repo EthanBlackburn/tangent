@@ -92,7 +92,6 @@ struct WatchStatus {
     let pid: Int32?
     let startedAt: String?
     let updatedAt: String
-    let mode: String
     let models: String
     let checked: Int
     let flagged: Int
@@ -101,13 +100,12 @@ struct WatchStatus {
     let recentAlerts: [AlertItem]
     let error: String?
     let needsFda: Bool
-    let authError: String?
     /// How long the models take in this run, in seconds, the median and
     /// the 95th percentile: the judge a request, and an alert from flagged
     /// to its review's verdict. Nil until there is one.
     let judgeSeconds: (p50: Double, p95: Double)?
     let reviewSeconds: (p50: Double, p95: Double)?
-    /// This run's tokens, cost and rate, as the watcher works them out:
+    /// This run's tokens and rate, as the watcher works them out:
     /// numbers by name, a node's output speed under `speed.<node>`.
     let usage: [String: Double]
     /// Sessions not yet judged: how many are being gathered and how many
@@ -189,7 +187,6 @@ struct WatchStatus {
             pid: pidVal,
             startedAt: dict["started_at"] as? String,
             updatedAt: s("updated_at"),
-            mode: s("mode"),
             models: s("models"),
             checked: n("checked"),
             flagged: n("flagged"),
@@ -198,7 +195,6 @@ struct WatchStatus {
             recentAlerts: recent,
             error: dict["error"] as? String,
             needsFda: dict["needs_fda"] as? Bool ?? false,
-            authError: dict["auth_error"] as? String,
             judgeSeconds: spread(dict["judge_seconds"]),
             reviewSeconds: spread(dict["review_seconds"]),
             usage: {
@@ -227,37 +223,57 @@ struct WatchStatus {
     }
 }
 
-/// One way to judge this Mac, from `tangent status --json`'s `choices`: the
-/// model on this Mac, or a provider's pair.
-struct ModelChoice: Identifiable {
-    var id: String { provider.isEmpty ? name : provider }
-    let provider: String
-    /// Who serves the models, and the models, each in a few words.
+/// The model that judges this Mac, from `tangent status --json`'s `model`.
+struct LocalModel {
+    /// Where it runs, and the model, each in a few words.
     let name: String
     let models: String
-    /// What `tangent` is run with to start it.
-    let args: [String]
-    let current: Bool
-    /// Whether it can be started from here, where there is nobody to ask.
+    /// Whether this Mac can run it.
     let ready: Bool
     /// When it cannot, why.
     let note: String?
-    /// Configurable environment variables (API keys / AWS profile).
-    let envVars: [ProviderEnvVar]
 
-    static func parse(_ dict: [String: Any]) -> ModelChoice? {
-        guard let name = dict["name"] as? String, let args = dict["args"] as? [String], !args.isEmpty
-        else { return nil }
-        let envVars = (dict["env_vars"] as? [[String: Any]] ?? []).compactMap(ProviderEnvVar.parse)
-        return ModelChoice(
-            provider: dict["provider"] as? String ?? name.lowercased(),
+    static func parse(_ dict: [String: Any]) -> LocalModel? {
+        guard let name = dict["name"] as? String else { return nil }
+        return LocalModel(
             name: name,
             models: dict["models"] as? String ?? "",
-            args: args,
-            current: dict["current"] as? Bool ?? false,
             ready: dict["ready"] as? Bool ?? false,
-            note: dict["note"] as? String,
-            envVars: envVars
+            note: dict["note"] as? String
+        )
+    }
+}
+
+/// Where the install of the model and its engine stands, from `tangent
+/// model status --json`. One install runs on a Mac at a time, whoever
+/// started it (this app, `tangent model fetch`, the watch), and this is the
+/// one thing all of them say of it.
+struct ModelInstall: Equatable {
+    enum State: String { case absent, fetching, ready, failed }
+    let state: State
+    /// What is being fetched, while something is.
+    let fetching: String?
+    /// The bytes that are here, of how many.
+    let have: Int64
+    let total: Int64
+    /// Why the last install stopped, where it failed.
+    let error: String?
+
+    var fraction: Double { total > 0 ? min(1, Double(have) / Double(total)) : 0 }
+
+    /// The same, as under way: what is shown from the moment one is started.
+    var begun: ModelInstall {
+        ModelInstall(state: .fetching, fetching: nil, have: have, total: total, error: nil)
+    }
+
+    static func parse(_ dict: [String: Any]) -> ModelInstall? {
+        guard let state = (dict["state"] as? String).flatMap(State.init(rawValue:)) else { return nil }
+        return ModelInstall(
+            state: state,
+            fetching: dict["fetching"] as? String,
+            have: (dict["have"] as? NSNumber)?.int64Value ?? 0,
+            total: (dict["total"] as? NSNumber)?.int64Value ?? 0,
+            error: dict["error"] as? String
         )
     }
 }
@@ -369,14 +385,20 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     private var answered: [String: String] = [:]
     private var windowController: TangentWindowController?
     private var busyAction: String?
-    /// Who can judge this Mac, as `tangent status --json` last listed them.
-    private var modelChoices: [ModelChoice] = []
     /// Where macOS is asked of Tangent's jobs, and whether it is being asked.
     private let jobsQueue = DispatchQueue(label: "tangent.menubar.jobs", qos: .utility)
     private var readingJobs = false
-    /// Whether the window has been opened on the models for nobody having
-    /// been picked, which it is once a start.
-    private var askedForModel = false
+    /// Whether the window has been opened by itself for Tangent never
+    /// having been started, which it is once a start.
+    private var openedUnasked = false
+    /// The model's install: when it is next asked after, whether it is
+    /// being asked after, whether the first run has been gone on with (it
+    /// is started unasked from there), and the one this menu bar started.
+    private var installTimer: Timer?
+    private var installTicks = 0
+    private var readingInstall = false
+    private var installWanted = false
+    private var installer: Process?
 
     init(watchDir: String, tangentBin: String) {
         self.watchDir = watchDir
@@ -407,7 +429,11 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         }
         store.onReloadRequested = { [weak self] in
             self?.reload()
-            self?.refreshModelChoices()
+            self?.refreshModel()
+        }
+        store.onInstallModel = { [weak self] again in
+            self?.installWanted = true
+            self?.installModel(again: again)
         }
     }
 
@@ -454,11 +480,26 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         // on opens at the first run, not at a window with nothing in it
         store.onboarding = store.firstRunPageAtStart()
         reload()
-        refreshModelChoices()
+        refreshModel()
+        refreshInstall()
 
         // Lightweight liveness + relative-time refresh (5s).
         timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.reload()
+        }
+        // The model's install, asked after each second while one is under
+        // way or the first run is shown, every five while there is none,
+        // and not at all once the model is here.
+        installTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.store.install?.state != .ready else {
+                self.installTimer?.invalidate()
+                self.installTimer = nil
+                return
+            }
+            self.installTicks += 1
+            let shown = self.store.install?.state == .fetching || self.store.onboarding != nil
+            if shown || self.installTicks % 5 == 0 { self.refreshInstall() }
         }
 
         // Only launchd's: one opened by hand would end and not come back.
@@ -470,6 +511,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
     func applicationWillTerminate(_ notification: Notification) {
         DistributedNotificationCenter.default().removeObserver(self)
         timer?.invalidate()
+        installTimer?.invalidate()
         dirSource?.cancel()
         if dirFd >= 0 { Darwin.close(dirFd) }
     }
@@ -504,7 +546,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             endForTheNewApp(windowOpen: true)
             return
         }
-        if store.needsModel { store.selectedTab = .models }
         openMainWindow()
     }
 
@@ -622,38 +663,28 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         return FileManager.default.fileExists(atPath: esPath)
     }
 
-    private var activeAuthError: String? {
-        guard currentStatus?.isAlive == true,
-              let err = currentStatus?.authError, !err.isEmpty
-        else { return nil }
-        return err
-    }
-
     private func updateIcon() {
         guard let button = statusItem.button else { return }
         let status = currentStatus
         let alive = status?.isAlive ?? false
         let needsFda = status?.needsFda ?? false
-        let hasAuthErr = activeAuthError != nil
         let hasError = (status?.state == "error") && !alive
         let unread = unacknowledgedAlerts
         // a judge that is down or behind, or a sensor that drops events,
         // while the watch runs
         let trouble = alive ? (status?.modelsTrouble ?? status?.sensorTrouble) : nil
 
-        button.appearsDisabled = !alive && unread.isEmpty && !needsFda && !hasError && !hasAuthErr
-            && !store.needsModel
+        button.appearsDisabled = !alive && unread.isEmpty && !needsFda && !hasError
+            && !store.neverStarted
 
         let dotColor: NSColor?
         if !unread.isEmpty {
             dotColor = .systemRed
             button.toolTip = "Tangent — \(unread.count) alert\(unread.count == 1 ? "" : "s") to review"
-        } else if needsFda || hasAuthErr || hasError {
+        } else if needsFda || hasError {
             dotColor = .systemOrange
             if needsFda {
                 button.toolTip = "Tangent — Grant Full Disk Access"
-            } else if hasAuthErr {
-                button.toolTip = "Tangent — \(AuthProblem(activeAuthError ?? "").short)"
             } else {
                 button.toolTip = "Tangent — Attention needed"
             }
@@ -664,9 +695,9 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             dotColor = nil
             let count = status?.checked ?? 0
             button.toolTip = "Tangent — Watching this Mac (\(count) checked)"
-        } else if store.needsModel {
+        } else if store.neverStarted {
             dotColor = .systemOrange
-            button.toolTip = "Tangent — Needs configuration"
+            button.toolTip = "Tangent — Not started"
         } else {
             dotColor = nil
             button.toolTip = "Tangent — Paused"
@@ -699,7 +730,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let status = currentStatus
         let alive = status?.isAlive ?? false
         let needsFda = status?.needsFda ?? false
-        let authErr = activeAuthError
         let hasError = (status?.state == "error") && !alive
         let unread = unacknowledgedAlerts
 
@@ -721,11 +751,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             headerTitle = "Needs Full Disk Access"
             headerSymbol = "exclamationmark.triangle.fill"
             headerColor = .systemOrange
-        } else if let authErr {
-            let problem = AuthProblem(authErr)
-            headerTitle = problem.title
-            headerSymbol = problem.aKeyMendsIt ? "key.slash.fill" : "exclamationmark.triangle.fill"
-            headerColor = .systemOrange
         } else if hasError {
             headerTitle = "Watcher Stopped (Error)"
             headerSymbol = "exclamationmark.circle.fill"
@@ -738,8 +763,8 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             headerTitle = "Watching this Mac"
             headerSymbol = "circle.fill"
             headerColor = .systemGreen
-        } else if store.needsModel {
-            headerTitle = "Needs configuration"
+        } else if store.neverStarted {
+            headerTitle = "Not started"
             headerSymbol = "exclamationmark.circle.fill"
             headerColor = .systemOrange
         } else {
@@ -758,33 +783,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             let modelItem = NSMenuItem(title: "  \(models)", action: nil, keyEquivalent: "")
             modelItem.isEnabled = false
             menu.addItem(modelItem)
-        }
-
-        // Who judges: the model on this Mac, or a provider's pair. Providers
-        // without a saved key open the key sheet instead of staying greyed out.
-        if !modelChoices.isEmpty {
-            let pickItem = NSMenuItem(title: "Models", action: nil, keyEquivalent: "")
-            let pickMenu = NSMenu()
-            pickMenu.autoenablesItems = false
-            for (index, choice) in modelChoices.enumerated() {
-                let canConfigureKey = !choice.envVars.isEmpty
-                let suffix = (!choice.ready && canConfigureKey) ? " (Set key…)" : ""
-                let item = NSMenuItem(
-                    title: "\(choice.name)  ·  \(choice.models)\(suffix)",
-                    action: #selector(chooseModels(_:)), keyEquivalent: "")
-                item.target = self
-                item.tag = index
-                item.state = choice.current ? .on : .off
-                item.isEnabled = (choice.ready || canConfigureKey) && busyAction == nil
-                item.toolTip = choice.note
-                pickMenu.addItem(item)
-            }
-            pickMenu.addItem(.separator())
-            let manageKeys = NSMenuItem(title: "Manage API Keys…", action: #selector(openModelsTab), keyEquivalent: "")
-            manageKeys.target = self
-            pickMenu.addItem(manageKeys)
-            pickItem.submenu = pickMenu
-            menu.addItem(pickItem)
         }
 
         if alive, let status {
@@ -814,21 +812,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             fda.target = self
             fda.image = symbolImage("lock.shield", color: .systemOrange)
             menu.addItem(fda)
-        }
-
-        if let authErr {
-            menu.addItem(.separator())
-            // a key is offered only for what a key mends; the rest opens the
-            // window, where the provider's own words are
-            let aKeyMendsIt = AuthProblem(authErr).aKeyMendsIt
-            let fixKey = NSMenuItem(
-                title: aKeyMendsIt ? "Update API Key…" : "See Why…",
-                action: aKeyMendsIt ? #selector(openUpdateActiveKey) : #selector(openMainWindow),
-                keyEquivalent: "")
-            fixKey.target = self
-            fixKey.image = symbolImage(aKeyMendsIt ? "key.fill" : "exclamationmark.triangle.fill", color: .systemOrange)
-            fixKey.toolTip = authErr
-            menu.addItem(fixKey)
         }
 
         // 4. Recent Alerts section
@@ -867,12 +850,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             pause.target = self
             pause.isEnabled = (busyAction == nil)
             menu.addItem(pause)
-        } else if store.needsModel {
-            let choose = NSMenuItem(title: "Choose a Model…", action: #selector(openModelsTab), keyEquivalent: "")
-            choose.target = self
-            menu.addItem(choose)
         } else {
-            let resume = NSMenuItem(title: "Resume Watching", action: #selector(resumeWatching), keyEquivalent: "")
+            let resume = NSMenuItem(
+                title: store.neverStarted ? "Start Watching" : "Resume Watching",
+                action: #selector(resumeWatching), keyEquivalent: "")
             resume.target = self
             resume.isEnabled = (busyAction == nil)
             menu.addItem(resume)
@@ -921,19 +902,6 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         openMainWindow()
     }
 
-    @objc private func openModelsTab() {
-        store.selectedTab = .models
-        openMainWindow()
-    }
-
-    @objc private func openUpdateActiveKey() {
-        store.selectedTab = .models
-        if let active = modelChoices.first(where: { $0.current }), !active.envVars.isEmpty {
-            store.keySheetChoice = active
-        }
-        openMainWindow()
-    }
-
     @objc private func openFullDiskAccess() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
             NSWorkspace.shared.open(url)
@@ -955,7 +923,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Uninstall Tangent?"
-        alert.informativeText = "Tangent stops watching this Mac and no longer starts at login. Saved API keys are removed. Your logs are kept. Afterwards, move Tangent to the Trash."
+        alert.informativeText = "Tangent stops watching this Mac and no longer starts at login. Your logs are kept. Afterwards, move Tangent to the Trash."
         alert.addButton(withTitle: "Uninstall")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -997,7 +965,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
                 self?.busyAction = nil
                 self?.store.busyAction = nil
                 self?.reload()
-                self?.refreshModelChoices()
+                self?.refreshModel()
                 // The first run says it on its page, under the button that
                 // was pressed, which is still there to press again. Anywhere
                 // else it is said in a dialog of its own.
@@ -1012,24 +980,10 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
         }
     }
 
-    @objc private func chooseModels(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, sender.tag < modelChoices.count else { return }
-        let choice = modelChoices[sender.tag]
-        if !choice.ready {
-            guard !choice.envVars.isEmpty else { return }
-            store.selectedTab = .models
-            store.keySheetChoice = choice
-            openMainWindow()
-            return
-        }
-        guard !choice.current else { return }
-        runTangentCLI(choice.args, busyLabel: "Switching models…")
-    }
-
-    /// Asks tangent who can judge this Mac, off the main thread: which is in
-    /// use, and which have what they need. It is asked at the start and after
-    /// each command run from here, not each time the menu opens.
-    private func refreshModelChoices() {
+    /// Asks tangent whether this Mac can run its model, off the main thread.
+    /// It is asked at the start and after each command run from here, not
+    /// each time the menu opens.
+    private func refreshModel() {
         let bin = tangentBin
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let proc = Process()
@@ -1043,32 +997,85 @@ private final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDe
             let data = out.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             guard let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let listed = dict["choices"] as? [[String: Any]]
+                  let model = (dict["model"] as? [String: Any]).flatMap(LocalModel.parse)
             else { return }
-            let choices = listed.compactMap(ModelChoice.parse)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.modelChoices = choices
-                self.store.choices = choices
-                // Installed with nobody picked: the window is where one is,
-                // and it opens there once, by itself. At the first run, where
-                // this Mac has not had it; at the models, where it has.
+                self.store.model = model
+                if self.installWanted { self.installModel(again: false) }
+                // Installed and never started: the window is where it is
+                // started, and it opens once, by itself. At the first run,
+                // where this Mac has not had it.
                 if let page = self.store.firstRunPageToResume() {
-                    self.askedForModel = true
+                    self.openedUnasked = true
                     self.store.onboarding = page
                     self.openMainWindow()
-                } else if self.store.needsModel && !self.askedForModel && self.store.onboarding == nil {
-                    self.askedForModel = true
-                    self.openModelsTab()
+                } else if self.store.neverStarted && !self.openedUnasked && self.store.onboarding == nil {
+                    self.openedUnasked = true
+                    self.openMainWindow()
                 }
                 self.updateIcon()
             }
         }
     }
 
-    /// `tangent up` asks for a password the first time, and for the model
-    /// when it is not on this Mac, and from here there is nobody to ask: the
-    /// way on is the same command in a terminal.
+    /// Asks tangent where the model's install stands, off the main thread,
+    /// and starts one where the first run has been gone on with and there
+    /// is none.
+    private func refreshInstall() {
+        guard !readingInstall else { return }
+        readingInstall = true
+        let bin = tangentBin
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["model", "status", "--json"]
+            let out = Pipe()
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = out
+            proc.standardError = FileHandle.nullDevice
+            var read: ModelInstall?
+            if (try? proc.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                read = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).flatMap(ModelInstall.parse)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readingInstall = false
+                if var read {
+                    // one this menu bar has just started has not taken its
+                    // lock yet: it is under way all the same
+                    if read.state == .absent, self.installer?.isRunning == true { read = read.begun }
+                    if self.store.install != read { self.store.install = read }
+                }
+                if self.installWanted { self.installModel(again: false) }
+            }
+        }
+    }
+
+    /// Starts the model's install, where this Mac can run the model, none
+    /// of it is under way and nothing is here: `tangent model fetch`, left
+    /// to run by itself. It is asked for as the first run is gone on with,
+    /// and is not started twice: the install is one, under tangent's lock,
+    /// and a second `fetch` would only wait for the first. One that failed
+    /// is started again only when asked to (`again`), by its button.
+    private func installModel(again: Bool) {
+        guard store.model?.ready == true, installer?.isRunning != true, let stands = store.install else { return }
+        guard stands.state == .absent || (again && stands.state == .failed) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: tangentBin)
+        proc.arguments = ["model", "fetch"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return }
+        installer = proc
+        store.install = stands.begun
+    }
+
+    /// `tangent up` asks for a password the first time, and from here there
+    /// is nobody to ask: the way on is the same command in a terminal.
     private func sayFailed(_ what: String, args: [String]) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()

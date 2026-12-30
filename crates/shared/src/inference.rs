@@ -28,12 +28,11 @@ pub struct InferenceConfig {
     /// System prompt (relative to the file that names it).
     pub prompt_file: PathBuf,
 
-    /// A JSON Schema (relative to the file that names it) the reply must satisfy,
-    /// enforced by the model's API: `response_format` on an OpenAI-compatible
-    /// server, structured output on Anthropic and Bedrock. Without one, an
-    /// `openai` server is asked for JSON mode (any object) and an `anthropic`
-    /// or `bedrock` model is held to the prompt alone. Either way the node reads the reply as JSON and
-    /// nothing else: a reply that is not a JSON object lands as the error.
+    /// A JSON Schema (relative to the file that names it) the reply must
+    /// satisfy, which the server is asked to enforce (`response_format`).
+    /// Without one, the server is asked for JSON mode (any object). Either
+    /// way the node reads the reply as JSON and nothing else: a reply that
+    /// is not a JSON object lands as the error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_file: Option<PathBuf>,
 
@@ -69,8 +68,7 @@ pub struct InferenceConfig {
 
     /// What becomes of records whose request never got an answer to read:
     /// the model could not be reached (no reply, a dropped connection, a
-    /// 429 or a 5xx, every try) or would not serve the key (a 401, a 403,
-    /// a sign-in that has run out). `pass`, the default, sends them on with
+    /// 429 or a 5xx, every try) or would not serve the key (a 401, a 403). `pass`, the default, sends them on with
     /// the error where the answer would be. `hold` keeps them in the state
     /// store and asks again each minute until the model answers, so an
     /// outage leaves nothing unjudged: they go on late, and in the order
@@ -78,15 +76,6 @@ pub struct InferenceConfig {
     /// way, since asking again gets the same.
     #[serde(default, skip_serializing_if = "Unreached::is_pass")]
     pub unreached: Unreached,
-
-    /// Asks the provider to keep the prompt for the requests that follow,
-    /// where it can: what is read back costs a tenth or less of what it
-    /// would, and writing it costs a quarter more at Anthropic and Bedrock.
-    /// Worth it for a node asked more often than every five minutes whose
-    /// prompt is long enough for its model to keep (some 2,000 tokens or
-    /// more). A plugin's conversation asks for it itself, a turn at a time.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cache: bool,
 }
 
 /// [`InferenceConfig::unreached`].

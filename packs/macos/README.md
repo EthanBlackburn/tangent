@@ -14,7 +14,7 @@ one config:
 ```bash
 cd examples/macos
 tangent plugin compile --config tangent.yaml
-tangent watch --config haiku.yaml                 # or tangent.yaml: a local model
+tangent watch --config tangent.yaml               # a model on a server of yours: JUDGE_URL, JUDGE_MODEL
 tail -f alerts.ndjson                           # in another terminal
 ```
 
@@ -71,7 +71,7 @@ sees it:
 
 | event | kept when |
 |---|---|
-| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are |
+| `exec` | always: every program run, with its arguments and working directory; its environment cut to the names that steer a program (an agent's `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, the `OTEL_EXPORTER_OTLP_*` endpoints, and the headers they set by name only, their values being keys; code every process loads, `NODE_OPTIONS`, `DYLD_INSERT_LIBRARIES` and the other `DYLD_*` paths, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `BASH_ENV`, `GIT_SSH_COMMAND`; where traffic goes and whom it trusts, the `*_PROXY` variables without their passwords, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `CURL_HOME`, `PYTHONHTTPSVERIFY`, `GIT_SSL_NO_VERIFY`, `GIT_CONFIG_GLOBAL`; where a package tool fetches from, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `PIP_CONFIG_FILE`, `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL` and npm's `registry` and `userconfig` settings (`npm_config_*`), an index or registry URL without its password; and npm's `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_name` and `npm_package_version`, which name the package script running) and counted, since a program's environment is where its keys are; `exec.secret_env` is the names alone of the variables that hold a secret, one with a key in its vendor's format in its value or a non-empty one named for a key, a token, a secret or a password |
 | `open` | a write to any group below, or a read of any of them but what runs at login, which every shell reads |
 | `close` | `modified`, on a group |
 | `create`, `rename`, `unlink` | on a group (`rename` by either name) |
@@ -95,7 +95,9 @@ Mac stealer's browser stores and wallets (`src/paths.rs` has the paths):
 
 Each record carries the program that acted (`process`: path, signing
 identity, Developer ID team, platform, uid, tty, the responsible app, and for
-node, Python, bun or a shell running a file the script it runs as `name`)
+node, Python, bun or a shell running a file the script it runs as `name`,
+with `script_sha256`, the SHA-256 of that file as the sensor read it just
+after the start, when it is a plain file of a megabyte or less)
 and `parents`, the programs above it nearest first, each by its name (else
 its path) and the arguments it was given after it, cut at 80 bytes, so
 the npm above a package's script says `test` or `install`, and `lineage`,
@@ -106,7 +108,7 @@ snapshot, or long gone); or `…`, with more above. A record with no `parents` r
 from nowhere, and four in five programs on a Mac are launchd's own children.
 `responsible` names the process macOS holds responsible, when it is another
 (the app a helper works for, the terminal a command was typed in). All from a process
-tree the plugin keeps in state from `fork`, `exec` and `exit` (the pack
+tree the plugin keeps in memory (`state_backend: lru`) from `fork`, `exec` and `exit` (the pack
 runs the pipeline on one worker, which keeps the events in order; an entry
 lasts a day, or ten minutes once its process exits, and is written again
 every ten minutes its process is at work, with the entries above it, so a
@@ -125,7 +127,14 @@ parent is launchd (a service or an app) or a login or sshd (a terminal tab, a
 remote shell), else the oldest the tree knows; a terminal tab, an agent
 started before the log, or an app, with everything it went on to run. It has
 the entry's pid (`id`), who it is (`entry`) and the five minutes the event
-falls in (`window`). `_norm.actor` is the job the
+falls in (`window`); and, on a run of a launchd job, the job (`job`,
+`<uid>/<label>`: the user it runs as and the label launchd knows it by).
+launchd starts a job as `xpcproxy <label>`, as root, which then becomes the
+job's program under the same pid and as the job's user, and the job's
+program and everything it goes on to run carry it. A label of one start is
+no job's: an app's (`application.…`), a service's instance (one that ends in
+a UUID), or a service started for an app, whose xpcproxy is given the app's
+pid as well. `_norm.actor` is the job the
 record belongs to, as Elastic's group leader and Apple's responsible process
 say: the leader of its process group, which a shell makes of a command line
 (`claude`, `npm install`) and an app of itself, so Claude Code's `git` and
@@ -298,7 +307,12 @@ environment or did something rarer first, then the busiest; one program under tw
 different parents is two), what it is (path, signing
 identity, team, platform, tty), what started it (`parents`, the whole chain,
 and `responsible`), the commands it
-ran with how often (each as the record holds it; a program whose start is in
+ran with how often (each as the record holds it, but for a build's lines to
+its compiler: when a program that did nothing but start, and is no shell,
+interpreter or JavaScript runtime, has more than 8,000 bytes of command
+lines, its lines of 400 bytes or more with the same options and words,
+differing only in paths and option values, are shown as the first of them
+with how many more there were; a program whose start is in
 an earlier summary, or before the log, has `ran_earlier`, the start of its
 command line as the tree kept it and each of its later records carries it,
 `process.command`), what it did to the files in the groups above (created,
@@ -330,6 +344,25 @@ alone. The records are in the lake like any other, for the reviewer and for
 Apple service launchd started, under whatever job name, that then did
 nothing the log records.
 
+Another is not judged twice: a window whose every program did exactly what
+a window the judge passed, or the reviewer called `benign`, held before.
+Exactly is each program's signature (a vendor's Developer ID or Apple's),
+the programs above it, and everything it did in full: each command line
+with its working directory, each file with what was done to it, each
+destination with its port. A program with no vendor's signature, one run
+from a scratch directory, and a shell or an interpreter started on a line of
+code or on its input are never known this way, so their windows are always
+judged. A script is: `bash` and `node` are signed by Apple and by Node.js
+whatever they are handed, so a script is known by its interpreter's
+signature, its name and `script_sha256`, and the same file with one line
+changed is judged again. A job launchd runs every hour is then read once,
+and again when its script or what it does changes. The hash is of the one
+file the interpreter was started on: what that file loads as it runs (a
+module it imports, a file it sources) is not in it, and shows only in what
+the program then did. It is read a moment after the start, so a program
+that swaps the file in between is hashed as what it left there. A script the
+sensor could not read has no hash, and is never known.
+
 Nothing is left out of a summary for the session having done a great deal,
 which a session can do on purpose: twenty-five commands run twice once hid
 the one run once. A summary longer than 32,000 bytes goes to the judge in
@@ -355,6 +388,20 @@ flag for evidence and flagged again. `macos_verdicts` is where the repeat
 stops, since it passes on a verdict only when a person has not been told of
 it in that turn, or, in a session with no turns (a terminal tab, an app),
 in that hour.
+
+A launchd job's runs are one session to that memory. Each run is a new pid,
+so by pid a job that runs every two minutes is seven hundred sessions a day,
+each a stranger to the judge and each told of. `so_far` and the reviewer's
+mark are kept under `session.job` where a record has one, so a run's summary
+carries the judge's account of the runs before it and what a review found of
+them, and a `look` at the job is passed on once an hour, not once a run. A
+`flag` after that hour's `look` is still passed on. Every run is still
+summed up and judged. The memory is the job's label, its user and its
+program (the run's `session.entry`, which for a job is the program launchd
+started and not `xpcproxy`): a label is its author's to choose, and the same
+label loaded again with another program starts with no memory. The job's
+script after someone has changed it is still the same job to this memory,
+which is what the judge reads each run for.
 
 The judge pack's judge reads them as JSON lines, with `judge.md` as its
 brief and `judge.schema.json` as its answer, which `judge.yaml` names in
@@ -387,10 +434,10 @@ and plugin refresh.
 The judge reads a summary, marks freely, and cannot look anything up, so
 most of what it marks is ordinary work. Plugin `macos_review` (`review/`,
 `review.yaml`) is a stage after `macos_verdicts` that gives each alert to a
-stronger model with the lake to query. It holds a conversation with
-inference node `reviewer` (tangent's `model.chat`): Claude Sonnet 5 on
-Bedrock unless REVIEW_MODEL names another, `review.md` as its brief, the
-alert, and three tools. `query` runs the model's SQL (tangent's `lake.query`,
+model with the lake to query. It holds a conversation with
+inference node `reviewer` (tangent's `model.chat`): a model on a server of
+yours (REVIEW_URL, REVIEW_MODEL and REVIEW_API_KEY, with the judge's
+defaults), `review.md` as its brief, the alert, and three tools. `query` runs the model's SQL (tangent's `lake.query`,
 DataFusion) on one table, `records`: a view over the lake's Parquet files
 for the seven days before the alert, ending where the alert does, with a
 column for each field a question turns on (the event, the session, the
@@ -425,7 +472,7 @@ its review, and the table ends that long after the alert's last event, so a
 replay's review sees what a live one would. A
 grouped plugin has workers of its own, so a review that takes a minute
 holds up neither the capture nor the judge; reviews themselves go three at a
-time (the plugin's `workers: 4`), a turn given two minutes and three tries before
+time (the reviewer's `concurrency`), a turn given two minutes and three tries before
 the review is an error. An alert still waiting when tangent stops is not
 reviewed: its record says `review.error`, and the alert stands. One still
 waiting when the input ends (a saved capture read through) is reviewed
@@ -448,20 +495,17 @@ each query's result.
 What steers an agent or runs later does its work through what it says, and
 the log never holds that: a cloned repository's `.claude/settings.json` is
 a team's permission list or a telemetry redirect, and the events are the
-same. So `read_file` gives the reviewer a file as it is now, with its size
-and when it last changed, when the log gives a reason to read it: an
-interpreter ran it as a script, or the pack keeps it as an agent's settings,
-instructions, MCP servers or extensions or as something that runs later (a
-login item, a hook, an rc file, a git config). A file the pack keeps as
-credentials or as an agent's transcripts is never read, whatever the log
-says of it: the path decides, by the rules the pack marks records with, so
-a key named on a command line (`python --version ~/.ssh/id_ed25519`, which
-the log holds as a script run) is refused like any other. A link is read
-only when the file it leads to may be, so a settings file that is a link
-to a key is refused; macOS's own links (`/tmp` to `/private/tmp`) are not
-that, and a script in `/tmp` is read by either name. A script the log
-wrote from `~` is the owner's, the `home` in the plugin's `config` or the
-`HOME` tangent runs with, not another user's file of the same name. Only a
+same. A package's code, a script that ran and a project's own files are the
+same case: whether an install script is a build step or a theft is in the
+file. So `read_file` gives the reviewer any file it asks for as it is now,
+with its size and when it last changed (of a program, the text found in
+it), but for what the pack keeps as credentials or as an agent's
+transcripts: those are never read, and the path decides, by the rules the
+pack marks records with. A link to one is refused too, so a settings file
+that is a link to a key is not read; macOS's own links (`/tmp` to
+`/private/tmp`) are not that, and a script in `/tmp` is read by either
+name. A path the log wrote from `~` is the owner's, the `home` in the
+plugin's `config` or the `HOME` tangent runs with. Only a
 regular file's first 20,000 bytes are read, and of a binary one (a
 compiled property list) the text found in it. What is read goes to the
 model with the records, and `took.files` in the review names each file it
@@ -477,13 +521,11 @@ for the kept groups only, never a file's content or a connection's), that
 the judge's answer is a lead and not a finding, and that the days before
 show what is routine on this Mac.
 
-The alert is in the conversation's first message, with the columns, and the
-provider keeps the conversation so far for each next turn, on Bedrock too
-(tangent's rig-bedrock places the checkpoint after a turn with thinking in
-it, which 0.45.0 would not: vendor/rig-bedrock). `alert_with_prompt: true`
-in the plugin's `config` puts the alert beside the brief instead; it gives
-text an attacker wrote the standing of the brief, which is why it is not the
-default, and with the conversation kept it saves nothing.
+The column guide and `review-files.md` go in the system prompt, the same
+for every review, and the alert goes in the conversation's first user
+message. `alert_with_prompt: true` in the plugin's `config` puts the alert
+beside the brief instead; it gives text an attacker wrote the standing of
+the brief, which is why it is not the default.
 
 `tangent watch` puts each review that stands to the Mac's owner, as a
 notification: one called `malicious`, with a sound, or `unresolved`,
@@ -503,27 +545,37 @@ attacker can write into, so it reaches the app as data and is only ever
 shown. Nothing reads the answers yet: they are the record of what you said
 each alert was.
 
+A query the model has already asked is not run again: it is told the answer
+is above, and the query is one of its twenty all the same. Once the twenty
+are spent the model is offered `report` alone. When the model refuses the
+conversation for its length (`context_length_exceeded`), the results it was
+last given are withdrawn and it reports on what it had read before them.
+
+A result is held to the room the review has left as well as to 12,000
+characters. The room is counted from what the model says each turn read
+(`usage`) and an estimate of what has been added since, against the size
+of the model's context. Nothing tells the reviewer that size but a
+refusal that names it (llama.cpp's `n_ctx`, OpenAI's "maximum context
+length"): the first one does, the size is kept in the state store for a
+day under the node's name, and until then 12,000 characters is the only
+bound. With the size known, one result may take half of what is left
+beside 2,000 tokens kept for the answer.
+
+A result over its bound is an error that shows none of it. The error
+says how large the result is and the most that is shown, how many rows it
+has, and which one or two columns hold the most characters, so that the
+model can tell whether to ask for fewer rows (a narrower WHERE, a LIMIT)
+or for less of a column (leave it out, or a part of it with `substr`).
+
 A review that fails is an `error` in the alert's `review` and the alert
 stands: the model's content filter stopped it, which what a worm leaves in
-a log can set off, or it gave no report within its twenty queries. On
-tangent-eval's macOS suite the filter stopped one review in seven, nearly
-all of them of attacks the judge had flagged.
+a log can set off, or it gave no report within its twenty queries.
 
-The reviewer was measured as the script it was before it was a plugin
-(`review.py`, the same brief, tools and model): on that suite's 91 alerts,
-from the log alone (its files are nowhere on disk; tangent-eval's
-macos/README.md has the run), it cleared all eleven look-alikes' alerts and
-36 of 39 on ordinary sessions, so 37 alerts were left to read, at twelve
-cents and 23 seconds an alert. Of 40 attacks that had an alert, 34 still
-stood and six were cleared, each a `look` it read as the owner's own doing:
-a cloned repository's hook or rule, a script from Downloads. Nothing the
-judge had flagged was cleared. What tells those six from their look-alikes
-is what a file says, which is what `read_file` is for: with the cloned
-repository's settings file on disk, the reviewer named the collector its
-telemetry was sent to, and called the look-alike's permission list benign. So a `benign` is a reason to read an alert last, not to drop it,
-least of all one the judge flagged. The plugin has run on three saved alerts
-of that kind, with the script's verdicts on each; the suite has not been run
-through it.
+What tells an attack from its look-alike is often what a file says, which
+is what `read_file` is for: a cloned repository's settings file names the
+collector its telemetry is sent to, or is a permission list. A `benign` is a
+reason to read an alert last, not to drop it, least of all one the judge
+flagged.
 
 ## The cases
 
@@ -588,9 +640,9 @@ a record at a time, without its grouping). The plugin drops records, so `make fi
 refuses to rewrite `expected.json`; after a change, run the test and copy
 `test_out.ndjson` into it once you have read the diff.
 In `review/`, `cargo test` checks the reviewer's loop against a made-up
-model, the view's bounds, and what a long result is cut to; what `read_file`
-shows and refuses (a key, a link to a file it may not read, a directory;
-a binary's text), and which files the log lets it read. tangent's own tests
+model, the view's bounds, and that a result too long is an error that says what of it is large; what `read_file`
+shows and refuses (a key, a link to one, a directory; a binary's text).
+tangent's own tests
 cover what a statement can read and cannot do (`lake.query`), and the
 source: the snapshot's rows, the connections tcpdump's packets make and the
 prompts a transcript holds (`cargo test -p tangent-runtime sources::macos`),

@@ -2,7 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   The watch: `tangent watch mac`, as the person, with the bundle's tangent.
-  Who judges is read from service.json, and the keys from the Keychain.
 
   It names no ProcessType: as Background, macOS throttles the watch's disk
   reads, and a reviewer's query of the lake that takes half a second takes
@@ -20,7 +19,6 @@
         <string>tangent</string>
         <string>watch</string>
         <string>mac</string>
-        <string>--keychain</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>

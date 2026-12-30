@@ -102,7 +102,7 @@ interface model {
   /// One turn with inference node `node`. `request` is JSON:
   ///
   ///   {"messages": [...], "tools": [{"name", "description", "parameters"}],
-  ///    "cache": true, "trace": "..."}
+  ///    "trace": "..."}
   ///
   /// A message is `{"role": "user", "text": "..."}`; or, ahead of the
   /// others, `{"role": "system", "text": "..."}`, which is added to the
@@ -110,8 +110,7 @@ interface model {
   /// calls the model made, `{"role": "user", "results": [{"id", "name",
   /// "text", "error": false}]}` with each call's `id` and `name` as the reply
   /// gave them, or a reply's `message` sent back as it came. `parameters` is
-  /// a JSON Schema. `cache` asks the provider to keep the prompt so far for
-  /// the next turn, where it can. `trace` names the conversation, and has
+  /// a JSON Schema. `trace` names the conversation, and has
   /// its turns told as they happen: each a line of JSON logged at target
   /// `tangent::agent` with the trace (what the last calls were given back,
   /// then the turn or its error), which a Mac's watch writes to

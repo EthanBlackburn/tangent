@@ -80,28 +80,25 @@ built from a checkout: `make test PLUGINS=compile`, then `make run PLUGINS=compi
 `export PLUGINS=compile` once. It installs the Rust WASM toolchain first
 (`./setup.sh toolchain`). `make fetch` puts the release's builds back.
 
-The judge defaults to a local model on `:8080`
-([packs/judge](/packs/judge#the-model) says how to serve it). For a hosted one,
-include `../../packs/judge/hosted.yaml` in place of `ingest.yaml` in
-`tangent.yaml`: the same judge without the local model's sampling settings,
-which a hosted model refuses on every request. Then name it:
+The judge is a model on an OpenAI-compatible server of yours, on `:8080` by
+default ([packs/judge](/packs/judge#the-model) says how to serve it). To
+name another:
 
 ```bash
-JUDGE_URL=https://api.openai.com/v1 JUDGE_MODEL=gpt-5.1 JUDGE_API_KEY=$OPENAI_API_KEY make run
+JUDGE_URL=http://localhost:11434/v1 JUDGE_MODEL=gpt-oss:20b make run
 ```
 
 ## The second reviewer
 
 `make run REVIEW=1` runs [review.yaml](review.yaml) instead: the same
-pipeline, and each actor's alerts settled by a stronger model that can
-query the lake ([packs/judge](/packs/judge#the-second-reviewer)): Claude
-Sonnet 5 on Bedrock, signed in as `AWS_PROFILE` in `AWS_REGION`
-(us-west-2 when unset), or the model `REVIEW_MODEL` names. An actor's alerts
+pipeline, and each actor's alerts settled by a model that can
+query the lake ([packs/judge](/packs/judge#the-second-reviewer)): a server
+of yours, which `REVIEW_URL` and `REVIEW_MODEL` name, the judge's by
+default. An actor's alerts
 wait a little over an hour, until the lake has their records, and go to
 `reviews.ndjson` with `review`: a verdict (`malicious`, `benign` or
 `unresolved`), an explanation and what to check first. `alerts.ndjson` is
-written as before. It costs money and sends records to a second model, so
-it is its own config.
+written as before.
 
 ## Try it
 
@@ -160,7 +157,7 @@ describe.
 
 34 of the sequences in [tangent-eval's cases](https://github.com/EthanBlackburn/tangent-eval/tree/main/cases) are this example's, as the real sources write them, 28 that should flag and 6 that must not. Half follow disclosed compromises of 2025 and 2026 ([tangent-eval's cases README](https://github.com/EthanBlackburn/tangent-eval/tree/main/cases#cases-from-disclosed-incidents-20252026) has the table and sources): TeamPCP's Trivy and LiteLLM, the axios hijack, nx/s1ngularity, Shai-Hulud's second wave, tj-actions/changed-files, Railway's environment-variable breach, Vercel via Context.ai. The rest are the classics: root login, CloudTrail stopped, a bucket made public, MFA off, impossible travel, a Gmail forwarding rule, a branch protection removed.
 
-This shape, an actor's records thirty at a time with ten before them, is not measured yet. The two before it, over tangent-eval's cases and 38 days of synthetic ordinary traffic: a judge reading every record in batches with each org's history as context (Claude Haiku 4.5) flagged 38 to 39 of the 40 positives, 1 of 11 negatives and 13 of 16,199 ordinary records; a rulebook gate in front of a local 30B judge, 38 of 40 and 2 of 11.
+This shape, an actor's records thirty at a time with ten before them, is not measured yet. One before it, over tangent-eval's cases: a rulebook gate in front of a local 30B judge flagged 38 of the 40 positives and 2 of the 11 negatives.
 
 The packs' fixtures were cut from eight of the cases; `make test` runs them, needs no model, and runs in CI.
 

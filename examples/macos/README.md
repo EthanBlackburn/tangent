@@ -13,7 +13,7 @@ once a turn. One config, one process.
 ```bash
 ../enrich/setup.sh data                        # once: the address tables that name a connection's network owner
 tangent plugin compile --config review.yaml    # once: the pack's plugins, and the reviewer's
-tangent watch --config haiku.yaml                # Claude Haiku on Bedrock, AWS_PROFILE set; or tangent.yaml, a local model
+tangent watch --config tangent.yaml             # a model on a server of yours: JUDGE_URL, JUDGE_MODEL
 tail -f alerts.ndjson                          # in another terminal
 ```
 
@@ -44,12 +44,12 @@ was asked").
 
 `tangent watch --config review.yaml` also gives each alert a second look
 (packs/macos/README.md, "The second reviewer"): a stage of the pipeline in
-which Claude Sonnet 5 on Bedrock (REVIEW_MODEL for another) reads the
+which a model on a server of yours (REVIEW_URL and REVIEW_MODEL, the
+judge's by default) reads the
 alert, queries the lake, reads the scripts and the agent settings the log
 points to (never credentials or transcripts), and writes what happened and
 whether it was malicious to `reviews.ndjson`, as soon as the alert is
-raised. It uses the AWS credentials the Haiku
-judge does.
+raised.
 
 Each review that stands (called `malicious` or `unresolved`) then comes up
 as a notification on this Mac, with three buttons, "Not me", "Not sure" and
@@ -67,18 +67,12 @@ a sink that takes the source itself (packs/macos/README.md has the lines).
 
 - `tangent.yaml`: the judge pack, the macos pack's two plugins, the `macos`
   source, the lake, and packs/macos's brief and answer schema in place
-  of the judge's, the summaries sent as JSON lines; a local
-  OpenAI-compatible model by default (`JUDGE_URL`, `JUDGE_MODEL`,
+  of the judge's, the summaries sent as JSON lines; the model is an
+  OpenAI-compatible server of yours (`JUDGE_URL`, `JUDGE_MODEL`,
   packs/judge/README.md). The judge pack brings behavior-baseline's two
   plugins, which nothing routes to here: `tangent watch` says so, and they
   never run.
-- `haiku.yaml`: the same on Claude Haiku 5.5 through Bedrock,
-  `us.anthropic.claude-haiku-5-5` (the cross-region profile; Converse refuses
-  the bare model id on demand), thinking briefly before each verdict (adaptive,
-  low effort). It includes the judge pack's
-  `hosted.yaml` after `tangent.yaml`, which takes out the local model's
-  sampling settings: Haiku 5.5 refuses them.
-- `review.yaml`: haiku.yaml with the second reviewer as a stage: plugin
+- `review.yaml`: tangent.yaml with the second reviewer as a stage: plugin
   `macos_review` after `macos_verdicts`, `reviews.ndjson`, and the dialog.
 
 The pack runs the pipeline on one worker, which keeps a process's events in

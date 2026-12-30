@@ -1,7 +1,7 @@
 # macos: Endpoint Security's events from a Mac, as packs/macos/sensor writes
 # them, into finished records, by one plugin,
 # `macos`: every program run (its environment cut to the names that steer an
-# AI agent), and the writes and telling reads on an agent's settings,
+# AI agent, and the names alone of those that hold a secret), and the writes and telling reads on an agent's settings,
 # instructions, MCP config, transcripts and plugins, on credentials and on
 # what runs at login; the rest dropped. Include it in your config with
 # judge.yaml (the judge, with the brief and answer for a Mac's sessions in
@@ -25,6 +25,12 @@ plugins:
     module_type: rust
     path: .
     prebuilt: { repo: EthanBlackburn/tangent, workflow: .github/workflows/attest-packs.yml }   # the release's component, its build attested (tangent plugin fetch)
+    # The process tree is kept in memory, not in the pipeline's SQLite file:
+    # it is written three times for every process started, and a commit a
+    # write was gigabytes an hour on a Mac that is building. A restart
+    # begins it again from the source's list of what is running.
+    state_backend: lru
+    state_max_entries: 500000    # ten to fifteen minutes of exited processes are held: room for 500 started a second
     tests:
       - input: tests/input.json
         expected: tests/expected.json

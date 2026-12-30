@@ -450,7 +450,7 @@ mod tests {
     const LINES: &str = "sources:\n  lines: { type: tcp, bind_address: \"127.0.0.1:9\" }\n";
 
     /// The model the tests' inference nodes name.
-    const MODEL: &str = "models:\n  m: { type: openai, model: m }\n";
+    const MODEL: &str = "models:\n  m: { model: m }\n";
 
     /// An input names its node, found in whichever map defines it.
     #[test]
@@ -682,17 +682,17 @@ mod tests {
                  sinks:\n  out: {{ type: blackhole, inputs: [judge] }}\n"
             ))
         };
-        with("{ type: openai, url: \"http://localhost:1/v1\", model: m, serve: { command: [serve, m], env: { A: b } } }")
+        with("{ url: \"http://localhost:1/v1\", model: m, serve: { command: [serve, m], env: { A: b } } }")
             .validate()
             .unwrap();
         let e = with(
-            "{ type: openai, url: \"http://localhost:1/v1\", model: m, serve: { command: [] } }",
+            "{ url: \"http://localhost:1/v1\", model: m, serve: { command: [] } }",
         )
         .validate()
         .unwrap_err()
         .to_string();
         assert_eq!(e, "model m: `serve.command` names no program");
-        let e = with("{ type: anthropic, api_key: k, model: m, serve: { command: [serve] } }")
+        let e = with("{ api_key: k, model: m, serve: { command: [serve] } }")
             .validate()
             .unwrap_err()
             .to_string();
@@ -707,7 +707,7 @@ mod tests {
     #[test]
     fn a_model_no_node_names_is_a_warning() {
         let cfg = config(&format!(
-            "{LINES}{MODEL}  spare: {{ type: anthropic, model: s }}\n\
+            "{LINES}{MODEL}  spare: {{ model: s }}\n\
              inference:\n  judge: {{ model: m, prompt_file: p.txt, inputs: [lines] }}\n\
              sinks:\n  out: {{ type: blackhole, inputs: [judge] }}\n"
         ));

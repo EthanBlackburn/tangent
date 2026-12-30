@@ -65,6 +65,35 @@ pub const RUNS_CODE: &[&str] = &[
     "expect",
 ];
 
+/// The JavaScript runtimes: programs that run the code they are handed, as
+/// [`RUNS_CODE`] are.
+pub const RUNTIMES: [&str; 3] = ["node", "bun", "deno"];
+
+/// Whether the program at `path` runs the code it is handed, so that its
+/// own identity says nothing of what it does: [`RUNS_CODE`] and
+/// [`RUNTIMES`], by the name before any version.
+pub fn runs_code(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNS_CODE.contains(&name) || RUNTIMES.contains(&name)
+}
+
+/// A program's command lines past this many bytes are shown with the ones
+/// that are alike as one ([`alike`]): a quarter of what one request to the
+/// judge holds, in one program's command lines. Under it every line is
+/// shown as it was, so a session of some dozens of commands is read whole.
+pub const ALIKE_BYTES: usize = 8_000;
+/// Only a line this long is shown as one with the lines like it. What a
+/// person types, an agent writes or a script runs a hundred times over
+/// (`cat` on each key it found, `dscl` on each account) is shorter, and
+/// there the paths are what happened; a build tool's line to its compiler
+/// is longer, and its paths are the build's own files.
+pub const ALIKE_LINE: usize = 400;
+/// The line that stands for the ones like it is shown by this much of its
+/// start and of its end.
+pub const ALIKE_START: usize = 600;
+pub const ALIKE_END: usize = 300;
+
 /// Whether a session's records in one window are macOS starting a service
 /// of its own and nothing more. Every one of them is a program starting:
 /// an Apple platform binary, by its code signature; from the sealed system
@@ -142,12 +171,109 @@ pub fn cut(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
+/// A long string by its first `start` bytes and its last `end`, with how
+/// many between them were left out, as the `macos` plugin writes a command
+/// line of tens of thousands of bytes.
+pub fn ends(s: &str, start: usize, end: usize) -> String {
+    if s.len() <= start + end {
+        return s.to_string();
+    }
+    let (mut a, mut b) = (start, s.len() - end);
+    while !s.is_char_boundary(a) {
+        a -= 1;
+    }
+    while !s.is_char_boundary(b) {
+        b += 1;
+    }
+    format!("{} … {} bytes … {}", &s[..a], b - a, &s[b..])
+}
+
+/// Whether an argument is a path: one that begins at the root, at a home or
+/// at `.`, whatever is in it; or one with a `/` in it that holds nothing a
+/// file's name seldom does (`src/main.c`, but not `s|^\./||`).
+pub fn is_path(a: &str) -> bool {
+    let rooted = ["/", "~/", "./", "../"].iter().any(|at| a.starts_with(at));
+    let plain = |c: char| c.is_alphanumeric() || "_.-+@%,:=~/".contains(c);
+    rooted || (a.contains('/') && a.chars().all(plain))
+}
+
+/// What two command lines of one program share when they are alike: the
+/// names of their options, and every word that is not an option's value or
+/// a path. A build starts its compiler some hundreds of times with the same
+/// options, each time on another file; those lines have one of these, and
+/// the summary shows the first of them with how many there were.
+///
+/// - An option is an argument that begins with `-`. Its name is what comes
+///   before `=`, or before a path written against it (`-I/opt/include` is
+///   `-I`).
+/// - An option's value is the argument after one written without `=`, and
+///   is not part of this: `--crate-name anyhow` and `--crate-name serde` are
+///   alike. So is an argument after an option that takes none, which
+///   nothing here can tell from a value.
+/// - A path ([`is_path`]) is not part of it either. `NAME=/a/path` keeps
+///   its name.
+/// - Any other argument is kept as it is: `push` and `pull`, a host's name,
+///   a number, `sed`'s script. So is one with `://` in it, wherever it
+///   stands: two lines that name two addresses are not alike.
+///
+/// The options and words are a set: one more `--extern` does not make
+/// another kind of line.
+///
+/// None for a line that hands something to a shell, an interpreter or a
+/// runtime ([`runs_code`], named bare or under a `bin`): `ssh host sh -c
+/// '…'`, `env python3 x.py`, `sudo bash`. What follows is code, and such a
+/// line is like no other.
+pub fn alike(args: &[String]) -> Option<String> {
+    let mut said: BTreeSet<String> = BTreeSet::new();
+    let mut value_next = false;
+    for a in args {
+        let option = a.len() > 1 && a.starts_with('-') && a != "--";
+        if !option {
+            let named = match a.rsplit_once('/') {
+                Some((dir, name)) => (dir == "bin" || dir.ends_with("/bin")) && runs_code(name),
+                None => runs_code(a),
+            };
+            if named {
+                return None;
+            }
+        }
+        if a.contains("://") {
+            said.insert(a.clone());
+            value_next = false;
+        } else if a == "--" {
+            value_next = false;
+        } else if option {
+            let name = a.split('=').next().unwrap_or(a);
+            let name = name.split('/').next().unwrap_or(name);
+            said.insert(name.to_string());
+            value_next = !a.contains('=');
+        } else if value_next {
+            value_next = false;
+        } else if !is_path(a) {
+            said.insert(match a.split_once('=').filter(|(_, v)| is_path(v)) {
+                Some((name, _)) => format!("{name}="),
+                None => a.clone(),
+            });
+        }
+    }
+    Some(said.into_iter().collect::<Vec<_>>().join("\u{1f}"))
+}
+
+/// A command line a program was started with.
+struct Ran {
+    line: String,
+    /// how often
+    n: usize,
+    /// what it shares with the lines like it ([`alike`])
+    alike: String,
+}
+
 #[derive(Default)]
 pub struct Program {
     events: usize,
     about: Map<String, Value>,
-    /// commands in the order first run, with how often
-    ran: Vec<(String, usize)>,
+    /// commands in the order first run
+    ran: Vec<Ran>,
     /// what it was started to do before these records, as the tree kept
     /// it: for a program with nothing in `ran`
     earlier: Option<String>,
@@ -157,6 +283,9 @@ pub struct Program {
     /// there were than are kept
     edits: BTreeMap<String, Edit>,
     env: Map<String, Value>,
+    /// the variables holding a secret it was started with or without,
+    /// against the program that started it: `+NAME`, `-NAME`
+    secret_env: BTreeSet<String>,
     facts: BTreeSet<String>,
     /// events that are neither a run nor a file, each as [`gist`] says
     other: Vec<Value>,
@@ -212,6 +341,7 @@ impl Program {
             || !self.edits.is_empty()
             || !self.facts.is_empty()
             || !self.env.is_empty()
+            || !self.secret_env.is_empty()
             || !self.other.is_empty()
             || !self.connected.is_empty()
     }
@@ -327,21 +457,32 @@ pub fn note(p: &mut Program, r: &Value) {
     let event = s(r, "/event").unwrap_or("");
     let who = program_of(r);
     if event == "exec" {
-        let args = match r.pointer("/exec/args") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .skip(1)
-                .map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join(" "),
-            Some(other) => format!("<arguments: {other}>"),
-            None => String::new(),
+        let each: Option<Vec<String>> = match r.pointer("/exec/args") {
+            Some(Value::Array(a)) => Some(
+                a.iter()
+                    .skip(1)
+                    .map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        let args = match (&each, r.pointer("/exec/args")) {
+            (Some(each), _) => each.join(" "),
+            (None, Some(other)) => format!("<arguments: {other}>"),
+            (None, None) => String::new(),
         };
         let args = agent_command(&args).unwrap_or(args);
         let line = format!("{who} {args}").trim_end().to_string();
-        match p.ran.iter_mut().find(|(c, _)| *c == line) {
-            Some((_, n)) => *n += 1,
-            None => p.ran.push((line, 1)),
+        match p.ran.iter_mut().find(|ran| ran.line == line) {
+            Some(ran) => ran.n += 1,
+            None => {
+                // a line that is like no other is its own kind
+                let alike = each
+                    .as_deref()
+                    .and_then(alike)
+                    .unwrap_or_else(|| line.clone());
+                p.ran.push(Ran { line, n: 1, alike });
+            }
         }
         if let Some(Value::Object(env)) = r.pointer("/exec/env") {
             p.env.extend(env.clone());
@@ -528,6 +669,89 @@ pub fn key_of(r: &Value) -> (String, Vec<String>) {
     (program_of(r), above)
 }
 
+/// A program's command lines as the summary shows them, the most run first:
+/// each with how often, when more than once.
+///
+/// `fold` is for a program that did nothing on record but start, and is not
+/// one that runs the code it is handed. Past [`ALIKE_BYTES`] of command
+/// lines, its lines of [`ALIKE_LINE`] bytes and more that are alike
+/// ([`alike`]) are one line: the first of them, by its start and its end,
+/// with how many more there were and how often they ran in all. A shorter
+/// line, and a line like no other, is shown as it was. What
+/// this leaves out is the other files a compiler was given and the other
+/// values of its options, and the lake has each of those lines. It is not
+/// done for a program with a file, a connection, a steering variable or
+/// any other event on it in the window, whose every command line may be
+/// the one that explains it; nor for a shell, an interpreter or a runtime,
+/// whose arguments are what it does.
+fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
+    let said = |line: &str, n: usize| {
+        if n > 1 {
+            format!("{line} ×{n}")
+        } else {
+            line.to_string()
+        }
+    };
+    let bytes: usize = ran.iter().map(|r| r.line.len()).sum();
+    if !fold || bytes <= ALIKE_BYTES {
+        ran.sort_by_key(|r| std::cmp::Reverse(r.n));
+        return ran.iter().map(|r| json!(said(&r.line, r.n))).collect();
+    }
+    // (the first line, how often all of them ran, how many lines)
+    let mut kinds: Vec<(Ran, usize, usize)> = Vec::new();
+    for r in ran {
+        let long = |r: &Ran| r.line.len() >= ALIKE_LINE;
+        let like = kinds
+            .iter_mut()
+            .find(|(first, _, _)| long(&r) && long(first) && first.alike == r.alike);
+        match like {
+            Some((_, n, lines)) => {
+                *n += r.n;
+                *lines += 1;
+            }
+            None => {
+                let n = r.n;
+                kinds.push((r, n, 1));
+            }
+        }
+    }
+    kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+    kinds
+        .into_iter()
+        .map(|(first, n, lines)| {
+            if lines == 1 {
+                return json!(said(&first.line, n));
+            }
+            json!(format!(
+                "{} … and {} more like it but for paths and option values ({n} starts in all)",
+                ends(&first.line, ALIKE_START, ALIKE_END),
+                lines - 1
+            ))
+        })
+        .collect()
+}
+
+/// The names of the variables holding a secret that a program was started
+/// with (`exec.secret_env`, the `macos` plugin's: names, never a value).
+fn secret_env(r: &Value) -> BTreeSet<&str> {
+    let names = r.pointer("/exec/secret_env").and_then(Value::as_array);
+    names.into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The variables holding a secret that the session's programs were started
+/// with: those of most of its starts, since every program under one shell
+/// or one agent is handed the same ones. They are said once, for the
+/// session, and a program says only how its own differ from those of the
+/// program that started it.
+fn usual_secret_env(records: &[Value]) -> BTreeSet<&str> {
+    let mut starts: BTreeMap<BTreeSet<&str>, usize> = BTreeMap::new();
+    for r in records.iter().filter(|r| r["event"] == "exec") {
+        *starts.entry(secret_env(r)).or_default() += 1;
+    }
+    let most = starts.into_iter().max_by_key(|(_, n)| *n);
+    most.map(|(names, _)| names).unwrap_or_default()
+}
+
 /// One session's records, in the order they came, into its summary.
 pub fn summary(id: &str, records: &[Value]) -> Value {
     let first = &records[0];
@@ -535,6 +759,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let mut programs: Vec<((String, Vec<String>), Program)> = Vec::new();
     // what the person asked an agent: the session's, not a program's
     let mut asked: Vec<Value> = Vec::new();
+    let usual = usual_secret_env(records);
+    // pid -> what it was last started with, in these records
+    let mut held: BTreeMap<i64, BTreeSet<&str>> = BTreeMap::new();
     for r in records {
         if r["event"] == "prompt" {
             let mut m = Map::new();
@@ -580,22 +807,35 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             }
         }
         note(&mut programs[i].1, r);
+        if r["event"] == "exec" {
+            // against what started it: itself, when a program goes on as
+            // another (`env X=1 cmd`); its parent; and when that started
+            // before these records, the session's usual
+            let now = secret_env(r);
+            let of = |k: &str| r.pointer(k).and_then(Value::as_i64);
+            let (pid, ppid) = (of("/process/pid"), of("/process/ppid"));
+            let before = [pid, ppid].into_iter().flatten().find_map(|p| held.get(&p));
+            let before = before.unwrap_or(&usual);
+            let differs = &mut programs[i].1.secret_env;
+            differs.extend(now.difference(before).map(|n| format!("+{n}")));
+            differs.extend(before.difference(&now).map(|n| format!("-{n}")));
+            if let Some(pid) = pid {
+                held.insert(pid, now);
+            }
+        }
     }
     programs.sort_by_key(|p| std::cmp::Reverse((p.1.telling(), p.1.events)));
     let shown: Vec<Value> = programs
         .into_iter()
         .map(|((who, _), p)| {
+            let only_started = !p.telling();
             let mut m = Map::new();
             m.insert("program".into(), json!(who));
             m.extend(p.about);
             m.insert("events".into(), json!(p.events));
             if !p.ran.is_empty() {
-                let mut ran: Vec<(String, usize)> = p.ran;
-                ran.sort_by_key(|r| std::cmp::Reverse(r.1));
-                let lines: Vec<Value> = ran
-                    .into_iter()
-                    .map(|(c, n)| json!(if n > 1 { format!("{c} ×{n}") } else { c }))
-                    .collect();
+                let runs_code = m.get("path").and_then(Value::as_str).is_none_or(runs_code);
+                let lines = lines(p.ran, only_started && !runs_code);
                 m.insert("ran".into(), Value::Array(lines));
             } else if let Some(earlier) = p.earlier {
                 m.insert("ran_earlier".into(), json!(earlier));
@@ -636,6 +876,9 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             if !p.env.is_empty() {
                 m.insert("env".into(), Value::Object(p.env));
             }
+            if !p.secret_env.is_empty() {
+                m.insert("secret_env".into(), json!(p.secret_env));
+            }
             if !p.other.is_empty() {
                 m.insert("other".into(), Value::Array(p.other));
             }
@@ -671,6 +914,20 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
         if let Some(m) = rec["session"].as_object_mut() {
             m.remove("turn");
         }
+    }
+    // the launchd job this is a run of. Not the first record's: that is
+    // launchd's xpcproxy starting, before the job's program and its user.
+    // The run's entry point is that program too, not the xpcproxy it began
+    // as: the job's memory is kept under both, and a label alone is its
+    // author's to choose
+    if let Some(run) = records.iter().find(|r| s(r, "/session/job").is_some()) {
+        rec["session"]["job"] = run["session"]["job"].clone();
+        if let Some(entry) = s(run, "/session/entry") {
+            rec["session"]["entry"] = json!(tilde(entry));
+        }
+    }
+    if !usual.is_empty() {
+        rec["session"]["secret_env"] = json!(usual);
     }
     if !asked.is_empty() {
         rec["asked"] = Value::Array(asked);

@@ -1,9 +1,8 @@
 TANGENT ?= tangent
 
-# The judge: any OpenAI-compatible endpoint, a local model on :8080 by default
-# (packs/judge/ingest.yaml has the defaults). A hosted one, with
-# packs/judge/hosted.yaml in place of ingest.yaml in tangent.yaml:
-#   JUDGE_URL=https://api.openai.com/v1 JUDGE_MODEL=gpt-5.1 JUDGE_API_KEY=$OPENAI_API_KEY make run
+# The judge: a server of yours that speaks the OpenAI chat completions API,
+# on :8080 by default (packs/judge/ingest.yaml has the defaults). Another:
+#   JUDGE_URL=http://localhost:11434/v1 JUDGE_MODEL=gpt-oss:20b make run
 
 # The sources. Each reads its API directly and wakes up when its credential is
 # set, in the environment or on the command line (make run GITHUB_ORG=acme
@@ -31,9 +30,8 @@ TANGENT ?= tangent
 PLUGINS ?= fetch
 
 # REVIEW=1 adds the second reviewer (review.yaml): each actor's alerts settled
-# by Claude Sonnet 5 on Bedrock with the lake to query, in reviews.ndjson.
-# It signs in as AWS_PROFILE in AWS_REGION (us-west-2 when unset);
-# REVIEW_MODEL names another model.
+# by a model with the lake to query, in reviews.ndjson. REVIEW_URL and
+# REVIEW_MODEL name it, a server of yours as the judge's is.
 CONFIG := $(if $(REVIEW),review.yaml,tangent.yaml)
 
 setup:

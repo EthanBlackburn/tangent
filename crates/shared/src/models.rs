@@ -3,23 +3,19 @@ use std::collections::BTreeMap;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
-/// A model, as tangent reaches it: where it is served, which model, with
-/// whose credentials, and how hard it may be pushed. An inference node names
-/// one (`model: <name>`) and holds what is asked of it. Nodes that name the
-/// same entry share its `concurrency`: a server that answers one request at a
-/// time is asked one at a time, whoever asks, a conversation's turn before
-/// the request of a node's records.
+/// A model, as tangent reaches it: where it is served, which model, and how
+/// hard it may be pushed. It is a model on a server of yours, which speaks
+/// the OpenAI chat completions API (Magnitude, llama-server, mlx_lm.server,
+/// Ollama, vLLM). An inference node names one (`model: <name>`) and holds
+/// what is asked of it. Nodes that name the same entry share its
+/// `concurrency`: a server that answers one request at a time is asked one
+/// at a time, whoever asks, a conversation's turn before the request of a
+/// node's records.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
-    /// The API it is served through.
-    #[serde(rename = "type")]
-    pub kind: ModelKind,
-
-    /// Base URL of the chat completions API (`openai`); [`DEFAULT_URL`] when
-    /// unset. `anthropic` and `responses` take one only to reach their API at
-    /// another address (a gateway), and `bedrock` reads none, so none of them
-    /// gets a default.
+    /// Base URL of the server's chat completions API; [`DEFAULT_URL`] when
+    /// unset.
     #[serde(
         default,
         deserialize_with = "some_string",
@@ -27,23 +23,17 @@ pub struct ModelConfig {
     )]
     pub url: Option<String>,
 
-    /// The key: an `openai` server's bearer token, e.g.
-    /// "${OPENAI_API_KEY}", or `anthropic`'s or `responses`'s, which need
-    /// one, e.g. "${ANTHROPIC_API_KEY}".
+    /// The server's bearer token, where it asks for one, e.g.
+    /// "${MODEL_SERVER_KEY}".
     #[serde(default, skip_serializing)]
     pub api_key: Option<SecretString>,
 
-    /// Model id as the server knows it, e.g. `mlx-community/GLM-4.7-Flash-4bit`,
-    /// `claude-haiku-5-5` or `us.anthropic.claude-haiku-5-5`.
+    /// Model id as the server knows it, e.g. `mlx-community/GLM-4.7-Flash-4bit`.
     pub model: String,
 
-    /// AWS settings, for `bedrock`.
-    #[serde(default)]
-    pub aws: AwsConfig,
-
     /// Requests in flight at once to this model, from every node that names
-    /// it and every worker together. Three unless it is written: a hosted
-    /// model takes more, and a server that answers one at a time is given 1.
+    /// it and every worker together. Three unless it is written: a server
+    /// that answers one at a time is given 1.
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 
@@ -61,9 +51,9 @@ pub struct ModelConfig {
     pub retries: u32,
 
     /// The model asked what this one declines: an id the same server knows,
-    /// e.g. `claude-sonnet-5`, asked with the same key and limits. A request
-    /// is declined when the reply says the model refused it or the provider
-    /// filtered it (`stop_reason: refusal`, `finish_reason: content_filter`);
+    /// asked with the same key and limits. A request is declined when the
+    /// reply says the model refused it or the server filtered it
+    /// (`finish_reason: content_filter`);
     /// it is then sent once more, as it was, to this model, and that reply
     /// is the reply. Unset, a declined request is the node's error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,41 +81,13 @@ pub struct ServeConfig {
     pub env: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelKind {
-    /// An OpenAI-compatible chat completions endpoint at `url`: OpenAI,
-    /// mlx_lm.server, llama-server, vLLM, Bedrock's OpenAI endpoint, ...
-    Openai,
-    /// Anthropic's own Messages API, with `api_key`.
-    Anthropic,
-    /// Amazon Bedrock through the Converse API, with the AWS credential chain.
-    Bedrock,
-    /// OpenAI's Responses API, with `api_key`: what its models that think
-    /// take tools through, which chat completions refuses them.
-    Responses,
-}
-
-/// A `bedrock` model's AWS settings.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AwsConfig {
-    /// Region; the SDK's default when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    /// Profile; the default credential chain when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-}
-
-/// Where an `openai` model that names no `url` is asked.
+/// Where a model that names no `url` is asked.
 pub const DEFAULT_URL: &str = "http://localhost:8080/v1";
 
 impl ModelConfig {
-    /// Gives an `openai` model without a `url` the default, as the config
-    /// shows it. An `anthropic` or `bedrock` model keeps what it was given.
+    /// Gives a model without a `url` the default, as the config shows it.
     pub fn default_url(&mut self) {
-        if self.kind == ModelKind::Openai && self.url.is_none() {
+        if self.url.is_none() {
             self.url = Some(DEFAULT_URL.into());
         }
     }

@@ -527,11 +527,11 @@ private func acceptLoop(
 // Keep dispatch sources alive for the lifetime of the daemon.
 private var activeSources: [DispatchSourceProtocol] = []
 
-/// Entrypoint for `tangent-sensor daemon`.
 /// The sensor's job, as launchd names it to the process it starts
 /// (jobs/, service.swift).
 private let daemonJob = "com.ethanblackburn.tangent.sensor.daemon"
 
+/// Entrypoint for `tangent-sensor daemon`.
 func runDaemon() -> Never {
     signal(SIGPIPE, SIG_IGN)
     let args = parseDaemonArgs()

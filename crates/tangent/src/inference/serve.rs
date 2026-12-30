@@ -314,7 +314,6 @@ fn read(
 mod tests {
     use super::*;
     use std::path::Path;
-    use tangent_shared::models::ModelKind;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -329,11 +328,9 @@ mod tests {
             .map(String::from)
             .to_vec();
         let model = ModelConfig {
-            kind: ModelKind::Openai,
             url: Some(url.to_string()),
             api_key: None,
             model: "m".into(),
-            aws: Default::default(),
             concurrency: 1,
             timeout_ms: 1_000,
             retries: 0,
