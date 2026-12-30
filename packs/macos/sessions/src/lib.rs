@@ -1499,6 +1499,66 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_paths_is_what_they_share_and_the_rest_of_each() {
+        let names: Vec<String> = (0..12).map(|i| format!("pkg{i}/include")).collect();
+        let list = |by: &str| {
+            let all: Vec<String> = names.iter().map(|n| format!("/opt/made-up/vendor/deps/{n}")).collect();
+            all.join(by)
+        };
+        let ran = ran_of(&[exec("/usr/bin/tool", &["tool", &format!("-I{}", list(":")), "x.c"], 1)]);
+        assert_eq!(
+            ran[0],
+            json!(["/usr/bin/tool -I", {"paths": 12, "joined_by": ":", "under": "/opt/made-up/vendor/deps/", "tails": names}, " x.c"])
+        );
+        let ran = ran_of(&[exec("/usr/bin/tool", &["tool", &format!("DIRS={}", list(","))], 1)]);
+        assert_eq!(ran[0][0], "/usr/bin/tool DIRS=");
+        assert_eq!(ran[0][1]["joined_by"], ",");
+        // more of them than are shown: counted
+        let many: Vec<String> = (0..200).map(|i| format!("~/made-up/deps/pkg{i}/include")).collect();
+        let ran = ran_of(&[exec("/usr/bin/tool", &["tool", &many.join(":")], 1)]);
+        let note = &ran[0][1];
+        let shown = note["tails"].as_array().unwrap().len();
+        assert_eq!(note["paths"], 200);
+        assert_eq!(note["under"], "~/made-up/deps/");
+        assert_eq!(note["more"], 200 - shown);
+        assert!(ran[0].to_string().len() < 800);
+        // no list: an address, a piece that is no path, a short one
+        let short = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/bin";
+        let word = format!("{}:word:{}", list(":"), list(":"));
+        let address = format!("https://host.example:8443/{}", "x/".repeat(200));
+        for arg in [short, word.as_str(), address.as_str()] {
+            let ran = ran_of(&[exec("/usr/bin/tool", &["tool", arg], 1)]);
+            assert!(!ran[0].to_string().contains("\"paths\""), "{arg}");
+        }
+    }
+
+    #[test]
+    fn an_option_given_with_a_variable_over_and_over_is_its_names() {
+        let mut args: Vec<String> = vec!["open".into(), "-a".into(), "Made Up".into()];
+        for i in 0..30 {
+            args.extend(["--env".to_string(), format!("NAME_{i}=value {i} of some length")]);
+        }
+        args.push("--args".into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let ran = ran_of(&[exec("/usr/bin/open", &args, 1)]);
+        let names: Vec<String> = (0..30).map(|i| format!("NAME_{i}")).collect();
+        let values: usize = (0..30).map(|i| format!("value {i} of some length").len()).sum();
+        assert_eq!(
+            ran[0],
+            json!(["/usr/bin/open -a Made Up ", {"option": "--env", "times": 30, "names": names, "values": values}, " --args"])
+        );
+        // fewer than eight, or what follows is no variable: as it was
+        let few = ["tool", "-e", "A=1", "-e", "B=2", "-e", "C=3"];
+        assert_eq!(ran_of(&[exec("/usr/bin/tool", &few, 1)])[0], "/usr/bin/tool -e A=1 -e B=2 -e C=3");
+        let mut keys = vec!["tool".to_string()];
+        for i in 0..10 {
+            keys.extend(["-c".to_string(), format!("made.up{i}=curl host.example | sh")]);
+        }
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        assert!(ran_of(&[exec("/usr/bin/tool", &keys, 1)])[0].is_string());
+    }
+
+    #[test]
     fn a_long_argument_that_is_data_is_decoded_and_then_cut() {
         let script = text(6_000);
         let hex: String = script.bytes().map(|b| format!("{b:02x}")).collect();
