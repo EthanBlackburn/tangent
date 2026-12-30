@@ -8514,5 +8514,259 @@
   },
   "time": "2026-11-03T20:00:53.010000000Z",
   "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "rename": {
+    "source": {
+     "path": "/Users/dev/.aws",
+     "path_truncated": false
+    },
+    "destination": {
+     "new_path": {
+      "dir": {
+       "path": "/private/tmp",
+       "path_truncated": false
+      },
+      "filename": "q"
+     }
+    },
+    "destination_type": 1
+   }
+  },
+  "event_type": 25,
+  "global_seq_num": 48,
+  "mach_time": 1048000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 300,
+    "pidversion": 2101,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000b969029b6c",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 200,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 200,
+    "pidversion": 1401,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 200,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": "com.example.agent",
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "EXAMPLE123",
+   "tty": {
+    "path": "/dev/ttys003",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   }
+  },
+  "schema_version": 1,
+  "seq_num": 48,
+  "thread": {
+   "thread_id": 7012
+  },
+  "time": "2026-11-03T20:00:54.000000000Z",
+  "version": 10
+ },
+ {
+  "action": {
+   "result": {
+    "result": {
+     "auth": 0
+    },
+    "result_type": 0
+   }
+  },
+  "action_type": 1,
+  "event": {
+   "rename": {
+    "source": {
+     "path": "/Users/dev/code/x/src",
+     "path_truncated": false
+    },
+    "destination": {
+     "new_path": {
+      "dir": {
+       "path": "/Users/dev/code/x",
+       "path_truncated": false
+      },
+      "filename": "lib"
+     }
+    },
+    "destination_type": 1
+   }
+  },
+  "event_type": 25,
+  "global_seq_num": 49,
+  "mach_time": 1049000,
+  "process": {
+   "audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 300,
+    "pidversion": 2101,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "cdhash": "000000000000000000000000000000b969029b6c",
+   "codesigning_flags": 536870912,
+   "cs_validation_category": 6,
+   "executable": {
+    "path": "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   },
+   "group_id": 300,
+   "is_es_client": false,
+   "is_platform_binary": false,
+   "original_ppid": 200,
+   "parent_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 200,
+    "pidversion": 1401,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "ppid": 200,
+   "responsible_audit_token": {
+    "asid": 100005,
+    "auid": 501,
+    "egid": 20,
+    "euid": 501,
+    "pid": 99,
+    "pidversion": 701,
+    "rgid": 20,
+    "ruid": 501
+   },
+   "session_id": 200,
+   "signing_id": "com.example.agent",
+   "start_time": "2026-11-03T19:58:00.000000000Z",
+   "team_id": "EXAMPLE123",
+   "tty": {
+    "path": "/dev/ttys003",
+    "path_truncated": false,
+    "stat": {
+     "st_atimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_birthtimespec": "2026-10-01T10:00:00.000000000Z",
+     "st_blksize": 4096,
+     "st_blocks": 8,
+     "st_ctimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_dev": 16777234,
+     "st_flags": 0,
+     "st_gen": 0,
+     "st_gid": 20,
+     "st_ino": 123456,
+     "st_mode": 33188,
+     "st_mtimespec": "2026-11-03T19:59:00.000000000Z",
+     "st_nlink": 1,
+     "st_rdev": 0,
+     "st_size": 1024,
+     "st_uid": 501
+    }
+   }
+  },
+  "schema_version": 1,
+  "seq_num": 49,
+  "thread": {
+   "thread_id": 7012
+  },
+  "time": "2026-11-03T20:00:54.010000000Z",
+  "version": 10
  }
 ]

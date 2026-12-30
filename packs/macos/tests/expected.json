@@ -1789,5 +1789,52 @@
    "job": "501/com.example.backup",
    "window": "2026-11-03T20:00"
   }
+ },
+ {
+  "ts": "2026-11-03T20:00:54.000000000Z",
+  "source": "macos",
+  "_norm": {
+   "actor": "com.example.agent",
+   "org": "dev"
+  },
+  "_facts": {
+   "credentials": true,
+   "notes": [
+    "a credential file: cloud, registry, SSH, signing or API keys, a browser's passwords or cookies, a wallet, a password manager's vault"
+   ]
+  },
+  "event": "rename",
+  "file": "/private/tmp/q",
+  "from": "/Users/dev/.aws",
+  "lineage": [
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "parents": [
+   "/bin/zsh",
+   "/usr/bin/login",
+   "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+   "/sbin/launchd"
+  ],
+  "process": {
+   "path": "/Users/dev/.local/share/agent/versions/2.0.0/agent",
+   "pid": 300,
+   "platform": false,
+   "ppid": 200,
+   "responsible": 99,
+   "signer": "com.example.agent",
+   "team": "EXAMPLE123",
+   "tty": "/dev/ttys003",
+   "uid": 501
+  },
+  "responsible": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+  "session": {
+   "entry": "/bin/zsh",
+   "id": "200",
+   "turn": "2026-11-03T20:00:45",
+   "window": "2026-11-03T20:00:45+000"
+  }
  }
 ]

@@ -156,6 +156,30 @@ pub fn group(path: &str) -> Option<Group> {
     rule_of(path).map(|r| r.group)
 }
 
+/// The group of the files the directory `dir` holds or is on the way to, by
+/// the first rule that names a place under it: `~/.ssh` holds credentials,
+/// and a repository's `.git` its hooks. For a rename, which moves every file
+/// under a directory to another name with no event on any of them. A file at
+/// `dir` itself is [`group`]'s.
+pub fn held(dir: &str) -> Option<Group> {
+    let mut d = tilde(dir);
+    d.push('/');
+    rules()
+        .iter()
+        .find(|r| {
+            if !r.prefix.is_empty() {
+                return r.prefix.starts_with(d.as_str());
+            }
+            // a rule for a name wherever it is: the directory's end is the
+            // start of that name (`/.git/` of `/.git/hooks/`), or all of it
+            let name = if r.within.is_empty() { r.suffix } else { r.within };
+            name.char_indices()
+                .filter(|(_, c)| *c == '/')
+                .any(|(at, _)| at > 0 && d.ends_with(&name[..=at]))
+        })
+        .map(|r| r.group)
+}
+
 /// A rule's jewel, by name: its own (`Keychain`), a credential's place
 /// (`~/.ssh`), or its group's (`MCP servers`).
 fn jewel_of(rule: &Rule) -> &'static str {
@@ -370,6 +394,24 @@ mod tests {
             assert_eq!(folder(file), own, "{file}");
         }
         assert!(w("/private/etc/pam.d/sudo").is_some());
+    }
+
+    /// A directory that holds what a rule names, or leads to it, has that
+    /// rule's group: its move is a move of every file under it.
+    #[test]
+    fn a_directory_holds_what_is_under_it() {
+        let h = |p: &str| held(p).map(Group::key);
+        assert_eq!(h("/Users/a/.ssh"), Some("credentials"));
+        assert_eq!(h("/Users/a/.aws"), Some("credentials"));
+        assert_eq!(h("/Users/a/Library/Keychains"), Some("credentials"));
+        assert_eq!(h("/Users/a/Library/LaunchAgents"), Some("persistence"));
+        assert_eq!(h("/Library/LaunchDaemons"), Some("persistence"));
+        assert_eq!(h("/Users/a/code/x/.git"), Some("persistence"));
+        assert_eq!(h("/Users/a/code/x/.claude"), Some("agent_settings"));
+        assert_eq!(h("/Users/a/.claude/plugins"), Some("agent_extensions"));
+        assert_eq!(h("/Users/a/code/x/src"), None);
+        assert_eq!(h("/Users/a/.sshd"), None);
+        assert_eq!(h("/private/tmp/q"), None);
     }
 
     #[test]

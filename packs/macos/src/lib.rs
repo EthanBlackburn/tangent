@@ -1670,8 +1670,14 @@ fn finished(rec: &Map<String, Value>) -> Option<(Map<String, Value>, Norm)> {
         "rename" => {
             let from = str_at(body, "/source/path")?.to_string();
             let to = destination(body)?;
-            // by either name, so what is moved out of a watched place is seen
-            let g = group(&to).or_else(|| group(&from));
+            // by either name; and a directory moved takes every file under it to
+            // another name, or brings files to names a rule has, with no event
+            // on any of them
+            let g = group(&to)
+                .or_else(|| group(&from))
+                .or_else(|| paths::held(&to))
+                .or_else(|| paths::held(&from));
+            // else for where it is, so what is moved out of a watched place is seen
             let to = match g {
                 Some(_) => to,
                 None => match unlisted(&actor, &to, "rename", time) {
