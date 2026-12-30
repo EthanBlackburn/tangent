@@ -353,9 +353,9 @@ fn repeats(text: &str) -> Vec<Value> {
 /// It goes by the form of the line alone, and only for runs of [`TEXT`]
 /// characters or more: a line with none is the string it was. Decoding is
 /// done once: text that was decoded is shown as it came out, whatever is
-/// encoded in it. Nothing else is taken out or cut short, however long the
-/// line: what is left is text somebody wrote to be run, and the summary
-/// goes out in parts for it.
+/// encoded in it. Nothing else is taken out or cut short here, however
+/// long the line. One argument longer than [`ARG_BYTES`] is cut where the
+/// line is put together ([`Line::argument`]).
 ///
 /// A command line cannot write one of these itself. Whatever it holds is
 /// inside a string, and the objects are the summary's alone: a line that
@@ -559,9 +559,151 @@ pub fn alike(args: &[String]) -> Option<String> {
     Some(said.into_iter().collect::<Vec<_>>().join("\u{1f}"))
 }
 
+/// One argument of a command line is shown whole up to this many bytes. Of
+/// the command lines of recorded sessions, nine in ten are under 230 bytes
+/// whole, and one argument longer than this was a file handed over as text
+/// (a profile, a script, a document) and never a path, an address or an
+/// option. Sixteen lines of 441 held three fifths of all the bytes.
+pub const ARG_BYTES: usize = 800;
+/// Of a longer argument: this much of its start,
+pub const ARG_START: usize = 300;
+/// this much from each of two places in what is between, a third and two
+/// thirds of the way in,
+pub const ARG_MID: usize = 100;
+/// and this much of its end.
+pub const ARG_END: usize = 200;
+
+/// A long text as what a summary shows of it: its start, two pieces from
+/// between and its end, and how many bytes were between each, in order.
+/// None for one of [`ARG_BYTES`] or fewer.
+///
+/// The start is what the text is (`(version 1)`, `#!/bin/sh`, `import`),
+/// the end is where a line that was added to one is, and the two pieces
+/// between say whether the middle is more of the same. They do not show
+/// what is in the middle: where they fall follows from the length, which
+/// is the author's to choose, and so a line put between them is not seen
+/// here. What is seen is that there was a middle, and how long. The
+/// record of the start holds the line whole.
+fn shortened(text: &str) -> Option<(Vec<&str>, Vec<usize>)> {
+    if text.len() <= ARG_BYTES {
+        return None;
+    }
+    let at = |mut i: usize| {
+        while !text.is_char_boundary(i) {
+            i += 1;
+        }
+        i
+    };
+    let (start, end) = (at(ARG_START), at(text.len() - ARG_END));
+    let third = (end - start) / 3;
+    let mut kept = vec![&text[..start]];
+    let mut left = Vec::new();
+    let mut from = start;
+    for i in 1..=2 {
+        let a = at(start + third * i - ARG_MID / 2);
+        let b = at(a + ARG_MID).min(end);
+        left.push(a - from);
+        kept.push(&text[a..b]);
+        from = b;
+    }
+    left.push(end - from);
+    kept.push(&text[end..]);
+    Some((kept, left))
+}
+
+/// A command line as a summary writes it: text, and between the text the
+/// summary's notes of what stood there ([`shown`]).
+#[derive(Default)]
+struct Line {
+    pieces: Vec<Value>,
+    text: String,
+    /// whether anything was written other than as it was
+    noted: bool,
+}
+
+impl Line {
+    /// The text so far, with the data in it said for what it is.
+    fn flush(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        match shown(&std::mem::take(&mut self.text)) {
+            Value::Array(pieces) => self.pieces.extend(pieces),
+            text => self.pieces.push(text),
+        }
+    }
+
+    /// The space before the next argument.
+    fn space(&mut self) {
+        self.text.push(' ');
+    }
+
+    fn note(&mut self, note: Value) {
+        self.flush();
+        self.pieces.push(note);
+        self.noted = true;
+    }
+
+    /// One argument: as it is, or a long one by its start, its end and two
+    /// pieces from between, with `{"cut": N}` for each N bytes left out and
+    /// on the first of them `of`, the argument's whole length.
+    ///
+    /// What an argument decodes to is as long as it is: a long run of hex
+    /// or base64 in it is decoded first ([`shown`]), and long text that
+    /// comes out is cut the same way, inside its note: `text` is its start,
+    /// `middle` the two pieces, `end` its end and `cut` the bytes of it not
+    /// shown.
+    fn argument(&mut self, arg: &str) {
+        if arg.len() <= ARG_BYTES {
+            self.text.push_str(arg);
+            return;
+        }
+        self.flush();
+        let pieces = match shown(arg) {
+            Value::Array(pieces) => pieces,
+            text => vec![text],
+        };
+        for piece in pieces {
+            match piece {
+                Value::String(text) => match shortened(&text) {
+                    Some((kept, left)) => {
+                        for (i, text) in kept.iter().enumerate() {
+                            self.pieces.push(json!(text));
+                            match left.get(i) {
+                                Some(n) if i == 0 => self.note(json!({"cut": n, "of": arg.len()})),
+                                Some(n) => self.note(json!({"cut": n})),
+                                None => {}
+                            }
+                        }
+                    }
+                    None => self.pieces.push(json!(text)),
+                },
+                Value::Object(mut note) => {
+                    let key = if note.contains_key("text") { "text" } else { "strings" };
+                    let text = note.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                    if let Some((kept, left)) = shortened(&text) {
+                        note.insert(key.into(), json!(kept[0]));
+                        note.insert("middle".into(), json!(kept[1..kept.len() - 1]));
+                        note.insert("end".into(), json!(kept[kept.len() - 1]));
+                        note.insert("cut".into(), json!(left.iter().sum::<usize>()));
+                        self.noted = true;
+                    }
+                    self.pieces.push(Value::Object(note));
+                }
+                other => self.pieces.push(other),
+            }
+        }
+    }
+}
+
 /// A command line a program was started with.
 struct Ran {
     line: String,
+    /// its arguments after the program's own name, when the record has
+    /// them one by one
+    args: Option<Vec<String>>,
+    /// the program, as the line begins
+    who: String,
     /// how often
     n: usize,
     /// what it shares with the lines like it ([`alike`])
@@ -771,7 +913,14 @@ pub fn note(p: &mut Program, r: &Value) {
             (None, Some(other)) => format!("<arguments: {other}>"),
             (None, None) => String::new(),
         };
-        let args = agent_command(&args).unwrap_or(args);
+        // an agent's command is the one argument of its line
+        let (args, said) = match agent_command(&args) {
+            Some(command) => {
+                let said = command.strip_prefix("-c ").unwrap_or(&command).to_string();
+                (command, Some(vec!["-c".to_string(), said]))
+            }
+            None => (args, each.clone()),
+        };
         let line = format!("{who} {args}").trim_end().to_string();
         match p.ran.iter_mut().find(|ran| ran.line == line) {
             Some(ran) => ran.n += 1,
@@ -781,7 +930,7 @@ pub fn note(p: &mut Program, r: &Value) {
                     .as_deref()
                     .and_then(alike)
                     .unwrap_or_else(|| line.clone());
-                p.ran.push(Ran { line, n: 1, alike });
+                p.ran.push(Ran { line, args: said, who: who.clone(), n: 1, alike });
             }
         }
         if let Some(Value::Object(env)) = r.pointer("/exec/env") {
@@ -1049,20 +1198,33 @@ fn chain_name(i: usize) -> String {
 /// the one that explains it; nor for a shell, an interpreter or a runtime,
 /// whose arguments are what it does.
 fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
-    let said = |line: &str, n: usize| match shown(line) {
-        Value::Array(mut pieces) => {
-            if n > 1 {
-                pieces.push(json!(format!(" ×{n}")));
+    let said = |r: &Ran, n: usize| {
+        // argument by argument, when one of them is not written as it was
+        let by_argument = r.args.as_deref().and_then(|args| {
+            let mut line = Line::default();
+            line.text.push_str(&r.who);
+            for arg in args {
+                line.space();
+                line.argument(arg);
             }
-            Value::Array(pieces)
+            line.flush();
+            line.noted.then_some(line.pieces)
+        });
+        match by_argument.map_or_else(|| shown(&r.line), Value::Array) {
+            Value::Array(mut pieces) => {
+                if n > 1 {
+                    pieces.push(json!(format!(" ×{n}")));
+                }
+                Value::Array(pieces)
+            }
+            _ if n > 1 => json!(format!("{} ×{n}", r.line)),
+            _ => json!(r.line),
         }
-        _ if n > 1 => json!(format!("{line} ×{n}")),
-        _ => json!(line),
     };
     let bytes: usize = ran.iter().map(|r| r.line.len()).sum();
     if !fold || bytes <= ALIKE_BYTES {
         ran.sort_by_key(|r| std::cmp::Reverse(r.n));
-        return ran.iter().map(|r| said(&r.line, r.n)).collect();
+        return ran.iter().map(|r| said(r, r.n)).collect();
     }
     // (the first line, how often all of them ran, how many lines)
     let mut kinds: Vec<(Ran, usize, usize)> = Vec::new();
@@ -1087,7 +1249,7 @@ fn lines(mut ran: Vec<Ran>, fold: bool) -> Vec<Value> {
         .into_iter()
         .map(|(first, n, lines)| {
             if lines == 1 {
-                return said(&first.line, n);
+                return said(&first, n);
             }
             json!(format!(
                 "{} … and {} more like it but for paths and option values ({n} starts in all)",
