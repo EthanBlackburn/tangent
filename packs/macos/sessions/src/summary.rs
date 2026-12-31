@@ -873,6 +873,10 @@ pub struct Program {
     /// there were than are kept
     edits: BTreeMap<String, Edit>,
     env: Map<String, Value>,
+    /// whether a start of it had other steering variables than the program
+    /// that started it: `env` is shown either way, and one every program
+    /// under a shell inherits is nothing this one did
+    steered: bool,
     /// the variables holding a secret it was started with or without,
     /// against the program that started it: `+NAME`, `-NAME`
     secret_env: BTreeSet<String>,
@@ -930,7 +934,7 @@ impl Program {
         !self.files.is_empty()
             || !self.edits.is_empty()
             || !self.facts.is_empty()
-            || !self.env.is_empty()
+            || self.steered
             || !self.secret_env.is_empty()
             || !self.other.is_empty()
             || !self.connected.is_empty()
@@ -1360,7 +1364,8 @@ fn chain_name(i: usize) -> String {
 /// line, and a line like no other, is shown as it was. What
 /// this leaves out is the other files a compiler was given and the other
 /// values of its options, and the lake has each of those lines. It is not
-/// done for a program with a file, a connection, a steering variable or
+/// done for a program with a file, a connection, a steering variable the
+/// program that started it is not seen to have had, or
 /// any other event on it in the window, whose every command line may be
 /// the one that explains it; nor for a shell, an interpreter or a runtime,
 /// whose arguments are what it does.
@@ -1458,6 +1463,12 @@ fn usual_secret_env(records: &[Value]) -> BTreeSet<&str> {
     most.map(|(names, _)| names).unwrap_or_default()
 }
 
+/// The variables that steer a program, as it was started with them
+/// (`exec.env`), or null.
+fn steering_env(r: &Value) -> &Value {
+    r.pointer("/exec/env").unwrap_or(&Value::Null)
+}
+
 /// One session's records, in the order they came, into its summary.
 pub fn summary(id: &str, records: &[Value]) -> Value {
     let first = &records[0];
@@ -1467,7 +1478,7 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let mut asked: Vec<Value> = Vec::new();
     let usual = usual_secret_env(records);
     // pid -> what it was last started with, in these records
-    let mut held: BTreeMap<i64, BTreeSet<&str>> = BTreeMap::new();
+    let mut held: BTreeMap<i64, (BTreeSet<&str>, &Value)> = BTreeMap::new();
     for r in records {
         if r["event"] == "prompt" {
             let mut m = Map::new();
@@ -1521,12 +1532,16 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             let of = |k: &str| r.pointer(k).and_then(Value::as_i64);
             let (pid, ppid) = (of("/process/pid"), of("/process/ppid"));
             let before = [pid, ppid].into_iter().flatten().find_map(|p| held.get(&p));
-            let before = before.unwrap_or(&usual);
+            let (before, steered_by) =
+                before.map_or((&usual, &Value::Null), |(names, env)| (names, *env));
+            // no usual here: a parent not in these records may have had none
+            let steering = steering_env(r);
+            programs[i].1.steered |= steering != steered_by;
             let differs = &mut programs[i].1.secret_env;
             differs.extend(now.difference(before).map(|n| format!("+{n}")));
             differs.extend(before.difference(&now).map(|n| format!("-{n}")));
             if let Some(pid) = pid {
-                held.insert(pid, now);
+                held.insert(pid, (now, steering));
             }
         }
     }

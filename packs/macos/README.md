@@ -314,7 +314,9 @@ and `responsible`; what of a chain two programs share is written once, in
 the record's `chains`, and each of them ends in `{"chain": "A"}` after the
 one program above it), the commands it
 ran with how often (each as the record holds it, but for a build's lines to
-its compiler: when a program that did nothing but start, and is no shell,
+its compiler: when a program that did nothing but start (a steering variable
+is something it did only when the program that started it is not seen to have
+had the same), and is no shell,
 interpreter or JavaScript runtime, has more than 8,000 bytes of command
 lines, its lines of 400 bytes or more with the same options and words,
 differing only in paths and option values, are shown as the first of them
