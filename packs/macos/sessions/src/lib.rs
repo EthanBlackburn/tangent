@@ -2372,6 +2372,45 @@ mod tests {
         );
     }
 
+    /// A steering variable every program inherits (`ANTHROPIC_BASE_URL` set
+    /// in the shell) does not keep a build's lines from being one; one that
+    /// a compiler was given and its parent was not does. Either is shown.
+    #[test]
+    fn an_inherited_steering_variable_leaves_a_build_folded() {
+        let flags = "-O2 ".repeat(120);
+        let start = |path: &str, args: &[&str], pid: usize, ppid: i64, env: &Value| {
+            let mut r = exec(path, args, pid);
+            r["process"]["pid"] = json!(pid);
+            r["process"]["ppid"] = json!(ppid);
+            if !env.is_null() {
+                r["exec"]["env"] = env.clone();
+            }
+            r
+        };
+        let build = |make: &Value, clang: &Value| {
+            let mut recs = vec![start("/usr/bin/make", &["make"], 10, 9, make)];
+            recs.extend((0..100).map(|i| {
+                let (src, obj) = (format!("/x/f{i}.c"), format!("/tmp/f{i}.o"));
+                let mut args = vec!["clang", "-c", &src];
+                args.extend(flags.split_whitespace());
+                args.extend(["-o", &obj]);
+                start("/usr/bin/clang", &args, 20 + i, 10, clang)
+            }));
+            let s = summary("9", &recs);
+            let ps = s["programs"].as_array().unwrap();
+            ps.iter().find(|p| p["program"] == "/usr/bin/clang").unwrap().clone()
+        };
+        let url = json!({"ANTHROPIC_BASE_URL": "http://localhost:8787"});
+        let inherited = build(&url, &url);
+        assert_eq!(inherited["ran"].as_array().unwrap().len(), 1);
+        assert_eq!(inherited["env"], url);
+
+        let injected = json!({"DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"});
+        let given = build(&Value::Null, &injected);
+        assert_eq!(given["ran"].as_array().unwrap().len(), 100);
+        assert_eq!(given["env"], injected);
+    }
+
     /// Lines are alike by their options and their words, and by nothing
     /// else: another word, another address or another option is another line.
     #[test]
