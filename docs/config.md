@@ -262,7 +262,7 @@ The reviewer has no lines of its own under `inference:`: take out the ones that 
 
 Init writes this without `--model`. The judge and the reviewer are one model, so `models:` holds one entry, `inkling`, in place of `judge` and `reviewer`, and both nodes under `inference:` say `model: inkling`. `tangent watch` starts the server (`serve`), waits until it answers and stops it after. It needs an Apple Silicon Mac (M1 or later) with 16 GB of memory or more.
 
-Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.50, its release's archive checked against its SHA-256, and the model (6.5 GB, REAP-pruned Qwen3.6-35B-A3B `K=64` Q4_K_M), which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 of the build it was measured with. A fetch that was stopped goes on where it was.
+Magnitude and the model are tangent's own copies, under its cache: a Magnitude of yours, and its models, are neither used nor changed. Init offers to download them, and `tangent model fetch` does it at any time: Magnitude 0.3.60, its release's archive checked against its SHA-256, and the model (6.1 GB, REAP-pruned `v7` 48k-vocab Qwen3.6-35B-A3B `K=64` Q4_K_M) paired with its 461 MB all-6-layer sliding-window DFlash2 speculative drafter, which that Magnitude pulls from Hugging Face and tangent checks against the SHA-256 digests of the builds it was measured with. A fetch that was stopped goes on where it was.
 
 Installing the two is one thing, whoever asks for it: `tangent model fetch`, init, the app's first run, or the watch `tangent up` starts, which installs what is missing before it watches. One install runs on a machine at a time, and a second that is asked for waits for the first. `tangent model status` says where it stands (`--json` for `state`: `absent`, `fetching` with `have` of `total` bytes, `ready`, or `failed` with its `error`), and `tangent status --json` has the same under `model.install`. Magnitude serves once on a computer, at one port: while a Magnitude of yours is serving, tangent's cannot start, and the install says so.
 
@@ -274,14 +274,14 @@ The whole of `models:`:
   inkling:
     url: http://127.0.0.1:10100/inference/v1
     api_key: local
-    model: "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf"
+    model: "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-v7-v48k-telegraphic-q4_k_m.gguf"
     timeout_ms: 600000           # ten minutes a request: a long prompt, or a review that thinks
     retries: 2
     # `tangent watch` starts this server, waits until it answers and stops it
     # after; one already answering at `url` is used and left running.
     serve:
       # tangent's own Magnitude, where `tangent model fetch` keeps it
-      command: ["${HOME}/.cache/tangent/models/magnitude-home/.magnitude/cli/0.3.50/magnitude", serve]
+      command: ["${HOME}/.cache/tangent/models/magnitude-home/.magnitude/cli/0.3.60/magnitude", serve]
       env:
         # a home of its own: a Magnitude of yours is neither used nor in the way
         HOME: "${HOME}/.cache/tangent/models/magnitude-home"
