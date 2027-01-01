@@ -283,8 +283,8 @@ async fn kept(
     })
 }
 
-/// A Markdown table, a row a line: a cell longer than `max_cell` characters
-/// cut, and after `max_rows` rows only the count of the rest.
+/// A tab-separated table, a row a line: a cell longer than `max_cell`
+/// characters cut, and after `max_rows` rows only the count of the rest.
 fn render(batches: &[RecordBatch], max_rows: usize, max_cell: usize) -> Result<String> {
     let total: usize = batches.iter().map(|b| b.num_rows()).sum();
     let Some(first) = batches.first() else {
@@ -297,8 +297,7 @@ fn render(batches: &[RecordBatch], max_rows: usize, max_cell: usize) -> Result<S
         .iter()
         .map(|f| cell(f.name(), max_cell))
         .collect();
-    writeln!(out, "| {} |", names.join(" | "))?;
-    writeln!(out, "|{}", "---|".repeat(names.len()))?;
+    writeln!(out, "{}", names.join("\t"))?;
     let options = FormatOptions::default().with_null("NULL");
     let mut shown = 0;
     'rows: for batch in batches {
@@ -315,7 +314,7 @@ fn render(batches: &[RecordBatch], max_rows: usize, max_cell: usize) -> Result<S
                 .iter()
                 .map(|c| cell(&c.value(row).to_string(), max_cell))
                 .collect();
-            writeln!(out, "| {} |", cells.join(" | "))?;
+            writeln!(out, "{}", cells.join("\t"))?;
             shown += 1;
         }
     }
@@ -330,7 +329,7 @@ fn render(batches: &[RecordBatch], max_rows: usize, max_cell: usize) -> Result<S
     Ok(out)
 }
 
-/// A value on one line of a table: its line breaks and bars escaped, and
+/// A value on one line of a TSV table: its tabs and line breaks escaped, and
 /// what is past `max` characters cut and counted.
 fn cell(value: &str, max: usize) -> String {
     let mut out = String::new();
@@ -339,7 +338,7 @@ fn cell(value: &str, max: usize) -> String {
         match c {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
-            '|' => out.push_str("\\|"),
+            '\t' => out.push_str("\\t"),
             c => out.push(c),
         }
     }
@@ -433,7 +432,7 @@ pub(crate) mod tests {
         let out = run(&query(&dir, "SELECT count(*) AS n FROM lake"))
             .await
             .unwrap();
-        assert_eq!(out, "| n |\n|---|\n| 3 |\n(1 rows)\n");
+        assert_eq!(out, "n\n3\n(1 rows)\n");
     }
 
     #[tokio::test]
@@ -446,7 +445,7 @@ pub(crate) mod tests {
             format!("hours={}", logs.join("11/a.parquet").display()),
         ];
         q.views.clear();
-        assert!(run(&q).await.unwrap().contains("| 3 |"));
+        assert_eq!(run(&q).await.unwrap(), "n\n3\n(1 rows)\n");
     }
 
     #[tokio::test]
@@ -460,7 +459,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             out,
-            "| program | first |\n|---|---|\n| /usr/bin/ssh | 700 |\n| /usr/bin/git | 701 |\n(2 rows)\n"
+            "program\tfirst\n/usr/bin/ssh\t700\n/usr/bin/git\t701\n(2 rows)\n"
         );
     }
 
@@ -478,8 +477,8 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             out,
-            "| event | path | pid | flag | env |\n|---|---|---|---|---|\n\
-             | exec | /usr/bin/curl | 702 | -v | {\"HTTPS_PROXY\":\"http://127.0.0.1:8080\"} |\n(1 rows)\n"
+            "event\tpath\tpid\tflag\tenv\n\
+             exec\t/usr/bin/curl\t702\t-v\t{\"HTTPS_PROXY\":\"http://127.0.0.1:8080\"}\n(1 rows)\n"
         );
         // a key that is not there is null, and text that is not JSON is no error
         let out = run(&query(
@@ -488,7 +487,7 @@ pub(crate) mod tests {
         ))
         .await
         .unwrap();
-        assert!(out.contains("| 0 | 0 |"), "{out}");
+        assert!(out.contains("0\t0\n"), "{out}");
     }
 
     /// `->` and `->>` bind tighter than a comparison, as in Postgres: what a
@@ -515,7 +514,7 @@ pub(crate) mod tests {
         ] {
             let sql = format!("SELECT count(*) AS n FROM lake WHERE {condition}");
             let out = run(&query(&dir, &sql)).await.unwrap();
-            assert!(out.contains(&format!("| {n} |")), "{condition}: {out}");
+            assert_eq!(out, format!("n\n{n}\n(1 rows)\n"), "{condition}: {out}");
         }
     }
 
@@ -567,7 +566,7 @@ pub(crate) mod tests {
         let out = run(&q).await.unwrap();
         assert_eq!(
             out,
-            "| pid |\n|---|\n| 700 |\n| 701 |\n(3 rows; the first 2 shown: filter, group or LIMIT)\n"
+            "pid\n700\n701\n(3 rows; the first 2 shown: filter, group or LIMIT)\n"
         );
     }
 
@@ -648,7 +647,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_cell_stays_on_its_line() {
-        assert_eq!(cell("a|b\nc", 10), "a\\|b\\nc");
+        assert_eq!(cell("a\tb\nc\rd|e", 10), "a\\tb\\nc\\rd|e");
         assert_eq!(cell("abcdef", 4), "abcd…(+2)");
     }
 
