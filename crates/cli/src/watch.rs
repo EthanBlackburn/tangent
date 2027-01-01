@@ -216,7 +216,7 @@ pub async fn mac(no_notify: bool) -> Result<()> {
             mac::BY_HAND.to_string(),
         ],
         pace: "a session\n\
-               is judged five minutes at a time, or an agent's turn at its end, and an alert is\n\
+               is judged half a minute at a time, and an alert is\n\
                reviewed as soon as it is raised.",
         shown: Some("To see it catch an attack, run `tangent simulate`."),
         no_notify,

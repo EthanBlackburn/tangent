@@ -4,7 +4,7 @@ A Mac where AI coding agents run, read by
 [packs/macos](/packs/macos) and judged by [packs/judge](/packs/judge), as
 [cloud-infra](../cloud-infra) is for a company's cloud: each record goes to
 the lake, and each session (a terminal tab, an app, an agent, with
-everything it ran) is summed up five minutes at a time for the judge, whose
+everything it ran) is summed up half a minute at a time for the judge, whose
 answer is pass, look or flag; each look or flag goes to `alerts.ndjson`,
 once a turn. One config, one process.
 
@@ -78,7 +78,7 @@ a sink that takes the source itself (packs/macos/README.md has the lines).
 The pack runs the pipeline on one worker, which keeps a process's events in
 order, and sums up and judges the sessions on workers of plugin
 `macos_sessions`' own, as many as the model's `concurrency`: that many
-sessions are with the model at once, each a summary of 48 KB at most. A session is held in memory until its five minutes close, and
+sessions are with the model at once, each a summary of 48 KB at most. A session is held in memory until its half minute closes, and
 a restart loses the open ones.
 
 What is kept stays here: `lake/` every record as Parquet (the pack's

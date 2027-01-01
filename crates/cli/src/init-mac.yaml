@@ -46,7 +46,7 @@ plugins:
     inputs: [macos]
     module_type: rust
     prebuilt: { repo: EthanBlackburn/tangent, workflow: .github/workflows/attest-packs.yml }
-    group_by: [session.id, session.window]   # a session's five minutes, or an agent's turn: from one prompt to the next
+    group_by: [session.id, session.window]   # a session's half minute, or an agent's turn: from one prompt to the next
     max_age_ms: 900000           # no later than fifteen minutes after the first of them: a long turn comes in parts
     expire_after_ms: 15000       # or fifteen seconds of the session's quiet
 

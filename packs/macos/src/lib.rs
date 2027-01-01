@@ -751,10 +751,20 @@ fn run_of(was: &Known, uid: Option<i64>) -> Option<String> {
         .then(|| uid.map(|uid| format!("{uid}/{label}")))?
 }
 
-/// The five minutes an event's time falls in, as its start
-/// (`2026-11-03T21:25`): a session's records are summarized a window at a
-/// time by when they happened, so a replay groups as a live run does.
+/// The half minute an event's time falls in, as its start
+/// (`2026-11-03T21:27:30`): a session's records are summarized a window at a
+/// time by when they happened, so a replay groups as a live run does. A verdict
+/// is then there soon after what it is about.
 fn window(time: &str) -> Option<String> {
+    let second: u32 = time.get(17..19)?.parse().ok()?;
+    Some(format!("{}{:02}", time.get(..17)?, second - second % 30))
+}
+
+/// The five minutes an event's time falls in, as its start: how often a file
+/// written over and over is kept once more ([`unlisted`]). Longer than what
+/// is judged at a time, or a database written all day is ten times the
+/// records.
+fn five_minutes(time: &str) -> Option<String> {
     let minute: u32 = time.get(14..16)?.parse().ok()?;
     Some(format!("{}{:02}", time.get(..14)?, minute - minute % 5))
 }
@@ -961,7 +971,7 @@ const FINDER: &str = "/System/Library/CoreServices/Finder.app/Contents/MacOS/Fin
 /// [`NAMED`] files of the folder `own`, the folder once.
 fn once(actor: &Proc, file: &str, own: Option<&str>, did: &str, time: Option<&str>) -> Option<String> {
     let start = actor.start.as_deref().unwrap_or("");
-    let window = time.and_then(window).unwrap_or_default();
+    let window = time.and_then(five_minutes).unwrap_or_default();
     let of = format!("{}:{start}:{window}:{did}", actor.pid);
     let first = |file: &str| {
         let key = format!("u:{of}:{file}");
@@ -1115,10 +1125,11 @@ fn situate(out: &mut Map<String, Value>, pid: i64, ppid: i64, rec: &Map<String, 
 
 /// A turn is summarized and judged this many seconds of its events at a
 /// time: a long turn whole was fifty kilobytes with half its programs left
-/// out, and its verdict came when it ended. Not finer: at thirty seconds a
-/// nine-minute turn was twenty-three verdicts, each a chance to flag what
-/// the last had passed.
-const PIECE_SECS: i64 = 300;
+/// out, and its verdict came when it ended. As short as [`window`], so that
+/// most of what a turn runs has been judged before it does anything that
+/// waits for a verdict. What it costs is more verdicts, each a chance to
+/// flag what the last had passed.
+const PIECE_SECS: i64 = 30;
 
 /// Seconds since 1970 of an RFC 3339 time in UTC, to the second.
 fn secs(t: &str) -> Option<i64> {
@@ -1901,12 +1912,12 @@ mod tests {
         let turn = "2026-11-10T19:01:36";
         let at = |t: &str| piece(turn, Some(t));
         assert_eq!(at("2026-11-10T19:01:36.421Z"), "2026-11-10T19:01:36+000");
-        assert_eq!(at("2026-11-10T19:06:35.999Z"), "2026-11-10T19:01:36+000");
-        assert_eq!(at("2026-11-10T19:06:36.000Z"), "2026-11-10T19:01:36+001");
-        assert_eq!(at("2026-11-10T19:10:46.000Z"), "2026-11-10T19:01:36+001");
+        assert_eq!(at("2026-11-10T19:02:05.999Z"), "2026-11-10T19:01:36+000");
+        assert_eq!(at("2026-11-10T19:02:06.000Z"), "2026-11-10T19:01:36+001");
+        assert_eq!(at("2026-11-10T19:10:46.000Z"), "2026-11-10T19:01:36+018");
         // across midnight, and an event the reader sent a moment early
         assert_eq!(
-            piece("2026-11-10T23:59:50", Some("2026-11-11T00:04:55Z")),
+            piece("2026-11-10T23:59:50", Some("2026-11-11T00:00:25Z")),
             "2026-11-10T23:59:50+001"
         );
         assert_eq!(at("2026-11-10T19:01:35.000Z"), "2026-11-10T19:01:36+000");
@@ -2229,16 +2240,29 @@ mod tests {
     }
 
     #[test]
-    fn a_window_is_the_five_minutes_an_event_falls_in() {
+    fn a_window_is_the_half_minute_an_event_falls_in() {
         assert_eq!(
             window("2026-11-03T21:27:59.326138034Z").as_deref(),
-            Some("2026-11-03T21:25")
+            Some("2026-11-03T21:27:30")
         );
         assert_eq!(
             window("2026-11-03T21:30:00Z").as_deref(),
-            Some("2026-11-03T21:30")
+            Some("2026-11-03T21:30:00")
         );
         assert_eq!(window("bad"), None);
+    }
+
+    #[test]
+    fn a_file_written_all_day_is_kept_once_in_five_minutes() {
+        assert_eq!(
+            five_minutes("2026-11-03T21:27:59.326138034Z").as_deref(),
+            Some("2026-11-03T21:25")
+        );
+        assert_eq!(
+            five_minutes("2026-11-03T21:30:00Z").as_deref(),
+            Some("2026-11-03T21:30")
+        );
+        assert_eq!(five_minutes("bad"), None);
     }
 
     /// A command is kept whole: a script on a command's line that does its

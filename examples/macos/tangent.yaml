@@ -1,6 +1,6 @@
 # macos: this Mac's Endpoint Security events through packs/macos, each record kept in
 # the lake, and each session (a terminal tab, an app, an agent, with all it
-# ran) summarized five minutes at a time and judged, with packs/macos's brief
+# ran) summarized half a minute at a time and judged, with packs/macos's brief
 # in place of the judge's, which is written for a company's cloud. One
 # config, one process.
 #

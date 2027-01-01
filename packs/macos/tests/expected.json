@@ -49,7 +49,7 @@
   "session": {
    "entry": "/bin/zsh",
    "id": "200",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:00"
   }
  },
  {
@@ -108,7 +108,7 @@
   "session": {
    "entry": "/bin/zsh",
    "id": "200",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:00"
   }
  },
  {
@@ -154,7 +154,7 @@
   "session": {
    "entry": "/bin/zsh",
    "id": "200",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:00"
   }
  },
  {
@@ -1359,7 +1359,7 @@
   "session": {
    "entry": "/System/Library/PrivateFrameworks/TCC.framework/Support/tccd",
    "id": "600",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1409,7 +1409,7 @@
    "entry": "/bin/zsh",
    "id": "200",
    "turn": "2026-11-03T20:00:06",
-   "window": "2026-11-03T20:00:06+000"
+   "window": "2026-11-03T20:00:06+001"
   }
  },
  {
@@ -1465,7 +1465,7 @@
    "entry": "/bin/zsh",
    "id": "200",
    "turn": "2026-11-03T20:00:06",
-   "window": "2026-11-03T20:00:06+000"
+   "window": "2026-11-03T20:00:06+001"
   }
  },
  {
@@ -1506,7 +1506,7 @@
   "session": {
    "entry": "Google Chrome",
    "id": "690",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1547,7 +1547,7 @@
   "session": {
    "entry": "com.google.Chrome",
    "id": "690",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1702,7 +1702,7 @@
   "session": {
    "entry": "/usr/libexec/xpcproxy",
    "id": "900",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1742,7 +1742,7 @@
    "entry": "bash ~/bin/backup.sh",
    "id": "900",
    "job": "501/com.example.backup",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1787,7 +1787,7 @@
    "entry": "bash ~/bin/backup.sh",
    "id": "900",
    "job": "501/com.example.backup",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:30"
   }
  },
  {
@@ -1923,7 +1923,7 @@
   "session": {
    "entry": "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
    "id": "9102",
-   "window": "2026-11-03T20:00"
+   "window": "2026-11-03T20:00:00"
   }
  },
  {
