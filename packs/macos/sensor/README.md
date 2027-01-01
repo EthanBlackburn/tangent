@@ -53,7 +53,8 @@ would cost. `"held": false` is one that ended before it could be held. Code
 that arrived since it started, and that neither Apple nor a known developer
 signed, is stopped when it opens a secret or sets itself to run at login, and,
 when it came from outside this Mac, when it connects to a host it has not been
-seen with. The same code doing the same thing is one line. A line has paths,
+seen with. VS Code reaching its own telemetry and Copilot is not stopped, by
+Microsoft's signature and the whole host name. The same code doing the same thing is one line. A line has paths,
 host names and pids, and no command line, environment or file's content.
 `"freeze": false` is a tool reading its own login for code written here: noted,
 and not something the rule would stop. What was on the Mac before the start is
