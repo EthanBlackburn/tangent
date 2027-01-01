@@ -60,6 +60,8 @@ final class FreezeRule {
         /// The outside file it has read, for a tool that copies or unpacks.
         var read: Arrived?
         var interpreter = false
+        /// The Developer ID team that signed it, as the kernel has it.
+        var team = ""
     }
 
     private var programs: [Int32: Program] = [:]
@@ -85,6 +87,7 @@ final class FreezeRule {
     private static let packageTools: Set<String> = [
         "npm", "npx", "pnpm", "yarn", "pip", "pip3", "uv", "uvx", "pipx", "poetry", "corepack", "cargo", "rustup", "rustup-init", "go", "gem", "bundle", "brew", "conda",
     ]
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
     private static let downloads: Set<String> = ["curl", "wget", "aria2c"]
     private static let copies: Set<String> = ["cp", "cat", "tar", "bsdtar", "unzip", "ditto", "gunzip", "gzip", "xz", "zstd", "rsync", "install", "tee", "dd", "sed", "base64", "openssl", "hdiutil"]
     private static let browsers = ["Google Chrome", "Safari", "firefox", "Arc", "Brave Browser", "Microsoft Edge", "Chromium", "com.apple.WebKit.Networking", "Code Helper", "Cursor Helper", "Slack", "sharingd", "installd"]
@@ -152,6 +155,19 @@ final class FreezeRule {
     private static let registries = ["npmjs.org", "yarnpkg.com", "pypi.org", "pythonhosted.org", "crates.io", "rust-lang.org", "golang.org", "rubygems.org", "ghcr.io", "brew.sh"]
     private static func registry(_ host: String) -> Bool { registries.contains { host == $0 || host.hasSuffix("." + $0) } }
 
+    /// What an app itself connects to, by the team that signed it. Everything
+    /// an editor's extensions do is done by the editor's own helper, so its
+    /// telemetry is otherwise the extension's that was loaded last. Each host
+    /// is a whole name, and one of the vendor's own: never a place for files, a
+    /// gallery or an API a stranger has an account on, where what is sent
+    /// could be read by them.
+    private static let services: [(team: String, program: String, hosts: Set<String>)] = [
+        ("UBF8T346G9", "Code Helper", ["default.exp-tas.com", "mobile.events.data.microsoft.com", "exp.individual.githubcopilot.com"]),
+    ]
+    private static func ownService(_ p: Program, _ host: String) -> Bool {
+        services.contains { $0.team == p.team && base(p.path).hasPrefix($0.program) && $0.hosts.contains(host) }
+    }
+
     // MARK: where code came from
 
     private func arrived(_ path: String) -> Arrived? {
@@ -169,10 +185,12 @@ final class FreezeRule {
     }
 
     /// Outside code is what a program is judged by, over code written here.
-    private func runs(_ pid: Int32, _ code: Arrived?) {
+    /// `started` is for what it was started as, its own file or its script:
+    /// `npm` is only a name, and a download may have it too.
+    private func runs(_ pid: Int32, _ code: Arrived?, started: Bool = false) {
         guard let code, var p = programs[pid] else { return }
         // npm reading a package it unpacks does not run it; an editor's helper runs the extensions it brings in
-        if let b = p.brings, Self.packageTools.contains(b) || b == "git" { return }
+        if !started, let b = p.brings, Self.packageTools.contains(b) || b == "git" { return }
         if p.code == nil || (p.code?.from == .here && code.from == .outside) {
             p.code = code
             programs[pid] = p
@@ -208,7 +226,7 @@ final class FreezeRule {
         if programs.count > 60_000 { programs[pid] = nil }
     }
 
-    func exec(_ pid: Int32, parent: Int32, path: String, args: [String], script: String?, cwd: String?, signed: Bool) {
+    func exec(_ pid: Int32, parent: Int32, path: String, args: [String], script: String?, cwd: String?, signed: Bool, team: String) {
         lock.lock(); defer { lock.unlock() }
         var p = programs[pid] ?? Program()
         p.path = path
@@ -216,15 +234,23 @@ final class FreezeRule {
         p.interpreter = Self.interprets(path)
         p.brings = Self.brings(path, args)
         p.read = nil
+        p.team = team
         programs[pid] = p
-        if !signed { runs(pid, arrived(path)) }
-        if let script { runs(pid, arrived(script)) }
+        if !signed { runs(pid, arrived(path), started: true) }
+        if let script { runs(pid, arrived(script), started: true) }
         if let p = p.brings, Self.downloads.contains(p) {
             fetching[parent, default: []].insert(pid)
             if let reader = piped[parent] { runs(reader, Arrived(path: "code piped from \(p)", from: .outside, by: p, serial: 0)) }
         }
-        guard p.interpreter, p.brings == nil, args.first?.hasPrefix("-") != true else { return }
-        let named = args.dropFirst().first { !$0.hasPrefix("-") }
+        guard p.interpreter, args.first?.hasPrefix("-") != true else { return }
+        // `sh -s -- -y minimal`: the script is on its input, and the words are the script's own
+        let fromInput = Self.shells.contains(Self.base(path)) && args.dropFirst().prefix { $0.hasPrefix("-") && $0 != "--" }.contains { !$0.hasPrefix("--") && $0.contains("s") }
+        let named = fromInput ? nil : args.dropFirst().first { !$0.hasPrefix("-") }
+        if p.brings != nil {
+            // `node …/npm-cli.js`: the tool is that file, wherever it is from
+            if let named, named.utf8.count <= scriptPathBytes, let file = scriptPath(named, cwd: cwd) { runs(pid, arrived(file), started: true) }
+            return
+        }
         if args.dropFirst().contains(where: { ["-c", "-e", "-p", "--eval", "-m"].contains($0) }) || args.dropFirst().first?.hasPrefix("-") == true && args[1].hasSuffix("c") { return }
         if let named {
             if named.utf8.count <= scriptPathBytes, let file = scriptPath(named, cwd: cwd) { runs(pid, arrived(file)) }
@@ -281,6 +307,7 @@ final class FreezeRule {
     private func moment(_ pid: Int32, _ why: String, _ what: String, _ time: String) {
         guard let p = programs[pid], let code = p.code else { return }
         if code.from == .here && why == "connect" { return }
+        if why == "connect" && Self.ownService(p, what) { return }
         let own = code.from == .here && why == "secret" && Self.ownLogin(p.path, what)
         // a folder of secrets is one thing to be let into
         let thing = why == "secret" ? Self.group(what).map { $0.prefix + $0.within + $0.suffix } ?? what : what
@@ -464,7 +491,7 @@ private func feed(_ rule: FreezeRule, _ m: UnsafePointer<es_message_t>) {
             audit_token_to_pid(t.audit_token), parent: t.ppid, path: text(t.executable.pointee.path),
             args: (0..<min(es_exec_arg_count(e), 8)).map { text(es_exec_arg(e, $0)) },
             script: e.pointee.script.map { text($0.pointee.path) }, cwd: text(e.pointee.cwd.pointee.path),
-            signed: t.is_platform_binary || t.team_id.length > 0)
+            signed: t.is_platform_binary || t.team_id.length > 0, team: text(t.team_id))
     case ES_EVENT_TYPE_NOTIFY_OPEN:
         let e = m.pointee.event.open
         let file = text(e.file.pointee.path)
@@ -552,7 +579,7 @@ private func replay(_ rule: FreezeRule, es: String, net: String) {
             rule.exec(
                 pid(t), parent: Int32(t["ppid"] as? Int ?? 0), path: path(t["executable"]), args: Array((e["args"] as? [String] ?? []).prefix(8)),
                 script: e["script"] is [String: Any] ? path(e["script"]) : nil, cwd: path(e["cwd"]),
-                signed: t["is_platform_binary"] as? Bool == true || t["team_id"] is String)
+                signed: t["is_platform_binary"] as? Bool == true || t["team_id"] is String, team: t["team_id"] as? String ?? "")
         case "open":
             let file = path(e["file"])
             if (e["fflag"] as? Int ?? 0) & 2 != 0 {
