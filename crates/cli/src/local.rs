@@ -41,24 +41,33 @@ use tokio::io::AsyncWriteExt as _;
 type File = (&'static str, u64, &'static str);
 
 /// Magnitude, and its CLI-only release archive for an Apple Silicon Mac.
-const MAGNITUDE: &str = "0.3.50";
+const MAGNITUDE: &str = "0.3.60";
 const ARCHIVE: File = (
     "magnitude-cli-only-darwin-arm64.tar.gz",
-    143_242_284,
-    "49c1f907fe5784ad6d76c3f6469e5a50a95c4331b473f8a837cf18710833435c",
+    144_241_225,
+    "3a7b0a66147df244ce3768ee958f06ac872f66b8351048a73a52d9f5c85251c0",
 );
 
 /// The model as Magnitude's OpenAI API names it once pulled from Hugging Face:
-/// Tangent's REAP-pruned + multi-task LoRA-healed Qwen3.6-35B-A3B (`K=64`, Q4_K_M).
-pub const MODEL: &str = "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf";
+/// Tangent's v7 REAP-pruned + 48k-vocab unified Telegraphic CoT + top-20 KL
+/// Qwen3.6-35B-A3B (`K=64`, Q4_K_M, pinned 32K ctx).
+pub const MODEL: &str =
+    "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-v7-v48k-telegraphic-q4_k_m.gguf";
 /// The model ID passed to `magnitude models pull`.
-const PULL: &str = "hf:ethanblackburn/tangent-qwen36-reap-gguf/qwen36-k64-mt-Q4_K_M.gguf";
+const PULL: &str = MODEL;
 /// The GGUF filename Magnitude stores for [`PULL`].
-const MODEL_FILE: &str = "qwen36-k64-mt-Q4_K_M.gguf";
+const MODEL_FILE: &str = "qwen36-k64-v7-v48k-telegraphic-q4_k_m.gguf";
 /// The SHA-256 of [`MODEL_FILE`] at the pinned commit.
-const DIGEST: &str = "824345af1b5f6f02bdc11a874674eb1013cdc43235202f312421d17fcc775aae";
-/// What the model's files come to.
-const MODEL_BYTES: u64 = 6_506_494_080;
+const DIGEST: &str = "b9f53e39ec944fe95c0af914431f9a61792f21d184a8f6544b28bd9c7dee94f7";
+/// The paired all-6-layer sliding-window (4096) DFlash2 speculative drafter (`block=8`, Q8_0).
+const DRAFTER: &str =
+    "hf:ethanblackburn/tangent-qwen36-reap-gguf/tangent-dflash2-v7-v48k-b8-q8_0.gguf";
+/// The GGUF filename Magnitude stores for [`DRAFTER`].
+const DRAFTER_FILE: &str = "tangent-dflash2-v7-v48k-b8-q8_0.gguf";
+/// The SHA-256 of [`DRAFTER_FILE`] at the pinned commit.
+const DRAFTER_DIGEST: &str = "24936eac7a51c0be8f7efb01bea5e57226d7727625fec843544b0fe17f392e23";
+/// What the model and drafter files come to together.
+const MODEL_BYTES: u64 = 6_086_693_280 + 461_173_632;
 /// Context size configured for the model: holds a full review conversation.
 const CONTEXT: &str = "32768";
 
@@ -121,9 +130,9 @@ fn installed(root: &Path) -> PathBuf {
     engine(root).join(".tangent-installed")
 }
 
-/// Written into the store once the model is pulled and its digest checked.
+/// Written into the store once the model and drafter are pulled and their digests checked.
 fn pulled(root: &Path) -> PathBuf {
-    store(root).join(format!(".tangent-{}", &DIGEST[..12]))
+    store(root).join(format!(".tangent-{}-{}", &DIGEST[..12], &DRAFTER_DIGEST[..8]))
 }
 
 /// What is not there yet.
@@ -600,7 +609,7 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
             "--context",
             CONTEXT,
             "--drafter",
-            "none",
+            DRAFTER,
             "--json",
         ])
         .envs(env)
@@ -656,9 +665,21 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
         }
     }
 
-    let gguf = find_file(&store, MODEL_FILE).with_context(|| {
+    verify_gguf(&store, MODEL_FILE, MODEL, DIGEST).await?;
+    verify_gguf(&store, DRAFTER_FILE, DRAFTER, DRAFTER_DIGEST).await?;
+
+    std::fs::write(pulled(root), format!("{MODEL} {DIGEST} {DRAFTER_DIGEST}\n"))?;
+    if let Some(mut child) = server.take() {
+        child.kill().await.ok();
+    }
+    Ok(())
+}
+
+/// Finds a pulled GGUF under `store` and verifies its whole-file SHA-256 digest.
+async fn verify_gguf(store: &Path, file: &str, name: &str, expected: &str) -> Result<()> {
+    let gguf = find_file(store, file).with_context(|| {
         format!(
-            "Magnitude pulled {MODEL}, and {MODEL_FILE} was not found under {}",
+            "Magnitude pulled {name}, and {file} was not found under {}",
             store.display()
         )
     })?;
@@ -670,15 +691,10 @@ async fn pull(root: &Path, http: &reqwest::Client) -> Result<()> {
         Ok(hex::encode(hasher.finalize()))
     })
     .await??;
-    if digest != DIGEST {
+    if digest != expected {
         bail!(
-            "Hugging Face now gives another build of {MODEL} than the one tangent's settings were measured with (SHA-256 {digest}, not {DIGEST}); a newer tangent names the build it gives"
+            "Hugging Face now gives another build of {name} than the one tangent's settings were measured with (SHA-256 {digest}, not {expected}); a newer tangent names the build it gives"
         );
-    }
-
-    std::fs::write(pulled(root), format!("{MODEL} {DIGEST}\n"))?;
-    if let Some(mut child) = server.take() {
-        child.kill().await.ok();
     }
     Ok(())
 }
@@ -864,16 +880,17 @@ mod tests {
     use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// The archive and the model are pinned by whole SHA-256 digests.
+    /// The archive, the model, and its drafter are pinned by whole SHA-256 digests.
     #[test]
     fn what_is_fetched_is_named_by_its_digest() {
-        for digest in [ARCHIVE.2, DIGEST] {
+        for digest in [ARCHIVE.2, DIGEST, DRAFTER_DIGEST] {
             assert_eq!(digest.len(), 64);
             assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
         }
         assert!(ARCHIVE.1 > 0);
-        // a pinned GGUF under a specific repo, not a floating latest tag
+        // pinned GGUFs under a specific repo, not floating latest tags
         assert!(MODEL.starts_with("hf:") && MODEL.ends_with(".gguf"));
+        assert!(DRAFTER.starts_with("hf:") && DRAFTER.ends_with(".gguf"));
     }
 
     /// The config's two paths are where the fetch puts Magnitude and its
