@@ -37,6 +37,28 @@ any other event refused, it stops.
 Two Swift files, no dependencies. As the sensor it needs root and, for the
 terminal that starts it, Full Disk Access.
 
+## What it would freeze
+
+```bash
+sudo build/Tangent.app/Contents/MacOS/tangent-sensor freezes >> freezes.ndjson
+sudo build/Tangent.app/Contents/MacOS/tangent-sensor freezes --hold 5 >> freezes.ndjson
+build/Tangent.app/Contents/MacOS/tangent-sensor freezes --replay es.ndjson net.ndjson
+```
+
+A trial, apart from the capture: it writes a line for each program a rule
+would have stopped (`freezes.swift` has the rule), and freezes nothing. With
+`--hold 5` it does freeze each, for five seconds, and then always lets it go
+on, also when it is itself stopped or killed: what breaks is what freezing
+would cost. `"held": false` is one that ended before it could be held. Code
+that arrived since it started, and that neither Apple nor a known developer
+signed, is stopped when it opens a secret or sets itself to run at login, and,
+when it came from outside this Mac, when it connects to a host it has not been
+seen with. The same code doing the same thing is one line. A line has paths,
+host names and pids, and no command line, environment or file's content.
+`"freeze": false` is a tool reading its own login for code written here: noted,
+and not something the rule would stop. What was on the Mac before the start is
+taken as familiar, so a restart forgets what was new.
+
 ## Notifications
 
 The bundle is also the app `tangent watch` shows its notifications through
