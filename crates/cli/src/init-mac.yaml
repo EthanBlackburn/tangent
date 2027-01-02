@@ -116,6 +116,7 @@ inference:
     max_tokens: 8000             # a turn: a query or the report
     extra:
       reasoning_effort: none     # no thinking, as the judge: this model, thinking, returns turns with no query and no report
+      pin_system_prompt: true    # keep review.md + tools cached when judge runs
 
 sinks:
   # Every record, kept as Parquet, a directory an hour: what the reviewer

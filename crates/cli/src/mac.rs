@@ -41,7 +41,8 @@ const JUDGE: &str = r#"    max_tokens: 1200             # an answer: what the se
     temperature: 0.7
     extra:
       top_p: 0.95
-      reasoning_effort: none       # no thinking: the reply is the answer"#;
+      reasoning_effort: none       # no thinking: the reply is the answer
+      pin_system_prompt: true      # keep judge.md cached when reviewer runs"#;
 
 /// The judge's `batch_bytes`, and what the file says of it.
 const BATCH: &str = "32000           # a request past this is split: what the model reads well at once";

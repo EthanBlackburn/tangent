@@ -325,10 +325,12 @@ impl Server {
     extra:
       top_p: 0.95
       reasoning_effort: none       # no thinking: the reply is the answer
+      pin_system_prompt: true      # keep judge.md cached when reviewer runs
 "#,
                 reviewer_model: r#""#,
                 reviewer: r#"    extra:
       reasoning_effort: none       # no thinking, as the judge: this model, thinking, returns turns with no query and no report
+      pin_system_prompt: true      # keep review.md + tools cached when judge runs
 "#,
                 batch: "32000           # a request past this is split: what the model reads well at once",
             },
