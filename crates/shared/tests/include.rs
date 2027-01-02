@@ -1237,6 +1237,8 @@ fn every_path_field_is_rebased() {
         schema_file: _, // PATHS
         fields: _,
         batch_bytes: _,
+        urgent_field: _,
+        early_pass: _,
         encoding: _,
         group_by: _,
         max_tokens: _,

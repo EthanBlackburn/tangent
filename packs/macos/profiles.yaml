@@ -13,8 +13,8 @@
 #             runs a person's or an agent's commands in
 #
 # Written from captures of one Mac in November 2026 (Claude Code 2.1.32x,
-# Chrome, Spotify, Cursor, macOS 26.3). A release that adds an endpoint is
-# not here until this file says so: what it does then is unmarked, not hidden.
+# Chrome, Spotify, Cursor, VS Code, macOS 26.3). A release that adds an endpoint
+# is not here until this file says so: what it does then is unmarked, not hidden.
 programs:
   - name: Claude Code
     team: Q6L2SF6YDW
@@ -63,6 +63,29 @@ programs:
     connects:
       - .cursor.sh
       - .cursorapi.com   # its extension marketplace
+    reads:
+      - ~/Library/Keychains/login.keychain-db   # its own login
+    starts:
+      - /usr/bin/git
+      - /Library/Developer/CommandLineTools/usr/bin/git
+
+  - name: Visual Studio Code
+    team: UBF8T346G9
+    signer: com.microsoft.VSCode
+    connects:
+      - default.exp-tas.com
+      - mobile.events.data.microsoft.com
+      - exp.individual.githubcopilot.com
+      - update.code.visualstudio.com
+      - dc.services.visualstudio.com
+    files:
+      - ~/Library/Application Support/Code/Cache/
+      - ~/Library/Application Support/Code/CachedData/
+      - ~/Library/Application Support/Code/Local Storage/
+      - ~/Library/Application Support/Code/Network/
+      - ~/Library/Application Support/Code/logs/
+      - ~/Library/Application Support/Code/User/workspaceStorage/
+      - ~/Library/Application Support/Code/User/globalStorage/
     reads:
       - ~/Library/Keychains/login.keychain-db   # its own login
     starts:

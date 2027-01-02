@@ -110,10 +110,14 @@ fn told(story: Value, rec: &Value) -> Option<(Value, bool)> {
     Some((json!({"so_far": so_far, "alerted": alerted}), tell))
 }
 
+/// Lifetime of per-program routine tuples learned from mixed windows (7 days),
+/// bounding state growth when one-off programs pass in active sessions.
+const ROUTINE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
 /// A text passed by the judge, kept as passed unless it has an entry
 /// already: the judge makes a text known and never changes what is kept
 /// for one. Only a review does that.
-fn keep(key: &str, text: &Value) {
+fn keep(key: &str, text: &Value, ttl_ms: Option<u64>) {
     if let Ok(Some(Scalar::Str(v))) = state::get(key) {
         let kept: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
         if kept["text"] == *text {
@@ -121,16 +125,43 @@ fn keep(key: &str, text: &Value) {
         }
     }
     let entry = json!({"text": text, "verdict": "pass"}).to_string();
-    let _ = state::set(key, &Scalar::Str(entry), None);
+    let _ = state::set(key, &Scalar::Str(entry), ttl_ms);
+}
+
+/// Choose which `(cleared_key, text)` entries to learn from a `pass` verdict.
+/// Never learns on any part of a multi-part window (`session.part` present) and
+/// never learns a key currently in `alerted_keys`.
+fn pass_learnable<'a>(
+    rec: &Value,
+    kept: &'a Value,
+    alerted_keys: &std::collections::BTreeSet<String>,
+) -> Vec<(&'a str, &'a Value)> {
+    if rec.pointer("/judge/warrants_investigation").and_then(Value::as_str) != Some("pass") {
+        return Vec::new();
+    }
+    if rec.pointer("/session/part").is_some() {
+        return Vec::new();
+    }
+    let source = if kept["whole"] == true {
+        kept["texts"].as_object()
+    } else {
+        kept["routine_texts"].as_object()
+    };
+    source
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !alerted_keys.contains(k.as_str()))
+        .map(|(k, v)| (k.as_str(), v))
+        .collect()
 }
 
 /// What a summary's programs did, as `macos_sessions` left it waiting for
-/// this verdict. A `pass` on a whole summary makes each text known, and a
-/// later window that holds nothing else is not judged again. A `look` or a
-/// `flag` changes nothing kept: its texts wait under the session for the
-/// reviewer, whose verdict is the one that makes a known text unknown, or
-/// an unknown one known (macos_review). Nothing here has a lifetime: what a
-/// program did does not become less known with time.
+/// this verdict. A `pass` on a single-part whole summary makes each text known,
+/// and a later window that holds nothing else is not judged again. On a
+/// single-part mixed summary, only `routine_texts` (zero sensitive files/edits/
+/// other/env or external connections) are learned. A multi-part summary never
+/// learns from one part's `pass`. A `look` or `flag` stores all texts under
+/// `baseline:alerted:` for the reviewer.
 fn known(rec: &Value) {
     let at = |p: &str| rec.pointer(p).and_then(Value::as_str).unwrap_or("?");
     let waiting = format!(
@@ -146,21 +177,32 @@ fn known(rec: &Value) {
     let Some(texts) = kept["texts"].as_object() else {
         return;
     };
-    // A pass makes them known only when it was on everything the window
-    // held: not on one part of a summary judged in parts, and not on a
-    // window with a program that is never known, whose pass was of both.
-    let whole = kept["whole"] == true;
+    let alerted_key = format!(
+        "baseline:alerted:{}:{}",
+        at("/session/id"),
+        at("/session/entry")
+    );
     let verdict = at("/judge/warrants_investigation");
-    if verdict == "pass" && whole {
-        texts.iter().for_each(|(k, t)| keep(k, t));
+    if verdict == "pass" {
+        let alerted_keys: std::collections::BTreeSet<String> = match state::get(&alerted_key) {
+            Ok(Some(Scalar::Str(v))) => serde_json::from_str::<Value>(&v)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .map(|m| m.into_iter().map(|(k, _)| k).collect())
+                .unwrap_or_default(),
+            _ => std::collections::BTreeSet::new(),
+        };
+        let ttl = if kept["whole"] == true {
+            None
+        } else {
+            Some(ROUTINE_TTL_MS)
+        };
+        for (k, t) in pass_learnable(rec, &kept, &alerted_keys) {
+            keep(k, t, ttl);
+        }
     }
     if matches!(verdict, "look" | "flag") {
-        let alerted = format!(
-            "baseline:alerted:{}:{}",
-            at("/session/id"),
-            at("/session/entry")
-        );
-        let mut all = match state::get(&alerted) {
+        let mut all = match state::get(&alerted_key) {
             Ok(Some(Scalar::Str(v))) => serde_json::from_str(&v).unwrap_or(Value::Null),
             _ => Value::Null,
         };
@@ -170,7 +212,7 @@ fn known(rec: &Value) {
         if let Some(m) = all.as_object_mut() {
             m.extend(texts.clone());
         }
-        let _ = state::set(&alerted, &Scalar::Str(all.to_string()), Some(TTL_MS));
+        let _ = state::set(&alerted_key, &Scalar::Str(all.to_string()), Some(TTL_MS));
     }
 }
 
@@ -451,5 +493,29 @@ mod tests {
         assert!(tell);
         let (_, tell) = told(story, &run("31000", "2026-03-02T10:00", "look")).unwrap();
         assert!(tell);
+    }
+
+    #[test]
+    fn pass_learnable_skips_multipart_and_alerted_keys() {
+        let kept = json!({
+            "whole": false,
+            "texts": {"k1": "t1", "k2": "t2"},
+            "routine_texts": {"k1": "t1", "k3": "t3"}
+        });
+        let pass_single = rec(json!({"assessment": "ok", "warrants_investigation": "pass"}));
+        let mut pass_part1 = pass_single.clone();
+        pass_part1["session"]["part"] = json!(1);
+
+        // Multi-part window NEVER learns anything from one part's pass
+        assert!(pass_learnable(&pass_part1, &kept, &std::collections::BTreeSet::new()).is_empty());
+
+        // Single-part mixed window learns only routine_texts, skipping any alerted key
+        let alerted: std::collections::BTreeSet<String> = ["k3".to_string()].into_iter().collect();
+        let learned = pass_learnable(&pass_single, &kept, &alerted);
+        assert_eq!(learned, vec![("k1", &json!("t1"))]);
+
+        // Flag verdict learns nothing
+        let flag = rec(json!({"assessment": "bad", "warrants_investigation": "flag"}));
+        assert!(pass_learnable(&flag, &kept, &std::collections::BTreeSet::new()).is_empty());
     }
 }

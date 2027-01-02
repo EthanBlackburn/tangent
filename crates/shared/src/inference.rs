@@ -41,7 +41,23 @@ pub struct InferenceConfig {
     pub fields: Vec<String>,
 
     #[serde(default = "default_batch_bytes")]
-    pub batch_bytes: usize, // a request past this is split
+    pub batch_bytes: usize, // a request past this is split (capped at 12 KB for single-slot local models)
+
+    /// Optional top-level record field whose non-null, non-false presence marks
+    /// a record as latency-critical (e.g. a live-frozen process). Urgent records
+    /// are isolated into single-record requests, jump ahead of background
+    /// batches and review turns, and preempt an in-flight background request on
+    /// a local model (bounded per background chunk so nothing starves).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgent_field: Option<String>,
+
+    /// When `true` on a local `ndjson` node with a `schema_file` declaring
+    /// `warrants_investigation`, urgent single-record requests stream SSE and
+    /// unblock immediately upon `"warrants_investigation": "pass"` (closing the
+    /// stream to skip trailing tokens such as `so_far`); `"look"` and `"flag"`
+    /// always read to completion. Disabled by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub early_pass: bool,
 
     /// How the records are written into the user message: `ndjson`, a JSON
     /// line each (the default), or `logfmt`, the same records, every field
