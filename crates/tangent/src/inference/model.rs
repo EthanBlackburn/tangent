@@ -15,6 +15,7 @@ use rig_core::DynModel;
 use secrecy::ExposeSecret;
 use tangent_shared::models::{ModelConfig, DEFAULT_URL};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use crate::stop::Stop;
 
@@ -38,6 +39,8 @@ pub struct Model {
     pub name: Arc<str>,
     pub cfg: ModelConfig,
     client: DynModel<Completion>,
+    /// Reusable HTTP client for direct SSE streaming on urgent local requests.
+    http: reqwest::Client,
     /// `fallback`, reached as this model is: who is asked what it declines.
     fallback: Option<(Arc<str>, DynModel<Completion>)>,
     /// `concurrency` places: requests in flight to this model, from every
@@ -101,45 +104,107 @@ pub fn refuses_the_key(error: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
-/// A model's places, and who waits for one. A place that comes free goes to
-/// a conversation's turn before the request of a node's records, and within
-/// each to whoever has waited longest: the records still to be read do not
-/// keep waiting an alert that is being settled, and the conversations end
-/// when no record is read, since it is the records that begin them.
+/// A background request cancelled in flight so an urgent live stop could take
+/// the model's GPU slot immediately; the caller drops its place and re-queues.
+#[derive(Debug)]
+pub struct Preempted;
+
+impl std::fmt::Display for Preempted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("background inference preempted by urgent request")
+    }
+}
+
+impl std::error::Error for Preempted {}
+
+/// A model's places, and who waits for one. Priority order is strict:
+/// `urgent` (live freezes/stops) > `turns` (interactive reviewer turns) >
+/// `requests` (background session summaries). When an `urgent` request arrives
+/// and no slot is free, it cancels one in-flight background request so the GPU
+/// is handed over within one prefill/decode step instead of waiting behind a
+/// multi-second background batch.
 struct Places {
     free: usize,
+    urgent: VecDeque<oneshot::Sender<Place>>,
     turns: VecDeque<oneshot::Sender<Place>>,
-    requests: VecDeque<oneshot::Sender<Place>>,
+    /// Background waiters: `(sender, cancellable)`.
+    requests: VecDeque<(oneshot::Sender<Place>, bool)>,
+    /// Active cancellable background slots: `(id, cancel_token)`.
+    active_bg: Vec<(u64, CancellationToken)>,
+    next_bg_id: u64,
+}
+
+impl Places {
+    fn register_bg(&mut self) -> (u64, CancellationToken) {
+        self.next_bg_id += 1;
+        let id = self.next_bg_id;
+        let tok = CancellationToken::new();
+        self.active_bg.push((id, tok.clone()));
+        (id, tok)
+    }
 }
 
 /// One of a model's places, held while a request is out and given on when
 /// dropped.
-pub struct Place(Option<Arc<Mutex<Places>>>);
+pub struct Place {
+    places: Option<Arc<Mutex<Places>>>,
+    bg_id: Option<u64>,
+    cancel: CancellationToken,
+}
+
+impl Place {
+    fn new(places: Arc<Mutex<Places>>, bg_id: Option<u64>, cancel: CancellationToken) -> Self {
+        Self {
+            places: Some(places),
+            bg_id,
+            cancel,
+        }
+    }
+
+    /// Cancellation token fired when an urgent request preempts this background
+    /// place. Never fires on `urgent`, `turn`, or uncancellable places.
+    pub fn token(&self) -> &CancellationToken {
+        &self.cancel
+    }
+}
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let Some(places) = self.0.take() else { return };
+        let Some(places) = self.places.take() else {
+            return;
+        };
+        let mut removed_bg = self.bg_id.take();
         loop {
-            let next = {
-                let mut places = places.lock();
-                match places
-                    .turns
-                    .pop_front()
-                    .or_else(|| places.requests.pop_front())
-                {
-                    Some(next) => next,
-                    None => {
-                        places.free += 1;
-                        return;
+            let (tx, bg_id, tok) = {
+                let mut guard = places.lock();
+                if let Some(id) = removed_bg.take() {
+                    guard.active_bg.retain(|(bg, _)| *bg != id);
+                }
+                if let Some(tx) = guard.urgent.pop_front() {
+                    (tx, None, CancellationToken::new())
+                } else if let Some(tx) = guard.turns.pop_front() {
+                    (tx, None, CancellationToken::new())
+                } else if let Some((tx, cancellable)) = guard.requests.pop_front() {
+                    if cancellable {
+                        let (id, tok) = guard.register_bg();
+                        (tx, Some(id), tok)
+                    } else {
+                        (tx, None, CancellationToken::new())
                     }
+                } else {
+                    guard.free += 1;
+                    return;
                 }
             };
             // Given whole, so one whose waiting ended after this gives it
             // on in its turn. One that ended before is not there to take
             // it: the place is still this one's to give.
-            match next.send(Place(Some(Arc::clone(&places)))) {
+            match tx.send(Place::new(Arc::clone(&places), bg_id, tok)) {
                 Ok(()) => return,
-                Err(mut unheld) => unheld.0 = None,
+                Err(mut unheld) => {
+                    unheld.places = None;
+                    removed_bg = unheld.bg_id.take();
+                }
             }
         }
     }
@@ -180,16 +245,23 @@ impl Model {
             Some(id) => Some((Arc::from(id), self::client(&cfg, id)?)),
             None => None,
         };
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_millis(cfg.timeout_ms))
+            .build()?;
         let places = Arc::new(Mutex::new(Places {
             free: cfg.concurrency.max(1),
+            urgent: VecDeque::new(),
             turns: VecDeque::new(),
             requests: VecDeque::new(),
+            active_bg: Vec::new(),
+            next_bg_id: 0,
         }));
         tracing::info!(model = %name, id = %cfg.model, "model ready");
         Ok(Self {
             name: Arc::clone(name),
             cfg,
             client,
+            http,
             fallback,
             places,
             stop,
@@ -245,27 +317,145 @@ impl Model {
         &self.stop
     }
 
-    /// One of the model's `concurrency` places for the request of a node's
-    /// records, held while it is out.
+    /// OpenAI-compatible `/chat/completions` endpoint URL for direct SSE
+    /// streaming on urgent live stops.
+    pub fn chat_completions_url(&self) -> String {
+        let base = self
+            .cfg
+            .url
+            .as_deref()
+            .unwrap_or(DEFAULT_URL)
+            .trim_end_matches('/');
+        format!("{base}/chat/completions")
+    }
+
+    /// Bearer key for direct HTTP requests to this model's server.
+    pub fn bearer_key(&self) -> &str {
+        self.cfg
+            .api_key
+            .as_ref()
+            .map(|k| k.expose_secret())
+            .unwrap_or("none")
+    }
+
+    /// Reusable HTTP client for direct SSE streaming on urgent local requests.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Gate a direct streaming request through the model's `down` circuit
+    /// breaker (mirroring [`Self::ask`]).
+    pub(crate) fn stream_admit(&self) -> Result<()> {
+        match self.admit() {
+            Admit::Asked | Admit::Tries => Ok(()),
+            Admit::Refused => Err(anyhow::Error::new(Unreached(format!(
+                "the model is down, and is tried again every {} s",
+                self.every().as_secs().max(1)
+            )))),
+        }
+    }
+
+    /// Mark the model healthy after a direct streaming request succeeded.
+    pub(crate) fn stream_answered(&self, node: &str) {
+        if self.down.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!(node, model = %self.name, "the model answers again");
+        }
+    }
+
+    /// Whether this model runs on the local machine (`serve` configured or
+    /// loopback/unspecified host URL), where single-GPU head-of-line blocking matters.
+    pub fn is_local(&self) -> bool {
+        if self.cfg.serve.is_some() {
+            return true;
+        }
+        let url = self.cfg.url.as_deref().unwrap_or(DEFAULT_URL);
+        let after_scheme = url.split("://").nth(1).unwrap_or(url);
+        let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        let host_port = authority
+            .rsplit_once('@')
+            .map(|(_, hp)| hp)
+            .unwrap_or(authority);
+        let host = if let Some(rest) = host_port.strip_prefix('[') {
+            rest.split(']').next().unwrap_or("")
+        } else {
+            host_port.split(':').next().unwrap_or("")
+        };
+        if host.eq_ignore_ascii_case("localhost") {
+            return true;
+        }
+        host.parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+    }
+
+    /// One of the model's `concurrency` places for a background request,
+    /// preemptible by [`Self::urgent`] unless the model is currently down (so
+    /// down-model probes are never cancelled mid-probe).
     pub async fn place(&self) -> Place {
-        self.wait(|places| &mut places.requests).await
+        self.place_bg(!self.down()).await
+    }
+
+    /// A background place that cannot be preempted (used after a chunk reaches
+    /// its preemption limit so background work never starves).
+    pub async fn place_uncancellable(&self) -> Place {
+        self.place_bg(false).await
+    }
+
+    async fn place_bg(&self, cancellable: bool) -> Place {
+        let given = {
+            let mut places = self.places.lock();
+            if places.free > 0 {
+                places.free -= 1;
+                if cancellable {
+                    let (id, tok) = places.register_bg();
+                    return Place::new(Arc::clone(&self.places), Some(id), tok);
+                }
+                return Place::new(Arc::clone(&self.places), None, CancellationToken::new());
+            }
+            let (give, given) = oneshot::channel();
+            places.requests.push_back((give, cancellable));
+            given
+        };
+        given
+            .await
+            .expect("whoever waits is given a place or is still in line")
     }
 
     /// One for a turn of a conversation, which takes the next that comes
     /// free ahead of the records' requests.
     pub async fn turn(&self) -> Place {
-        self.wait(|places| &mut places.turns).await
+        self.wait_non_bg(|places| &mut places.turns, false).await
     }
 
-    async fn wait(
+    /// One for an urgent live request: jumps ahead of both `turns` and
+    /// `requests`, and (for local models, when not shutting down) cancels one
+    /// in-flight cancellable background request if all slots are busy so the
+    /// GPU is handed over immediately.
+    pub async fn urgent(&self) -> Place {
+        let preempt = self.is_local() && !self.stop.finishing();
+        self.wait_non_bg(|places| &mut places.urgent, preempt).await
+    }
+
+    async fn wait_non_bg(
         &self,
         line: impl FnOnce(&mut Places) -> &mut VecDeque<oneshot::Sender<Place>>,
+        preempt_bg: bool,
     ) -> Place {
         let given = {
             let mut places = self.places.lock();
             if places.free > 0 {
                 places.free -= 1;
-                return Place(Some(Arc::clone(&self.places)));
+                return Place::new(Arc::clone(&self.places), None, CancellationToken::new());
+            }
+            if preempt_bg {
+                // Cancel the most recently started non-cancelled background slot.
+                if let Some((_, tok)) = places
+                    .active_bg
+                    .iter()
+                    .rev()
+                    .find(|(_, tok)| !tok.is_cancelled())
+                {
+                    tok.cancel();
+                }
             }
             let (give, given) = oneshot::channel();
             line(&mut places).push_back(give);
@@ -274,6 +464,22 @@ impl Model {
         given
             .await
             .expect("whoever waits is given a place or is still in line")
+    }
+
+    /// Like [`Self::send`], but aborts the in-flight request immediately (closing
+    /// the socket so a local server frees the GPU) and returns [`Preempted`] if
+    /// `cancel` fires before the reply arrives.
+    pub async fn send_cancellable(
+        &self,
+        node: &str,
+        request: CompletionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<CompletionResponse> {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow::Error::new(Preempted)),
+            reply = self.send(node, request) => reply,
+        }
     }
 
     /// One request's reply: the model's, or its `fallback`'s to a request

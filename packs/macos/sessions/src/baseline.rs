@@ -1,20 +1,25 @@
 //! What a window's programs did, exactly, and whether it has been passed
 //! before: a window whose every program did only that is not judged again.
 
-use crate::summary::{gist, runs_code, s};
+use crate::summary::{
+    gist, is_loopback_ip, is_verified_apple_connect, runs_code, s, EPHEMERAL_PORT_MIN,
+};
 use crate::tangent::logs::log::Scalar;
 use crate::tangent::logs::state;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// What a window's programs did, exactly: for each program, one text that
-/// holds who it is (its Developer ID team and signing identifier, or Apple's
-/// own), every program above it and the app responsible for it, and each
-/// thing it did in full: a command line with its working directory and the
+/// What a window's programs did, for baseline matching: for each program, one
+/// text that holds who it is (its Developer ID team and signing identifier, or
+/// Apple's own), every program above it and the app responsible for it, and
+/// each thing it did: a command line with its working directory and the
 /// variables that steer it, a file with what was done to it, a destination
-/// with its port, an event with what it named. Nothing is cut, counted or
-/// matched by pattern: two windows have the same text when a program did
-/// the same things.
+/// with its port, an event with what it named. Watched files, arguments, and
+/// external hosts stay exact; only three verified ephemeral forms normalize:
+/// verified loopback destination IPs (`connect.dst`) on dynamic ports
+/// (`>= 49152`), Apple platform binaries connecting to verified unhosted Apple
+/// ASNs (`714`, `6185`) on Apple infrastructure domains, and UUID / `.tmp.<id>`
+/// segments inside unlisted (`home_files`) paths only.
 ///
 /// With them, whether every program in the window has one. A program
 /// cannot be known this way, and its window is judged whatever else it
@@ -39,6 +44,23 @@ use std::collections::{BTreeMap, BTreeSet};
 /// answers on it, and one address passed says nothing of the next.
 const OWN_NETWORKS: [u64; 2] = [714, 6185];
 
+/// Whether `r`'s process has a verifiable Apple/vendor identity (not unsigned,
+/// not scratch, and not an unhashed code runner/script).
+pub(crate) fn is_identifiable(r: &Value) -> bool {
+    let team = s(r, "/process/team").unwrap_or("");
+    let platform = r.pointer("/process/platform") == Some(&json!(true));
+    let signer = s(r, "/process/signer").filter(|_| !team.is_empty() || platform);
+    let script = s(r, "/process/name").zip(s(r, "/process/script_sha256"));
+    let own = s(r, "/process/path").filter(|p| match s(r, "/process/name") {
+        Some(_) => script.is_some(),
+        None => !runs_code(p),
+    });
+    let scratch = ["scratch_program", "unsigned"]
+        .iter()
+        .any(|f| r.pointer(&format!("/_facts/{f}")) == Some(&json!(true)));
+    signer.is_some() && own.is_some() && !scratch
+}
+
 /// The network of a connection that names no host, when it is one of
 /// [`OWN_NETWORKS`] and the address is on no list of hosting, VPN or Tor
 /// ranges.
@@ -52,30 +74,125 @@ fn network(r: &Value) -> Option<String> {
     (!listed).then(|| format!("AS{asn}"))
 }
 
+/// Normalized connection key for baseline matching:
+/// - Verified loopback destination IPs (`connect.dst`, never untrusted SNI) on
+///   true dynamic/ephemeral ports (`>= 49152`) normalize to `loopback:<proto>`.
+///   Registered/well-known loopback ports (`< 49152`, e.g. 3000, 2375, 9050,
+///   9222) keep their exact port.
+/// - Apple platform binaries connecting to a verified unhosted Apple ASN
+///   (714/6185) on an Apple infrastructure domain normalize to
+///   `apple:<port>:<proto>`.
+/// - Every other destination stays exact.
+fn connect_key(r: &Value, platform: bool) -> (String, bool) {
+    let proto = s(r, "/connect/proto").unwrap_or("");
+    let port_u64 = r.pointer("/connect/port").and_then(Value::as_u64);
+    let port = r.pointer("/connect/port").unwrap_or(&Value::Null);
+    let host = s(r, "/connect/host");
+    let dst = s(r, "/connect/dst");
+    if let Some(d) = dst.filter(|d| is_loopback_ip(d)) {
+        if port_u64.is_some_and(|p| p >= u64::from(EPHEMERAL_PORT_MIN)) {
+            return (format!("loopback\x1f{proto}"), true);
+        }
+        return (format!("to\x1f{d}\x1f{port}\x1f{proto}"), true);
+    }
+    if platform && host.is_some() && is_verified_apple_connect(r) {
+        return (format!("apple\x1f{port}\x1f{proto}"), true);
+    }
+    let network = network(r);
+    let is_apple_net = network.is_some();
+    let line = format!(
+        "{}\x1f{}\x1f{}\x1f{}",
+        if is_apple_net { "net" } else { "to" },
+        network.as_deref().or(host).or(dst).unwrap_or("?"),
+        port,
+        proto
+    );
+    (line, is_apple_net)
+}
+
+/// Normalize ephemeral UUID and `.tmp.<id>` fragments in **unlisted
+/// (`home_files`) paths only**. Sensitive watched `files` paths are NEVER
+/// passed through this function.
+fn normalize_unlisted_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // 8-4-4-4-12 hex UUID
+        if i + 36 <= bytes.len()
+            && bytes[i + 8] == b'-'
+            && bytes[i + 13] == b'-'
+            && bytes[i + 18] == b'-'
+            && bytes[i + 23] == b'-'
+            && bytes[i..i + 36]
+                .iter()
+                .enumerate()
+                .all(|(k, b)| matches!(k, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
+        {
+            out.push_str("<UUID>");
+            i += 36;
+            continue;
+        }
+        // `.tmp.<alnum/dot/dash/underscore>`
+        if path[i..].starts_with(".tmp.") {
+            out.push_str(".tmp.<ID>");
+            i += 5;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'-' | b'_'))
+            {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = path[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Per-program baseline descriptor produced by [`tuples_detailed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramTuple {
+    /// Exact (normalized) baseline text hashed by [`cleared_key`].
+    pub text: String,
+    /// True when every record in this tuple had ZERO sensitive `files`, ZERO
+    /// `edits`, ZERO `other` details, ZERO steering `env`, and ZERO external
+    /// non-Apple / non-loopback connections. Routine tuples may be learned and
+    /// elided per program in single-part mixed windows.
+    pub routine: bool,
+    /// Every `summary::program_of(r)` name seen across all records grouped into
+    /// this tuple (including siblings that share a signer and lineage).
+    pub names: BTreeSet<String>,
+}
+
+#[cfg(test)]
 pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
-    let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let (detailed, every) = tuples_detailed(records);
+    (detailed.into_iter().map(|t| t.text).collect(), every)
+}
+
+pub fn tuples_detailed(records: &[Value]) -> (Vec<ProgramTuple>, bool) {
+    struct Acc {
+        did: BTreeSet<String>,
+        routine: bool,
+        names: BTreeSet<String>,
+    }
+    let mut by: BTreeMap<String, Acc> = BTreeMap::new();
     let mut every = true;
     for r in records {
         let event = s(r, "/event").unwrap_or("");
         if event == "prompt" {
             continue;
         }
-        let team = s(r, "/process/team").unwrap_or("");
-        let platform = r.pointer("/process/platform") == Some(&json!(true));
-        let signer = s(r, "/process/signer").filter(|_| !team.is_empty() || platform);
-        // a script: named, with the hash of its file
-        let script = s(r, "/process/name").zip(s(r, "/process/script_sha256"));
-        let own = s(r, "/process/path").filter(|p| match s(r, "/process/name") {
-            Some(_) => script.is_some(),
-            None => !runs_code(p),
-        });
-        let scratch = ["scratch_program", "unsigned"]
-            .iter()
-            .any(|f| r.pointer(&format!("/_facts/{f}")) == Some(&json!(true)));
-        let (Some(signer), Some(_), false) = (signer, own, scratch) else {
+        if !is_identifiable(r) {
             every = false;
             continue;
-        };
+        }
+        let team = s(r, "/process/team").unwrap_or("");
+        let platform = r.pointer("/process/platform") == Some(&json!(true));
+        let signer = s(r, "/process/signer").unwrap_or("");
+        let script = s(r, "/process/name").zip(s(r, "/process/script_sha256"));
         let above: Vec<&str> = match r.pointer("/lineage") {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
             _ => Vec::new(),
@@ -88,40 +205,57 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
         if let Some((name, hash)) = script {
             who.push_str(&format!("\nscript\x1f{name}\x1f{hash}"));
         }
-        let did = by.entry(who).or_default();
+        let pname = crate::summary::program_of(r);
+        let acc = by.entry(who).or_insert_with(|| Acc {
+            did: BTreeSet::new(),
+            routine: true,
+            names: BTreeSet::new(),
+        });
+        acc.names.insert(pname);
+        let did = &mut acc.did;
         if event == "exec" {
+            let env = r.pointer("/exec/env").unwrap_or(&Value::Null);
+            if !env.is_null() {
+                acc.routine = false;
+            }
             did.insert(format!(
                 "ran\x1f{}\x1f{}\x1f{}",
                 s(r, "/exec/cwd").unwrap_or(""),
                 r.pointer("/exec/args").unwrap_or(&Value::Null),
-                r.pointer("/exec/env").unwrap_or(&Value::Null)
+                env
             ));
         } else if let Some(c) = s(r, "/process/command") {
             did.insert(format!("started\x1f{c}"));
         }
         if event == "connect" {
-            let network = network(r);
-            did.insert(format!(
-                "{}\x1f{}\x1f{}\x1f{}",
-                if network.is_some() { "net" } else { "to" },
-                network
-                    .as_deref()
-                    .or(s(r, "/connect/host"))
-                    .or(s(r, "/connect/dst"))
-                    .unwrap_or("?"),
-                r.pointer("/connect/port").unwrap_or(&Value::Null),
-                s(r, "/connect/proto").unwrap_or("")
-            ));
+            let (conn, apple_or_local) = connect_key(r, platform);
+            if !apple_or_local {
+                acc.routine = false;
+            }
+            did.insert(conn);
         }
         if let Some(detail) = r.get("detail") {
+            acc.routine = false;
             did.insert(format!("other\x1f{event}\x1f{}", gist(event, detail)));
         }
         if let Some(file) = r.get("file") {
+            let unlisted = r.pointer("/_facts/unlisted") == Some(&json!(true));
+            if !unlisted || event == "edit" {
+                acc.routine = false;
+            }
+            let file_str = match (unlisted, file.as_str()) {
+                (true, Some(p)) => Value::String(normalize_unlisted_path(p)).to_string(),
+                _ => file.to_string(),
+            };
+            let from_str = match (unlisted, s(r, "/from")) {
+                (true, Some(p)) => normalize_unlisted_path(p),
+                (_, Some(p)) => p.to_string(),
+                (_, None) => String::new(),
+            };
             did.insert(format!(
-                "file\x1f{event}\x1f{}\x1f{}\x1f{file}\x1f{}\x1f{}",
+                "file\x1f{event}\x1f{}\x1f{}\x1f{file_str}\x1f{from_str}\x1f{}",
                 s(r, "/access").unwrap_or(""),
                 r.pointer("/modified") == Some(&json!(true)),
-                s(r, "/from").unwrap_or(""),
                 // an edit is known by its lines: the same file written with
                 // other lines is another thing done
                 r.get("diff").map_or(String::new(), Value::to_string)
@@ -130,9 +264,13 @@ pub fn tuples(records: &[Value]) -> (Vec<String>, bool) {
     }
     let texts = by
         .into_iter()
-        .map(|(who, did)| {
-            let did: Vec<String> = did.into_iter().collect();
-            format!("{who}\n{}", did.join("\n"))
+        .map(|(who, acc)| {
+            let did: Vec<String> = acc.did.into_iter().collect();
+            ProgramTuple {
+                text: format!("{who}\n{}", did.join("\n")),
+                routine: acc.routine,
+                names: acc.names,
+            }
         })
         .collect();
     (texts, every)
@@ -437,5 +575,112 @@ mod tests {
         }
         // a prompt is the session's, and no program's
         assert!(tuples(&[did("exec", run), json!({"event": "prompt"})]).1);
+    }
+
+    #[test]
+    fn loopback_ephemeral_ports_and_apple_domains_normalize_safely() {
+        let conn = |host: Option<&str>, dst: &str, port: u16, platform: bool, asn: Option<u64>| {
+            let mut c = json!({"dst": dst, "port": port, "proto": "tcp"});
+            if let Some(h) = host {
+                c["host"] = json!(h);
+            }
+            let mut r = did(
+                "connect",
+                json!({
+                    "process": {"path": "/usr/libexec/nsurlsessiond", "signer": "com.apple.nsurlsessiond", "platform": platform},
+                    "connect": c
+                }),
+            );
+            if let Some(a) = asn {
+                r["_facts"] = json!({"ips": {"connect.dst": {"asn": a, "org": "Apple Inc."}}});
+            }
+            r
+        };
+        // Verified loopback IP on true dynamic/ephemeral ports (>= 49152) normalizes;
+        // registered/service ports (< 49152: 3000, 9222, 9050, 2375) stay exact.
+        assert_eq!(
+            tuples(&[conn(None, "127.0.0.1", 50001, true, None)]).0,
+            tuples(&[conn(None, "127.0.0.1", 61234, true, None)]).0
+        );
+        assert_ne!(
+            tuples(&[conn(None, "127.0.0.1", 3000, true, None)]).0,
+            tuples(&[conn(None, "127.0.0.1", 9222, true, None)]).0
+        );
+        // Attacker-controlled SNI "localhost" or "updates.apple.com" to an external IP NEVER normalizes!
+        let spoof_local = conn(Some("localhost"), "203.0.113.5", 55000, true, None);
+        let real_local = conn(None, "127.0.0.1", 55000, true, None);
+        assert_ne!(
+            tuples(std::slice::from_ref(&spoof_local)).0,
+            tuples(&[real_local]).0
+        );
+        assert!(!tuples_detailed(&[spoof_local]).0[0].routine);
+
+        let spoof_apple = conn(Some("updates.apple.com"), "203.0.113.5", 443, true, None);
+        assert!(!tuples_detailed(&[spoof_apple]).0[0].routine);
+
+        // Apple platform binary connecting to verified Apple ASN 714 + Apple infra domain normalizes;
+        // user-content iCloud domains do NOT normalize.
+        assert_eq!(
+            tuples(&[conn(
+                Some("gsp85-ssl.ls.apple.com"),
+                "17.248.192.44",
+                443,
+                true,
+                Some(714)
+            )])
+            .0,
+            tuples(&[conn(
+                Some("configuration.apple.com"),
+                "17.253.144.10",
+                443,
+                true,
+                Some(714)
+            )])
+            .0
+        );
+        let icloud = conn(
+            Some("p12-content.icloud.com"),
+            "17.248.192.44",
+            443,
+            true,
+            Some(714),
+        );
+        assert!(!tuples_detailed(&[icloud]).0[0].routine);
+
+        // External domain stays exact and marks routine = false
+        let (ext, _) =
+            tuples_detailed(&[conn(Some("evil.example"), "198.51.100.7", 443, true, None)]);
+        assert!(!ext[0].routine);
+        assert_ne!(
+            tuples(&[conn(Some("a.example"), "198.51.100.1", 443, true, None)]).0,
+            tuples(&[conn(Some("b.example"), "198.51.100.2", 443, true, None)]).0
+        );
+        // Unlisted home_files normalize UUIDs and .tmp.<id>, but watched sensitive files NEVER normalize
+        let unlisted_a = did(
+            "create",
+            json!({"file": "/Users/x/.copilot/session-state/5b06ed38-dafa-4c63-8f66-c000c7c7a801/workspace.yaml.tmp.414bac21",
+                   "_facts": {"unlisted": true}}),
+        );
+        let unlisted_b = did(
+            "create",
+            json!({"file": "/Users/x/.copilot/session-state/11111111-2222-3333-4444-555555555555/workspace.yaml.tmp.99999999",
+                   "_facts": {"unlisted": true}}),
+        );
+        assert_eq!(tuples(&[unlisted_a]).0, tuples(&[unlisted_b]).0);
+        let watched_a = did(
+            "open",
+            json!({"file": "/Users/x/.ssh/5b06ed38-dafa-4c63-8f66-c000c7c7a801", "access": "read",
+                   "_facts": {"credentials": true}}),
+        );
+        let watched_b = did(
+            "open",
+            json!({"file": "/Users/x/.ssh/11111111-2222-3333-4444-555555555555", "access": "read",
+                   "_facts": {"credentials": true}}),
+        );
+        assert_ne!(
+            tuples(std::slice::from_ref(&watched_a)).0,
+            tuples(&[watched_b]).0
+        );
+        assert!(!tuples_detailed(&[watched_a]).0[0].routine);
     }
 }

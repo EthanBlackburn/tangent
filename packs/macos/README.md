@@ -344,14 +344,20 @@ second, is one line of it; a session is a few kilobytes.
 One kind of session gets no summary, and so is not judged: macOS starting a
 service of its own that then does nothing on record. Every record of the
 session's window is a program starting, and each is an Apple platform binary
-by its code signature, under `/System/` or `/usr/libexec/` (the sealed
-system volume, which nothing a person runs can write to), started by launchd
-with nothing between, with no arguments (launchd's own `xpcproxy` aside,
+by its code signature, under `/System/`, `/usr/libexec/` (the sealed system
+volume) or `/Library/Apple/` (SIP-protected Apple binaries, which nothing a
+person runs can write to), started by
+launchd with nothing between, with no arguments (launchd's own `xpcproxy` aside,
 whose arguments name the job, and Spotlight's `mdworker_shared` with the one
-command line it is always started with), with none of the facts above, and not a
-program that runs code it is handed (a shell, `jsc`, `perl`). A file in the
-groups above, a connection or a child is another record, and the session is
-summed up whole. None of these is a name a program chooses for itself. On a
+command line it is always started with), with none of the facts above, not an
+excluded utility (`PlistBuddy`, `socketfilterfw`, `sshd-session`, …), and not a
+program that runs code it is handed (a shell, `jsc`, `perl`, `wish`). On a
+cold-start session with no prior story, review, or turn context, a window of such
+Apple daemons that at most connects to verified loopback IPs or unhosted Apple
+infrastructure ASNs (`714`/`6185`) is skipped as well (`quiet_service`). A file
+in the groups above, an external connection, a steering variable, or a child is
+another record, and the session is summed up whole. None of these is a name a
+program chooses for itself. On a
 Mac these starts are most sessions, and a model on the same Mac cannot read
 them as fast as they come: over the fourteen recorded cases this leaves out
 627 of the judge's 980 requests, every one of which it had passed, and with
@@ -359,14 +365,21 @@ it the same seven attacks stand and the same seven look-alikes are left
 alone. The records are in the lake like any other, for the reviewer and for
 `tangent query`. What it gives up is the judge's reading of one thing: an
 Apple service launchd started, under whatever job name, that then did
-nothing the log records.
+nothing outside Apple's own infrastructure or loopback.
 
-Another is not judged twice: a window whose every program did exactly what
+Another is not judged twice: a window whose every program did what
 a window the judge passed, or the reviewer called `benign`, held before.
-Exactly is each program's signature (a vendor's Developer ID or Apple's),
-the programs above it, and everything it did in full: each command line
-with its working directory, each file with what was done to it, each
-destination with its port. A program with no vendor's signature, one run
+Each program is keyed by its signature (a vendor's Developer ID or Apple's),
+the programs above it, and everything it did: each command line
+with its working directory, each watched file with what was done to it, and each
+destination with its port (normalizing only verified loopback dynamic ports
+`>= 49152`, Apple platform binaries talking to verified unhosted Apple ASNs on
+Apple infrastructure domains, and UUID / `.tmp.<id>` fragments inside unlisted
+`home_files` paths). In single-part mixed windows, routine programs (zero
+watched files, edits, details, steering env, or external connections) passed in
+earlier windows are elided into `session.cleared_programs` unless the session
+was reviewed `malicious`/`unresolved` or the tuple was alerted. A program with
+no vendor's signature, one run
 from a scratch directory, and a shell or an interpreter started on a line of
 code or on its input are never known this way, so their windows are always
 judged. A script is: `bash` and `node` are signed by Apple and by Node.js

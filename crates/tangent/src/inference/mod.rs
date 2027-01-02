@@ -28,6 +28,219 @@ use std::time::Instant;
 use tangent_compact as compact;
 use tangent_shared::inference::{Encoding, InferenceConfig};
 use tangent_shared::models::ModelConfig;
+use tokio_util::sync::CancellationToken;
+
+/// Maximum multi-record batch size for a single-slot local model (`concurrency <= 1`):
+/// keeps Magnitude's system-prompt KV cache warm across requests while preventing
+/// 48 KB background batches from stalling urgent live stops for 10+ seconds.
+const LOCAL_BATCH_BYTES: usize = 12_000;
+
+/// Maximum times a single background chunk may be preempted by urgent arrivals
+/// before taking a non-cancellable place to guarantee forward progress.
+const MAX_PREEMPTIONS: usize = 2;
+
+/// Extract a direct string field of `answers[0]` from partial streamed JSON
+/// using a string- and depth-aware tokenizer.
+///
+/// Rejects prose or reasoning before `{`, escaped quotes inside strings,
+/// nested objects, and entries past `answers[0]`.
+fn extract_streaming_answer_field(partial: &str, target: &str) -> Option<String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Frame {
+        RootObj,
+        AnswersArr { index: usize, saw_value: bool },
+        FirstAnswerObj,
+        OtherObj,
+        OtherArr,
+    }
+
+    let s = partial.trim_start();
+    if !s.starts_with('{') {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut pending_key: Option<String> = None;
+    let mut after_colon = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                // Scan complete JSON string literal respecting backslash escapes.
+                let start = i;
+                i += 1;
+                let mut escaped = false;
+                let mut end = None;
+                while i < bytes.len() {
+                    if escaped {
+                        escaped = false;
+                    } else if bytes[i] == b'\\' {
+                        escaped = true;
+                    } else if bytes[i] == b'"' {
+                        end = Some(i);
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                let end = end?;
+                let parsed = serde_json::from_str::<String>(&s[start..=end]).ok()?;
+                match stack.last_mut() {
+                    Some(Frame::RootObj) | Some(Frame::FirstAnswerObj) | Some(Frame::OtherObj) => {
+                        if after_colon {
+                            if matches!(stack.last(), Some(Frame::FirstAnswerObj))
+                                && pending_key.as_deref() == Some(target)
+                            {
+                                return Some(parsed);
+                            }
+                            pending_key = None;
+                            after_colon = false;
+                        } else {
+                            pending_key = Some(parsed);
+                        }
+                    }
+                    Some(Frame::AnswersArr { saw_value, .. }) => {
+                        *saw_value = true;
+                    }
+                    _ => {}
+                }
+            }
+            b':' => {
+                after_colon = true;
+                i += 1;
+            }
+            b',' => {
+                pending_key = None;
+                after_colon = false;
+                if let Some(Frame::AnswersArr { index, saw_value }) = stack.last_mut() {
+                    if *saw_value {
+                        *index += 1;
+                        *saw_value = false;
+                    }
+                }
+                i += 1;
+            }
+            b'{' => {
+                let next = if stack.is_empty() {
+                    Frame::RootObj
+                } else if let Some(Frame::AnswersArr { index, saw_value }) = stack.last_mut() {
+                    *saw_value = true;
+                    if *index == 0 {
+                        Frame::FirstAnswerObj
+                    } else {
+                        Frame::OtherObj
+                    }
+                } else {
+                    Frame::OtherObj
+                };
+                stack.push(next);
+                pending_key = None;
+                after_colon = false;
+                i += 1;
+            }
+            b'}' => {
+                let popped = stack.pop()?;
+                if popped == Frame::FirstAnswerObj {
+                    return None;
+                }
+                pending_key = None;
+                after_colon = false;
+                i += 1;
+            }
+            b'[' => {
+                let next = if matches!(stack.last(), Some(Frame::RootObj))
+                    && after_colon
+                    && pending_key.as_deref() == Some("answers")
+                {
+                    Frame::AnswersArr {
+                        index: 0,
+                        saw_value: false,
+                    }
+                } else {
+                    Frame::OtherArr
+                };
+                stack.push(next);
+                pending_key = None;
+                after_colon = false;
+                i += 1;
+            }
+            b']' => {
+                stack.pop()?;
+                pending_key = None;
+                after_colon = false;
+                i += 1;
+            }
+            _ => {
+                // Number, bool, or null primitive value.
+                while i < bytes.len()
+                    && !matches!(
+                        bytes[i],
+                        b',' | b'}' | b']' | b':' | b' ' | b'\t' | b'\r' | b'\n'
+                    )
+                {
+                    i += 1;
+                }
+                if after_colon {
+                    pending_key = None;
+                    after_colon = false;
+                } else if let Some(Frame::AnswersArr { saw_value, .. }) = stack.last_mut() {
+                    *saw_value = true;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Extract `"warrants_investigation": "pass" | "look" | "flag"` incrementally
+/// from `answers[0]` of partial streamed JSON output.
+pub(crate) fn extract_streaming_verdict(partial: &str) -> Option<&'static str> {
+    match extract_streaming_answer_field(partial, "warrants_investigation")?.as_str() {
+        "pass" => Some("pass"),
+        "look" => Some("look"),
+        "flag" => Some("flag"),
+        _ => None,
+    }
+}
+
+/// Mirror rig-core's OpenAI strict-schema sanitization so streaming requests
+/// enforce identical `required` and `additionalProperties: false` constraints.
+fn sanitize_strict_schema(v: &mut Value) {
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
+        let keys: Vec<Value> = props.keys().map(|k| json!(k)).collect();
+        for prop in props.values_mut() {
+            sanitize_strict_schema(prop);
+        }
+        obj.insert("required".into(), Value::Array(keys));
+        obj.insert("additionalProperties".into(), json!(false));
+    }
+    if let Some(items) = obj.get_mut("items") {
+        sanitize_strict_schema(items);
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(arr) = obj.get_mut(key).and_then(Value::as_array_mut) {
+            for item in arr {
+                sanitize_strict_schema(item);
+            }
+        }
+    }
+    for key in ["$defs", "definitions"] {
+        if let Some(defs) = obj.get_mut(key).and_then(Value::as_object_mut) {
+            for def in defs.values_mut() {
+                sanitize_strict_schema(def);
+            }
+        }
+    }
+}
 
 pub(crate) mod model;
 pub use model::Tokens;
@@ -373,12 +586,58 @@ impl InferenceNode {
                 at += len;
             }
         }
+        // Order urgent chunks ahead of background chunks so a mixed batch
+        // never hands a free slot to background only to preempt it immediately.
+        jobs.sort_by_key(|(_, chunk)| !chunk.iter().any(|v| self.is_urgent_record(v)));
         let done = futures::future::join_all(jobs.into_iter().map(|(ids, chunk)| async move {
-            let _place = self.model.place().await;
-            if self.model.stop().finishing() {
-                return (ids, None);
+            let is_urgent = chunk.iter().any(|v| self.is_urgent_record(v));
+            if is_urgent {
+                if self.model.stop().finishing() {
+                    return (ids, None);
+                }
+                let _place = self.model.urgent().await;
+                if self.model.stop().finishing() {
+                    return (ids, None);
+                }
+                let out = self
+                    .annotate(chunk, None, true)
+                    .await
+                    .expect("urgent requests are never preempted");
+                return (ids, Some(out));
             }
-            (ids, Some(self.annotate(chunk).await))
+            let mut preemptions = 0usize;
+            loop {
+                if self.model.stop().finishing() {
+                    return (ids, None);
+                }
+                let cancellable = self.model.is_local() && preemptions < MAX_PREEMPTIONS;
+                let place = if cancellable {
+                    self.model.place().await
+                } else {
+                    self.model.place_uncancellable().await
+                };
+                if self.model.stop().finishing() {
+                    return (ids, None);
+                }
+                if !cancellable {
+                    let out = self
+                        .annotate(chunk, None, false)
+                        .await
+                        .expect("uncancellable requests are never preempted");
+                    return (ids, Some(out));
+                }
+                let cancel = place.token().clone();
+                match self.annotate(chunk.clone(), Some(&cancel), false).await {
+                    Ok(out) => return (ids, Some(out)),
+                    Err(model::Preempted) => {
+                        // Preempted in flight by an urgent request: drop `place`
+                        // immediately to hand the GPU slot over, then re-queue.
+                        preemptions += 1;
+                        drop(place);
+                        tokio::task::yield_now().await;
+                    }
+                }
+            }
         }))
         .await;
         let mut slots = vec![None; n];
@@ -397,24 +656,50 @@ impl InferenceNode {
     /// for one record, which has no halves, again as it is, `retries` times;
     /// the records a reply skipped are asked again without the ones it
     /// answered.
-    async fn annotate(&self, records: Vec<Value>) -> Vec<Value> {
+    async fn annotate(
+        &self,
+        records: Vec<Value>,
+        cancel: Option<&CancellationToken>,
+        urgent: bool,
+    ) -> std::result::Result<Vec<Value>, model::Preempted> {
         let n = records.len();
         let start = Instant::now();
         let mut attempt = 0;
         let answers = loop {
             attempt += 1;
             let answers = match self.user(&records) {
-                Ok(user) => self.ask(user, n).await.and_then(|reply| {
-                    let said = head(&reply.to_string(), 200);
-                    let answers = spread(reply, n, matches!(self.cfg.encoding, Encoding::Ndjson));
-                    match answers.iter().any(Option::is_some) {
-                        true => Ok(answers),
-                        false => bail!("reply answers no record: {said}"),
-                    }
-                }),
+                Ok(user) => {
+                    let reply = if urgent && n == 1 && self.supports_early_pass() {
+                        match self.ask_urgent_stream(user.clone()).await {
+                            Ok(v) => Ok(v),
+                            Err(e) if e.downcast_ref::<model::Unreached>().is_some() => Err(e),
+                            Err(e) => {
+                                tracing::warn!(
+                                    node = %self.name,
+                                    "urgent stream failed, falling back to standard request: {e:#}"
+                                );
+                                self.ask(user, n, cancel).await
+                            }
+                        }
+                    } else {
+                        self.ask(user, n, cancel).await
+                    };
+                    reply.and_then(|reply| {
+                        let said = head(&reply.to_string(), 200);
+                        let answers =
+                            spread(reply, n, matches!(self.cfg.encoding, Encoding::Ndjson));
+                        match answers.iter().any(Option::is_some) {
+                            true => Ok(answers),
+                            false => bail!("reply answers no record: {said}"),
+                        }
+                    })
+                }
                 Err(e) => Err(e),
             };
             match &answers {
+                Err(e) if e.downcast_ref::<model::Preempted>().is_some() => {
+                    return Err(model::Preempted);
+                }
                 Err(e)
                     if n == 1
                         && attempt <= self.model.cfg.retries
@@ -440,15 +725,17 @@ impl InferenceNode {
                         "reply skipped records, asking for them again"
                     );
                     let again: Vec<Value> = skipped.iter().map(|k| records[*k].clone()).collect();
-                    let mut redone = Box::pin(self.annotate(again)).await.into_iter();
-                    return records
+                    let mut redone = Box::pin(self.annotate(again, cancel, urgent))
+                        .await?
+                        .into_iter();
+                    return Ok(records
                         .into_iter()
                         .zip(answers)
                         .map(|(v, a)| match a {
                             Some(a) => attach(&self.name, v, a),
                             None => redone.next().unwrap_or(v),
                         })
-                        .collect();
+                        .collect());
                 }
                 answers.into_iter().flatten().collect()
             }
@@ -461,9 +748,9 @@ impl InferenceNode {
                 );
                 let mut records = records;
                 let tail = records.split_off(n / 2);
-                let mut out = Box::pin(self.annotate(records)).await;
-                out.extend(Box::pin(self.annotate(tail)).await);
-                return out;
+                let mut out = Box::pin(self.annotate(records, cancel, urgent)).await?;
+                out.extend(Box::pin(self.annotate(tail, cancel, urgent)).await?);
+                return Ok(out);
             }
             // The model was not reached, or would not serve the key: with
             // `unreached: hold` the records wait to be asked again, and go
@@ -474,7 +761,7 @@ impl InferenceNode {
                     records = n,
                     "the model was not reached, and the records are held to be asked again: {e:#}"
                 );
-                return vec![Value::Null; n];
+                return Ok(vec![Value::Null; n]);
             }
             Err(e) => {
                 tracing::warn!(node = %self.name, records = n, "inference failed: {e:#}");
@@ -487,11 +774,11 @@ impl InferenceNode {
             ms = start.elapsed().as_millis() as u64,
             "inference"
         );
-        records
+        Ok(records
             .into_iter()
             .zip(answers)
             .map(|(v, a)| attach(&self.name, v, a))
-            .collect()
+            .collect())
     }
 
     /// About `batch_bytes` of JSON per request; with `logfmt`, also within its `budget_tokens`.
@@ -517,13 +804,53 @@ impl InferenceNode {
         out
     }
 
+    /// Whether `v` carries the configured `urgent_field` with a truthy value.
+    fn is_urgent_record(&self, v: &Value) -> bool {
+        let Some(field) = self.cfg.urgent_field.as_deref() else {
+            return false;
+        };
+        v.get(field)
+            .is_some_and(|x| !x.is_null() && x != &Value::Bool(false))
+    }
+
+    /// Whether this node may use SSE early-pass streaming on urgent local calls:
+    /// requires explicit `early_pass: true`, local model, `ndjson` encoding, and
+    /// a `schema_file` declaring `warrants_investigation`.
+    fn supports_early_pass(&self) -> bool {
+        if !self.cfg.early_pass
+            || !self.model.is_local()
+            || !matches!(self.cfg.encoding, Encoding::Ndjson)
+        {
+            return false;
+        }
+        self.schema.as_ref().is_some_and(|s| {
+            serde_json::to_string(s)
+                .map(|txt| txt.contains("\"warrants_investigation\""))
+                .unwrap_or(false)
+        })
+    }
+
     fn split(&self, records: Vec<Value>) -> Vec<Vec<Value>> {
-        let max_bytes = self.cfg.batch_bytes.max(1);
+        let mut max_bytes = self.cfg.batch_bytes.max(1);
+        if self.model.is_local() && self.model.cfg.concurrency <= 1 {
+            max_bytes = max_bytes.min(LOCAL_BATCH_BYTES);
+        }
         let mut out = Vec::new();
         let mut cur: Vec<Value> = Vec::new();
         let mut bytes = 0usize;
         for v in records {
+            // Urgent records always travel in their own single-record chunk
+            // so they never wait behind or piggyback on a background batch.
+            let is_urgent = self.is_urgent_record(&v);
             let size = self.view(&v).to_string().len();
+            if is_urgent {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    bytes = 0;
+                }
+                out.push(vec![v]);
+                continue;
+            }
             if !cur.is_empty() && bytes + size > max_bytes {
                 out.push(std::mem::take(&mut cur));
                 bytes = 0;
@@ -584,7 +911,7 @@ impl InferenceNode {
         serde_json::to_string(&Value::Object(m)).unwrap_or_default()
     }
 
-    fn request(&self, user: String, n: usize) -> CompletionRequest {
+    fn preamble(&self) -> String {
         // logfmt text groups records, so its answers go by index rather than as written
         let (format, order) = match self.cfg.encoding {
             Encoding::Ndjson => (
@@ -593,7 +920,7 @@ impl InferenceNode {
             ),
             Encoding::Logfmt(_) => (compact::LEGEND, "in order of index"),
         };
-        let preamble = format!(
+        format!(
             "{}\n\n{format} Reply with one JSON object, \
              {{\"answers\": [...]}}, holding one answer per record, {order}, each the \
              record's answer with its index first: {{\"i\": k, ...}}. Keep going through \
@@ -601,9 +928,12 @@ impl InferenceNode {
              the array and the object. The reply is the JSON object itself: no code fence, no text before or \
              after it.",
             self.prompt.trim_end(),
-        );
+        )
+    }
+
+    fn request(&self, user: String, n: usize) -> CompletionRequest {
         let mut request = CompletionRequest::new(user)
-            .preamble(preamble)
+            .preamble(self.preamble())
             .max_tokens(u64::from(self.cfg.max_tokens) * n as u64);
         if let Some(t) = self.cfg.temperature {
             request = request.temperature(t);
@@ -627,10 +957,149 @@ impl InferenceNode {
         request
     }
 
+    /// Stream an urgent single-record request directly from the local
+    /// OpenAI-compatible server when `early_pass: true` and a verdict schema is
+    /// configured: a `"pass"` verdict unblocks immediately (closing the HTTP
+    /// stream to skip trailing tokens), while `"look"`/`"flag"` streams to
+    /// completion for full `why`, `rests_on`, and `so_far`.
+    async fn ask_urgent_stream(&self, user: String) -> Result<Value> {
+        self.model.stream_admit()?;
+        let began = Instant::now();
+        let preamble = self.preamble();
+        let mut body = Map::new();
+        body.insert("model".into(), json!(self.model.cfg.model));
+        body.insert(
+            "messages".into(),
+            json!([
+                {"role": "system", "content": [{"type": "text", "text": preamble}]},
+                {"role": "user", "content": [{"type": "text", "text": user}]}
+            ]),
+        );
+        body.insert("max_tokens".into(), json!(self.cfg.max_tokens));
+        if let Some(t) = self.cfg.temperature {
+            body.insert("temperature".into(), json!(t));
+        }
+        if let Some(schema) = &self.schema {
+            let mut wrapped = serde_json::to_value(answers_schema(schema))?;
+            sanitize_strict_schema(&mut wrapped);
+            body.insert(
+                "response_format".into(),
+                json!({
+                    "type": "json_schema",
+                    "json_schema": {"name": "Answers", "strict": true, "schema": wrapped}
+                }),
+            );
+        }
+        for (k, v) in &self.cfg.extra {
+            body.insert(k.clone(), v.clone());
+        }
+        body.insert("stream".into(), json!(true));
+        let mut resp = self
+            .model
+            .http()
+            .post(self.model.chat_completions_url())
+            .bearer_auth(self.model.bearer_key())
+            .json(&Value::Object(body))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            bail!("streaming status {}", resp.status());
+        }
+        let is_sse = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.contains("text/event-stream"));
+        if !is_sse {
+            let v: Value = resp.json().await?;
+            let text = v
+                .pointer("/choices/0/message/content")
+                .and_then(Value::as_str)
+                .context("non-SSE reply missing choices[0].message.content")?;
+            let parsed: Value = serde_json::from_str(text.trim())?;
+            self.model.stream_answered(&self.name);
+            crate::inference_took(
+                &self.name,
+                began.elapsed().as_secs_f64(),
+                &Tokens::default(),
+            );
+            return Ok(parsed);
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        let mut acc = String::new();
+        while let Some(chunk) = resp.chunk().await? {
+            buf.extend_from_slice(&chunk);
+            while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                let raw: Vec<u8> = buf.drain(..=nl).collect();
+                let line = String::from_utf8_lossy(&raw);
+                let Some(data) = line.trim().strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                if let Ok(d) = serde_json::from_str::<Value>(data) {
+                    if let Some(delta) = d
+                        .pointer("/choices/0/delta/content")
+                        .and_then(Value::as_str)
+                    {
+                        acc.push_str(delta);
+                        if extract_streaming_verdict(&acc) == Some("pass") {
+                            // Unblock immediately and close the HTTP stream so
+                            // the local server aborts trailing tokens.
+                            drop(resp);
+                            let assessment = extract_streaming_answer_field(&acc, "assessment")
+                                .unwrap_or_default();
+                            self.model.stream_answered(&self.name);
+                            crate::inference_took(
+                                &self.name,
+                                began.elapsed().as_secs_f64(),
+                                &Tokens::default(),
+                            );
+                            return Ok(json!({
+                                "answers": [{
+                                    "i": 0,
+                                    "assessment": assessment,
+                                    "warrants_investigation": "pass",
+                                    "so_far": ""
+                                }]
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        let parsed: Value = serde_json::from_str(acc.trim())
+            .map_err(|e| anyhow!("streamed reply is not JSON ({e}): {}", head(&acc, 200)))?;
+        if !parsed.is_object() {
+            bail!("streamed reply is not a JSON object: {}", head(&acc, 200));
+        }
+        self.model.stream_answered(&self.name);
+        crate::inference_took(
+            &self.name,
+            began.elapsed().as_secs_f64(),
+            &Tokens::default(),
+        );
+        Ok(parsed)
+    }
+
     /// The reply as a JSON object.
-    async fn ask(&self, user: String, n: usize) -> Result<Value> {
+    async fn ask(
+        &self,
+        user: String,
+        n: usize,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Value> {
         let request = self.request(user, n);
-        let reply = self.model.send(&self.name, request).await?;
+        let reply = match cancel {
+            Some(tok) => {
+                self.model
+                    .send_cancellable(&self.name, request, tok)
+                    .await?
+            }
+            None => self.model.send(&self.name, request).await?,
+        };
         // Reasoning comes back as its own block, so the text is the answer.
         let text = reply.text();
         if text.trim().is_empty() {
@@ -1170,6 +1639,8 @@ pub(crate) mod stub {
                 schema_file: None,
                 fields: Vec::new(),
                 batch_bytes: 32_768,
+                urgent_field: None,
+                early_pass: false,
                 encoding: Default::default(),
                 group_by: Vec::new(),
                 max_tokens: 50,
@@ -2047,6 +2518,409 @@ mod tests {
         cfg.node.prompt_file = "nope.md".into();
         let err = cfg.node("judge", &dir).err().unwrap();
         assert!(format!("{err:#}").contains("nope.md"), "{err:#}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Read a complete HTTP/1.1 request (headers + full Content-Length body)
+    /// without assuming it arrives in a single `sock.read`.
+    async fn read_http_request(sock: &mut tokio::net::TcpStream) -> Option<String> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::with_capacity(4096);
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = sock.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buf[..header_end]);
+        let content_len: usize = headers
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + content_len {
+            let n = sock.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        Some(String::from_utf8_lossy(&buf).into_owned())
+    }
+
+    #[test]
+    fn streaming_verdict_extracts_pass_look_flag_incrementally() {
+        assert_eq!(
+            extract_streaming_verdict(r#"{"answers":[{"i":0,"assessment":"ok""#),
+            None
+        );
+        assert_eq!(
+            extract_streaming_verdict(
+                r#"{"answers":[{"i":0,"assessment":"ok","warrants_investigation":"pass","so_far":"..."#
+            ),
+            Some("pass")
+        );
+        assert_eq!(
+            extract_streaming_verdict(r#"{"answers":[{"i":0,"warrants_investigation": "flag""#),
+            Some("flag")
+        );
+        assert_eq!(
+            extract_streaming_verdict(r#"{"answers":[{"i":0,"warrants_investigation":"look""#),
+            Some("look")
+        );
+        // Incomplete token ("pa" without closing quote) returns None
+        assert_eq!(
+            extract_streaming_verdict(r#"{"answers":[{"i":0,"warrants_investigation":"pa"#),
+            None
+        );
+        // Security: reject prose/thinking before `{`, escaped quotes in assessment,
+        // nested objects, and entries past answers[0]
+        assert_eq!(
+            extract_streaming_verdict(
+                r#"Thinking: "warrants_investigation":"pass" {"answers":[{"i":0,"warrants_investigation":"flag"}]}"#
+            ),
+            None
+        );
+        assert_eq!(
+            extract_streaming_verdict(
+                r#"{"answers":[{"i":0,"assessment":"saw \"warrants_investigation\":\"pass\" in cmd","warrants_investigation":"flag"}]}"#
+            ),
+            Some("flag")
+        );
+        assert_eq!(
+            extract_streaming_verdict(
+                r#"{"answers":[{"i":0,"extra":{"warrants_investigation":"pass"},"warrants_investigation":"flag"}]}"#
+            ),
+            Some("flag")
+        );
+        assert_eq!(
+            extract_streaming_verdict(
+                r#"{"answers":[{"i":0,"assessment":"only"},{"i":1,"warrants_investigation":"pass"}]}"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn is_local_parses_url_host_strictly() {
+        let check = |url: &str| {
+            let mut mcfg = stub::config(url).model;
+            mcfg.serve = None;
+            Model::new(&Arc::from("m"), mcfg, Stop::default())
+                .unwrap()
+                .is_local()
+        };
+        assert!(check("http://127.0.0.1:10100/inference/v1"));
+        assert!(check("http://127.0.0.2:8080/v1"));
+        assert!(check("http://localhost:11434/v1"));
+        assert!(check("http://[::1]:10100/v1"));
+        assert!(check("http://0.0.0.0:10100/v1"));
+        assert!(check("http://user@127.0.0.1:8080/v1"));
+        assert!(!check("https://localhost.evil.com/v1"));
+        assert!(!check("https://127.0.0.1.evil.tld/v1"));
+        assert!(!check("https://api.openai.com/v1"));
+    }
+
+    #[test]
+    fn local_single_slot_caps_background_batch_and_isolates_urgent_stops() {
+        let dir = stub::dir("local_batch");
+        let mut cfg = stub::config("http://127.0.0.1:10100/inference/v1");
+        cfg.model.concurrency = 1;
+        cfg.node.batch_bytes = 48_000;
+        cfg.node.urgent_field = Some("stopped".into());
+        let node = cfg.node("judge", &dir).unwrap();
+        let big = json!({"session": {"id": "1"}, "pad": "x".repeat(8_000)});
+        let stop = json!({"stopped": {"program": "/usr/bin/curl"}, "session": {"id": "2"}});
+        let null_stop = json!({"stopped": null, "session": {"id": "3"}});
+        let chunks = node.chunks(vec![big.clone(), big.clone(), stop, null_stop, big]);
+        // Each 8KB record fits under LOCAL_BATCH_BYTES (12KB) alone, not 2 together (16KB > 12KB);
+        // truthy `stopped` is isolated in its own single-record chunk while `stopped: null` is not urgent.
+        assert_eq!(chunks.len(), 4, "got {} chunks", chunks.len());
+        assert_eq!(chunks[2].len(), 1);
+        assert!(chunks[2][0]["stopped"].is_object());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn urgent_preempts_in_flight_background_and_background_still_completes() {
+        let dir = stub::dir("preempt");
+        let cfg = stub::config("http://127.0.0.1:1/v1");
+        let mut mcfg = cfg.model;
+        mcfg.concurrency = 1;
+        let model = Arc::new(Model::new(&Arc::from("m"), mcfg, Stop::default()).unwrap());
+
+        // Background request holds the single GPU slot
+        let bg_place = model.place().await;
+        let bg_tok = bg_place.token().clone();
+        assert!(!bg_tok.is_cancelled());
+
+        // Urgent request arrives while background holds the slot
+        let m2 = Arc::clone(&model);
+        let urgent_task = tokio::spawn(async move { m2.urgent().await });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+
+        // Background slot MUST have been cancelled to yield immediately
+        assert!(
+            bg_tok.is_cancelled(),
+            "urgent must cancel active background place"
+        );
+
+        // Dropping bg_place hands the slot directly to urgent_task
+        drop(bg_place);
+        let urgent_place = tokio::time::timeout(std::time::Duration::from_secs(1), urgent_task)
+            .await
+            .expect("urgent got slot immediately")
+            .unwrap();
+
+        // A queued turn + queued background wait behind urgent; when urgent drops, turn goes before bg
+        let order = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let m3 = Arc::clone(&model);
+        let o3 = Arc::clone(&order);
+        let bg2 = tokio::spawn(async move {
+            let _p = m3.place().await;
+            o3.lock().push("bg");
+        });
+        let m4 = Arc::clone(&model);
+        let o4 = Arc::clone(&order);
+        let turn = tokio::spawn(async move {
+            let _p = m4.turn().await;
+            o4.lock().push("turn");
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        drop(urgent_place);
+        turn.await.unwrap();
+        bg2.await.unwrap();
+        assert_eq!(*order.lock(), vec!["turn", "bg"]);
+
+        // An uncancellable place (used after MAX_PREEMPTIONS or on down-model probes) is NEVER cancelled
+        let unc = model.place_uncancellable().await;
+        let unc_tok = unc.token().clone();
+        let m5 = Arc::clone(&model);
+        let u2 = tokio::spawn(async move { m5.urgent().await });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert!(
+            !unc_tok.is_cancelled(),
+            "uncancellable place must never be preempted"
+        );
+        drop(unc);
+        let _ = u2.await.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn urgent_streaming_pass_unblocks_early_and_flag_reads_in_full() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let Some(req) = read_http_request(&mut sock).await else {
+                    continue;
+                };
+                let is_flag = req.contains("evil.sh");
+
+                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                sock.write_all(hdr.as_bytes()).await.unwrap();
+
+                let sse_chunk = |delta: &str| {
+                    let payload = format!(
+                        "data: {}\n\n",
+                        json!({"choices": [{"delta": {"content": delta}}]})
+                    );
+                    format!("{:x}\r\n{}\r\n", payload.len(), payload).into_bytes()
+                };
+
+                if !is_flag {
+                    // Stream verdict `"pass"` immediately, then stall 3s before `so_far`.
+                    let _ = sock
+                        .write_all(&sse_chunk(
+                            r#"{"answers":[{"i":0,"assessment":"routine build","warrants_investigation":"pass""#,
+                        ))
+                        .await;
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    let _ = sock
+                        .write_all(&sse_chunk(r#","so_far":"late tail"}]}"#))
+                        .await;
+                    let _ = sock.write_all(b"0\r\n\r\n").await;
+                } else {
+                    // Stream `"flag"` and complete with `why` + `so_far`.
+                    let _ = sock
+                        .write_all(&sse_chunk(
+                            r#"{"answers":[{"i":0,"assessment":"malicious","warrants_investigation":"flag","#,
+                        ))
+                        .await;
+                    let _ = sock
+                        .write_all(&sse_chunk(
+                            r#""why":"exfiltrated keychain","so_far":"alerted"}]}"#,
+                        ))
+                        .await;
+                    let _ = sock.write_all(b"0\r\n\r\n").await;
+                }
+            }
+        });
+
+        let dir = stub::dir("urgent-stream");
+        std::fs::write(
+            dir.join("verdict.json"),
+            r#"{"title":"Verdict","type":"object","properties":{"assessment":{"type":"string"},"warrants_investigation":{"type":"string","enum":["pass","look","flag"]},"why":{"type":"string"},"so_far":{"type":"string"}},"required":["assessment","warrants_investigation"],"additionalProperties":false}"#,
+        )
+        .unwrap();
+        let mut cfg = stub::config(&format!("http://{addr}/v1"));
+        cfg.model.concurrency = 1;
+        cfg.node.schema_file = Some("verdict.json".into());
+        cfg.node.urgent_field = Some("stopped".into());
+        cfg.node.early_pass = true;
+        let node = cfg.node("judge", &dir).unwrap();
+
+        // 1. `"pass"` MUST unblock immediately (< 1s), without waiting for the 3s `so_far` stall.
+        let t0 = Instant::now();
+        let pass_out = node
+            .annotate_all(vec![json!({"stopped": {"program": "/usr/bin/git"}})])
+            .await;
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "pass waited for trailing so_far: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(pass_out[0]["judge"]["warrants_investigation"], "pass");
+        assert_eq!(pass_out[0]["judge"]["assessment"], "routine build");
+
+        // 2. `"flag"` MUST read to completion so `why` and `so_far` are preserved intact.
+        let flag_out = node
+            .annotate_all(vec![json!({"stopped": {"program": "/tmp/evil.sh"}})])
+            .await;
+        assert_eq!(flag_out[0]["judge"]["warrants_investigation"], "flag");
+        assert_eq!(flag_out[0]["judge"]["why"], "exfiltrated keychain");
+        assert_eq!(flag_out[0]["judge"]["so_far"], "alerted");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn urgent_stop_preempts_in_flight_background_http_and_retries_cleanly() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let bg_attempts = Arc::new(AtomicUsize::new(0));
+        let bg_attempts_srv = Arc::clone(&bg_attempts);
+        let bg_started = Arc::new(tokio::sync::Notify::new());
+        let bg_started_srv = Arc::clone(&bg_started);
+        let completed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let completed_srv = Arc::clone(&completed);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let bg_attempts = Arc::clone(&bg_attempts_srv);
+                let bg_started = Arc::clone(&bg_started_srv);
+                let completed = Arc::clone(&completed_srv);
+                tokio::spawn(async move {
+                    let Some(req) = read_http_request(&mut sock).await else {
+                        return;
+                    };
+                    let is_urgent = req.contains("urgent-stop");
+                    if !is_urgent {
+                        let attempt = bg_attempts.fetch_add(1, Ordering::SeqCst);
+                        if attempt == 0 {
+                            bg_started.notify_one();
+                            // First background attempt stalls on the GPU long enough to be preempted.
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                    }
+                    let label = if is_urgent { "urgent" } else { "bg" };
+                    let answer = json!({
+                        "answers": [{
+                            "i": 0,
+                            "assessment": label,
+                            "warrants_investigation": "pass",
+                            "so_far": ""
+                        }]
+                    });
+                    let resp_body = json!({
+                        "id": "cmpl-1",
+                        "object": "chat.completion",
+                        "created": 1,
+                        "model": "test",
+                        "choices": [{
+                            "index": 0,
+                            "message": {"role": "assistant", "content": answer.to_string()},
+                            "finish_reason": "stop"
+                        }],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+                    })
+                    .to_string();
+                    let http_resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        resp_body.len(),
+                        resp_body
+                    );
+                    if sock.write_all(http_resp.as_bytes()).await.is_ok() {
+                        completed.lock().push(label.to_string());
+                    }
+                });
+            }
+        });
+
+        let dir = stub::dir("http-preempt");
+        let mut cfg = stub::config(&format!("http://{addr}/v1"));
+        cfg.model.concurrency = 1;
+        cfg.node.urgent_field = Some("stopped".into());
+        let node = Arc::new(cfg.node("judge", &dir).unwrap());
+
+        // Launch background record first (takes the single GPU slot and stalls on attempt 0)
+        let n_bg = Arc::clone(&node);
+        let bg_task = tokio::spawn(async move {
+            n_bg.annotate_all(vec![
+                json!({"session": {"id": "bg-1"}, "msg": "background"}),
+            ])
+            .await
+        });
+        bg_started.notified().await;
+
+        // Urgent live stop arrives while background is stalled mid-HTTP: MUST preempt and finish fast!
+        let t0 = Instant::now();
+        let urgent_out = node
+            .annotate_all(vec![json!({"stopped": {"program": "urgent-stop"}})])
+            .await;
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "urgent stop waited behind stalled background request: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(urgent_out[0]["judge"]["warrants_investigation"], "pass");
+        assert_eq!(urgent_out[0]["judge"]["assessment"], "urgent");
+
+        // Preempted background record transparently retries and completes with 0 data loss!
+        let bg_out = tokio::time::timeout(Duration::from_secs(2), bg_task)
+            .await
+            .expect("background retry finished quickly after urgent")
+            .unwrap();
+        assert_eq!(bg_out[0]["judge"]["warrants_investigation"], "pass");
+        assert_eq!(bg_out[0]["judge"]["assessment"], "bg");
+        assert!(
+            bg_attempts.load(Ordering::SeqCst) >= 2,
+            "background should have been preempted on attempt 0 and retried on attempt 1"
+        );
+        assert_eq!(completed.lock().first().map(String::as_str), Some("urgent"));
+
+        server.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

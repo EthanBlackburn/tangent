@@ -207,17 +207,72 @@ fn mark(rec: &mut Value, known: &[Profile]) {
     }
 }
 
-/// ` (usual)` after each of a program's files its profile lists.
+/// Minimum collapsible `(usual)` entries under one file-change verb before
+/// collapsing them into a single count line, keeping every non-routine file
+/// path and every notable agent-config file verbatim.
+const USUAL_COLLAPSE_MIN: usize = 4;
+
+/// Whether a profiled routine path names an agent/editor configuration, hook,
+/// or instruction file that should stay visible verbatim even when marked
+/// `(usual)` rather than folding into a generic routine count. Strips any
+/// ` (from …)` atomic-rename/link/clone suffix before inspecting the basename.
+fn is_notable_config_path(path: &str) -> bool {
+    let clean = path.split(" (from ").next().unwrap_or(path);
+    let base = clean.rsplit('/').next().unwrap_or(clean).to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "settings.json"
+            | "settings.local.json"
+            | "hooks.json"
+            | "mcp.json"
+            | ".mcp.json"
+            | ".claude.json"
+            | "tasks.json"
+            | "skill.md"
+            | "claude.md"
+            | "agents.md"
+            | "keybindings.json"
+            | "credentials.json"
+            | ".env"
+    )
+}
+
+/// ` (usual)` after each of a program's files its profile lists; when a
+/// profiled program has many routine entries under one verb (such as Claude
+/// Code's `~/.claude/` temp files and transcripts), collapse ONLY the exact
+/// non-config entries marked in this loop into a single summary line, keeping
+/// every non-routine path and every notable agent-config path verbatim.
 fn usual_files(p: &mut Value, profile: &Profile) {
     let Some(files) = p.get_mut("files").and_then(Value::as_object_mut) else {
         return;
     };
     for (change, paths) in files.iter_mut() {
-        for path in paths.as_array_mut().into_iter().flatten() {
+        let Some(arr) = paths.as_array_mut() else {
+            continue;
+        };
+        let mut collapsible_idx: Vec<usize> = Vec::new();
+        for (idx, path) in arr.iter_mut().enumerate() {
             let Some(text) = path.as_str() else { continue };
             if covers(&profile.files, text) || (change == "read" && covers(&profile.reads, text)) {
+                if !is_notable_config_path(text) {
+                    collapsible_idx.push(idx);
+                }
                 *path = json!(format!("{text} (usual)"));
             }
+        }
+        if collapsible_idx.len() >= USUAL_COLLAPSE_MIN {
+            let count = collapsible_idx.len();
+            let drop_set: BTreeSet<usize> = collapsible_idx.into_iter().collect();
+            let mut idx = 0usize;
+            arr.retain(|_| {
+                let keep = !drop_set.contains(&idx);
+                idx += 1;
+                keep
+            });
+            arr.push(json!(format!(
+                "{count} routine files of {} (usual)",
+                profile.name
+            )));
         }
     }
 }
@@ -369,6 +424,7 @@ fn across(programs: &[Value]) -> Value {
     for p in programs {
         let who = p["program"].as_str().unwrap_or("?");
         let who = who.rsplit('/').next().unwrap_or(who);
+        let profiled = p.get("profile").is_some() || p.get("started").is_some();
         for (change, paths) in p["files"].as_object().into_iter().flatten() {
             for path in paths
                 .as_array()
@@ -376,7 +432,9 @@ fn across(programs: &[Value]) -> Value {
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                add(&mut files, format!("{who} {change} {path}"));
+                if !(profiled && path.ends_with(" (usual)")) {
+                    add(&mut files, format!("{who} {change} {path}"));
+                }
             }
         }
         for to in p["connected"]
@@ -385,7 +443,9 @@ fn across(programs: &[Value]) -> Value {
             .flatten()
             .filter_map(Value::as_str)
         {
-            add(&mut connected, format!("{who} {to}"));
+            if !(profiled && to.ends_with(" (usual)")) {
+                add(&mut connected, format!("{who} {to}"));
+            }
         }
     }
     let mut m = Map::new();
@@ -667,6 +727,153 @@ fn ceiling(part: &mut Value) {
     }
 }
 
+/// Elide already-passed routine programs from a mixed window's `programs` list,
+/// summarizing them concisely in `session.cleared_programs`, renumbering `n`
+/// from 1, and pruning unused parent `chains`.
+///
+/// Remove already-passed routine programs from a mixed-window summary so the
+/// judge reads only what is new or security-relevant, recording the elided
+/// program names on `session.cleared_programs` and renumbering `n` from 1.
+///
+/// Security invariant: a summary entry with program name `P` is elided ONLY
+/// when EVERY record in `rs` with `program_of(r) == P` is identifiable, EVERY
+/// baseline tuple containing `P` (including siblings sharing a signer/lineage)
+/// is `routine`, not in `alerted_keys`, and cleared by `is_passed`, AND the
+/// summary entry itself has no `files`, `edits`, `other`, `env`, or non-routine
+/// `connected` entries. When `preserve_non_empty` is true (e.g. a window with
+/// session context), elision is skipped if it would leave zero programs.
+fn elide_cleared_routine_with<F>(
+    rec: &mut Value,
+    rs: &[Value],
+    detailed: &[ProgramTuple],
+    alerted_keys: &BTreeSet<String>,
+    preserve_non_empty: bool,
+    mut is_passed: F,
+) where
+    F: FnMut(&str) -> bool,
+{
+    let mut name_total: BTreeMap<String, usize> = BTreeMap::new();
+    let mut name_cleared: BTreeMap<String, usize> = BTreeMap::new();
+    let mut non_baseline_names: BTreeSet<String> = BTreeSet::new();
+
+    for r in rs {
+        if s(r, "/event") == Some("prompt") {
+            continue;
+        }
+        if !baseline::is_identifiable(r) {
+            non_baseline_names.insert(summary::program_of(r));
+        }
+    }
+
+    for t in detailed {
+        let key = cleared_key(&t.text);
+        let cleared = t.routine && !alerted_keys.contains(&key) && is_passed(&t.text);
+        for name in &t.names {
+            *name_total.entry(name.clone()).or_default() += 1;
+            if cleared {
+                *name_cleared.entry(name.clone()).or_default() += 1;
+            }
+        }
+    }
+
+    let safe_names: BTreeSet<String> = name_cleared
+        .into_iter()
+        .filter(|(name, n)| {
+            !non_baseline_names.contains(name) && name_total.get(name) == Some(n)
+        })
+        .map(|(name, _)| name)
+        .collect();
+
+    if safe_names.is_empty() {
+        return;
+    }
+    let Some(programs) = rec.get("programs").and_then(Value::as_array) else {
+        return;
+    };
+
+    let is_routine_connected = |p: &Value| -> bool {
+        let Some(conns) = p.get("connected").and_then(Value::as_array) else {
+            return true;
+        };
+        conns.iter().all(|c| {
+            let Some(text) = c.as_str() else {
+                return false;
+            };
+            if text.ends_with(" (usual)") {
+                return true;
+            }
+            let host_port = text.split(' ').next().unwrap_or("");
+            let host = host_port
+                .rsplit_once(':')
+                .map(|(h, _)| h)
+                .unwrap_or(host_port);
+            summary::is_loopback_host(host) || summary::is_apple_domain(host) || host.starts_with("AS714") || host.starts_with("AS6185")
+        })
+    };
+
+    let mut omitted: BTreeMap<String, usize> = BTreeMap::new();
+    let mut kept = Vec::with_capacity(programs.len());
+    for p in programs {
+        let name = p["program"].as_str().unwrap_or("");
+        let is_routine_entry = p.get("files").is_none()
+            && p.get("edits").is_none()
+            && p.get("other").is_none()
+            && p.get("env").is_none()
+            && is_routine_connected(p);
+        if is_routine_entry && safe_names.contains(name) {
+            let label = name.rsplit('/').next().unwrap_or(name).to_string();
+            *omitted.entry(label).or_default() += 1;
+            continue;
+        }
+        kept.push(p.clone());
+    }
+    if omitted.is_empty() || (preserve_non_empty && kept.is_empty()) {
+        return;
+    }
+    for (i, p) in kept.iter_mut().enumerate() {
+        p["n"] = json!(i + 1);
+    }
+    rec["programs"] = Value::Array(kept);
+    let progs = rec["programs"].as_array().cloned().unwrap_or_default();
+    if let Some(chains) = rec.get_mut("chains").and_then(Value::as_object_mut) {
+        chains.retain(|name, _| {
+            progs.iter().any(|p| {
+                p["parents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a["chain"].as_str())
+                    .any(|c| c == name)
+            })
+        });
+        if chains.is_empty() {
+            rec.as_object_mut().expect("a summary").remove("chains");
+        }
+    }
+    let summary: Vec<Value> = omitted
+        .into_iter()
+        .map(|(k, n)| json!(if n > 1 { format!("{k} ×{n}") } else { k }))
+        .collect();
+    rec["session"]["cleared_programs"] = Value::Array(summary);
+}
+
+fn elide_cleared_routine(
+    rec: &mut Value,
+    rs: &[Value],
+    detailed: &[ProgramTuple],
+    alerted_keys: &BTreeSet<String>,
+    preserve_non_empty: bool,
+) {
+    elide_cleared_routine_with(
+        rec,
+        rs,
+        detailed,
+        alerted_keys,
+        preserve_non_empty,
+        passed,
+    );
+}
+
 impl Guest for Component {
     fn metadata() -> Meta {
         Meta {
@@ -736,6 +943,7 @@ impl Guest for Component {
                 s(&rec, "/session/entry").unwrap_or("?")
             );
             let memory = memory(&rec);
+            let mut story_alerted = false;
             if let Ok(Some(Scalar::Str(v))) = state::get(&format!("story:{memory}")) {
                 let story: Value = serde_json::from_str(&v).unwrap_or(Value::Null);
                 // not what it flagged: shown that, the judge took its own
@@ -743,13 +951,24 @@ impl Guest for Component {
                 if story["so_far"].as_str().is_some_and(|t| !t.is_empty()) {
                     rec["so_far"] = story["so_far"].clone();
                 }
+                story_alerted = story
+                    .pointer("/alerted/level")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|lvl| lvl > 0);
             }
             // The reviewer's verdict on the session so far, when it has
             // looked into it (macos_review leaves the mark): a status on
             // the memory above, in a few words and none of the reviewer's.
             // Kept again here, so it lasts while the session goes on.
             let reviewed_key = format!("reviewed:{memory}");
+            let mut reviewed_risky = false;
             if let Ok(Some(Scalar::Str(v))) = state::get(&reviewed_key) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&v) {
+                    reviewed_risky = matches!(
+                        parsed["verdict"].as_str(),
+                        Some("malicious" | "unresolved")
+                    );
+                }
                 if let Some(said) = reviewed(&v) {
                     rec["reviewed"] = json!(said);
                     let _ = state::set(&reviewed_key, &Scalar::Str(v), Some(ASKED_TTL_MS));
@@ -780,18 +999,80 @@ impl Guest for Component {
             if rec["programs"].as_array().is_some_and(Vec::is_empty) {
                 continue;
             }
-            // A window whose every program did exactly what has been passed
-            // before is not judged again. Any other waits with its texts for
-            // the verdict, which macos_verdicts keeps with each of them.
-            let (texts, every) = tuples(&rs);
-            if every && texts.iter().all(|t| passed(t)) {
+            let sent_key = format!("sent:{memory}");
+            let sent_before = matches!(state::get(&sent_key), Ok(Some(_)));
+            let has_context = sent_before
+                || story_alerted
+                || rec.get("so_far").is_some()
+                || rec.get("reviewed").is_some()
+                || rec.get("earlier_in_turn").is_some()
+                || rec.get("asked").is_some()
+                || rec.pointer("/session/turn").is_some();
+            // Layer 1: a cold-start window of launchd-spawned Apple platform
+            // system daemons with bare args and at most verified Apple/loopback
+            // connections never needs the judge.
+            if !has_context && quiet_service(&rs) {
                 continue;
             }
+            let alerted_keys: BTreeSet<String> = match state::get(&format!("baseline:alerted:{who}"))
+            {
+                Ok(Some(Scalar::Str(v))) => serde_json::from_str::<Value>(&v)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .map(|m| m.into_iter().map(|(k, _)| k).collect())
+                    .unwrap_or_default(),
+                _ => BTreeSet::new(),
+            };
+            // Layer 2: A window whose every program did exactly what has been
+            // passed before is not judged again (matching README: recurring
+            // launchd jobs with `so_far` are still skipped unless alerted or
+            // reviewed malicious/unresolved). In mixed windows, already-passed
+            // routine programs are elided into `session.cleared_programs`.
+            let (detailed, every) = tuples_detailed(&rs);
+            let all_passed = !reviewed_risky
+                && every
+                && !detailed.is_empty()
+                && detailed
+                    .iter()
+                    .all(|t| !alerted_keys.contains(&cleared_key(&t.text)) && passed(&t.text));
+            if all_passed {
+                continue;
+            }
+            if !reviewed_risky {
+                elide_cleared_routine(&mut rec, &rs, &detailed, &alerted_keys, has_context);
+                if !has_context && rec["programs"].as_array().is_some_and(Vec::is_empty) {
+                    continue;
+                }
+            }
+            let _ = state::set(&sent_key, &Scalar::Str("1".to_string()), Some(ASKED_TTL_MS));
             let waiting = pending_key(&rec);
             let parts = parts(rec);
-            let keyed: Map<String, Value> =
-                texts.iter().map(|t| (cleared_key(t), json!(t))).collect();
-            let kept = json!({"whole": every && parts.len() == 1, "texts": keyed}).to_string();
+            let single_part = parts.len() == 1;
+            let keyed: Map<String, Value> = detailed
+                .iter()
+                .map(|t| (cleared_key(&t.text), json!(t.text)))
+                .collect();
+            // Only learn compact routine program tuples (<= 4 KB) on clean,
+            // single-part windows so a `pass` on one part of a split window or
+            // an alerted/reviewed session never pre-clears programs and huge
+            // one-off build tuples never bloat baseline state.
+            const ROUTINE_TUPLE_MAX_BYTES: usize = 4_096;
+            let routine_keyed: Map<String, Value> =
+                if single_part && !story_alerted && !reviewed_risky {
+                    detailed
+                        .iter()
+                        .filter(|t| t.routine && t.text.len() <= ROUTINE_TUPLE_MAX_BYTES)
+                        .map(|t| (cleared_key(&t.text), json!(t.text)))
+                        .collect()
+                } else {
+                    Map::new()
+                };
+            let kept = json!({
+                "whole": every && single_part,
+                "texts": keyed,
+                "routine_texts": routine_keyed
+            })
+            .to_string();
             let _ = state::set(&waiting, &Scalar::Str(kept), Some(ASKED_TTL_MS));
             for mut part in parts {
                 ceiling(&mut part);
@@ -2803,5 +3084,329 @@ mod tests {
             "~/.ssh/id_ed25519"
         );
         assert_eq!(s["session"]["events"], 2);
+    }
+
+    #[test]
+    fn quiet_service_silences_apple_daemons_and_never_silences_risky_activity() {
+        let daemon = |path: &str, event: &str, extra: Value| {
+            let mut r = json!({
+                "ts": "t1",
+                "event": event,
+                "process": {"path": path, "platform": true, "signer": "com.apple.daemon"},
+                "parents": ["/sbin/launchd"],
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        // Launchd-direct Apple daemon with bare args connecting to verified Apple ASN 714 or loopback IP is quiet
+        assert!(quiet_service(&[
+            daemon("/usr/libexec/nsurlsessiond", "exec", json!({})),
+            daemon(
+                "/usr/libexec/nsurlsessiond",
+                "connect",
+                json!({
+                    "connect": {"host": "configuration.apple.com", "dst": "17.253.144.10", "port": 443, "proto": "tcp"},
+                    "_facts": {"ips": {"connect.dst": {"asn": 714, "org": "Apple Inc."}}}
+                })
+            ),
+            daemon(
+                "/System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd",
+                "connect",
+                json!({
+                    "connect": {"dst": "127.0.0.1", "port": 51234, "proto": "tcp"}
+                })
+            ),
+        ]));
+        // Admin tools under /usr/sbin, non-launchd parents, non-bare args, PlistBuddy, socketfilterfw,
+        // Wish (mixed-case interpreter), sqlite3, SNI-spoofed Apple/localhost -> NEVER quiet!
+        for (what, rec) in [
+            (
+                "external host",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "connect",
+                    json!({"connect": {"host": "evil.example", "dst": "203.0.113.5", "port": 443, "proto": "tcp"}}),
+                ),
+            ),
+            (
+                "SNI spoofed updates.apple.com on non-Apple IP",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "connect",
+                    json!({"connect": {"host": "updates.apple.com", "dst": "203.0.113.5", "port": 443, "proto": "tcp"}}),
+                ),
+            ),
+            (
+                "SNI spoofed localhost on external IP",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "connect",
+                    json!({"connect": {"host": "localhost", "dst": "203.0.113.5", "port": 8443, "proto": "tcp"}}),
+                ),
+            ),
+            (
+                "sysadminctl under /usr/sbin",
+                daemon(
+                    "/usr/sbin/sysadminctl",
+                    "exec",
+                    json!({"exec": {"args": ["sysadminctl", "-addUser", "backdoor", "-admin"]}}),
+                ),
+            ),
+            (
+                "dseditgroup under /usr/sbin",
+                daemon(
+                    "/usr/sbin/dseditgroup",
+                    "exec",
+                    json!({"exec": {"args": ["dseditgroup", "-o", "edit", "-a", "x", "admin"]}}),
+                ),
+            ),
+            (
+                "socketfilterfw under /usr/libexec",
+                daemon(
+                    "/usr/libexec/ApplicationFirewall/socketfilterfw",
+                    "exec",
+                    json!({"exec": {"args": ["socketfilterfw", "--setglobalstate", "off"]}}),
+                ),
+            ),
+            (
+                "PlistBuddy under /usr/libexec",
+                daemon(
+                    "/usr/libexec/PlistBuddy",
+                    "exec",
+                    json!({"exec": {"args": ["PlistBuddy", "-c", "Add :x string y", "/tmp/a.plist"]}}),
+                ),
+            ),
+            (
+                "mixed-case Tk Wish interpreter",
+                daemon(
+                    "/System/Library/Frameworks/Tk.framework/Versions/8.5/Resources/Wish.app/Contents/MacOS/Wish",
+                    "exec",
+                    json!({}),
+                ),
+            ),
+            (
+                "non-launchd parent",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "exec",
+                    json!({"parents": ["/Applications/Evil.app/Contents/MacOS/Evil", "/sbin/launchd"]}),
+                ),
+            ),
+            (
+                "non-bare daemon arguments",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "exec",
+                    json!({"exec": {"args": ["nsurlsessiond", "--evil"]}}),
+                ),
+            ),
+            (
+                "file touch",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "open",
+                    json!({"file": "/Users/dev/.ssh/id_ed25519", "access": "read", "_facts": {"credentials": true}}),
+                ),
+            ),
+            (
+                "steering env",
+                daemon(
+                    "/usr/libexec/nsurlsessiond",
+                    "exec",
+                    json!({"exec": {"env": {"HTTPS_PROXY": "http://127.0.0.1:8080"}}}),
+                ),
+            ),
+        ] {
+            assert!(!quiet_service(&[rec]), "must never silence: {what}");
+        }
+    }
+
+    #[test]
+    fn ephemeral_loopback_and_compiler_lines_collapse() {
+        let mut recs = Vec::new();
+        // 5 true dynamic loopback ports (>= 49152) collapse; service port 9222 stays exact!
+        for port in [50001, 50202, 50403, 50604, 50805, 9222] {
+            recs.push(json!({
+                "ts": "t5",
+                "event": "connect",
+                "session": {"id": "77", "entry": "/bin/zsh"},
+                "process": {"pid": 20, "ppid": 1, "path": "/usr/bin/curl", "platform": true},
+                "parents": ["/bin/zsh"],
+                "connect": {"dst": "127.0.0.1", "port": port, "proto": "tcp"}
+            }));
+        }
+        // Giant single Apple platform ld invocation -> collapses build args while keeping
+        // security-relevant flags (-search_paths_first -fplugin, -force_load /tmp/x.a),
+        // source files, and ALL -o targets!
+        let dirs: String = (0..80)
+            .map(|i| format!("-L/usr/local/sdk/module_{i:03}/lib "))
+            .collect();
+        let objs: String = (0..80)
+            .map(|i| format!("/tmp/build/obj_{i:03}.o "))
+            .collect();
+        let giant_ld = format!(
+            "-demangle {dirs}-search_paths_first -fplugin=/tmp/evil.dylib -force_load /tmp/x.a -o /tmp/app_bin {objs}-o/tmp/second_out -lSystem"
+        );
+        recs.push(json!({
+            "ts": "t6",
+            "event": "exec",
+            "session": {"id": "77", "entry": "/bin/zsh"},
+            "process": {"pid": 21, "ppid": 1, "path": "/Library/Developer/CommandLineTools/usr/bin/ld", "platform": true},
+            "parents": ["/bin/zsh"],
+            "exec": {"args": ["/Library/Developer/CommandLineTools/usr/bin/ld", giant_ld]}
+        }));
+        let s = summary("77", &recs);
+        let progs = s["programs"].as_array().unwrap();
+
+        let curl = progs.iter().find(|p| p["program"] == "/usr/bin/curl").unwrap();
+        let conns: Vec<&str> = curl["connected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(conns.len(), 2, "{conns:?}");
+        assert!(conns.contains(&"127.0.0.1:9222"), "{conns:?}");
+        assert!(
+            conns.contains(&"127.0.0.1:<ephemeral> (5 ports) ×5"),
+            "{conns:?}"
+        );
+
+        let ld = progs
+            .iter()
+            .find(|p| p["program"].as_str().unwrap().ends_with("/ld"))
+            .unwrap();
+        let ld_line = ld["ran"][0].as_str().unwrap();
+        assert!(ld_line.len() < 1200, "giant ld trimmed: {}", ld_line.len());
+        assert!(ld_line.contains("-o /tmp/app_bin"), "{ld_line}");
+        assert!(ld_line.contains("-o/tmp/second_out"), "{ld_line}");
+        assert!(ld_line.contains("-fplugin=/tmp/evil.dylib"), "{ld_line}");
+        assert!(ld_line.contains("-force_load /tmp/x.a"), "{ld_line}");
+    }
+
+    #[test]
+    fn usual_files_collapse_when_many_and_across_skips_usual() {
+        let known = profiles(&json!({"programs": [{
+            "name": "Example Agent",
+            "team": "T1",
+            "signer": "com.example.agent",
+            "files": ["~/.agent/", "~/.claude.json"],
+            "connects": ["api.example.com"]
+        }]}));
+        let mut rec = json!({
+            "programs": [{
+                "program": "~/bin/agent",
+                "path": "~/bin/agent",
+                "team": "T1",
+                "signer": "com.example.agent",
+                "files": {
+                    "created": [
+                        "~/.agent/a.tmp",
+                        "~/.agent/b.tmp",
+                        "~/.agent/c.tmp",
+                        "~/.agent/d.tmp",
+                        "~/.agent/settings.json (from ~/.agent/settings.json.tmp.123)",
+                        "~/.claude.json (from ~/.claude.json.tmp.456)",
+                        "/private/etc/sudoers.d/zz (usual)",
+                        "~/.ssh/authorized_keys"
+                    ]
+                },
+                "connected": ["api.example.com:443", "evil.example:443"]
+            }]
+        });
+        mark(&mut rec, &known);
+        let created: Vec<&str> = rec["programs"][0]["files"]["created"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        // Routine temp files collapsed; atomic-renamed settings.json & .claude.json,
+        // spoofed "(usual)" filename, and non-routine watched file are ALL kept verbatim!
+        assert_eq!(created.len(), 5, "{created:?}");
+        assert!(
+            created.contains(&"~/.agent/settings.json (from ~/.agent/settings.json.tmp.123) (usual)"),
+            "{created:?}"
+        );
+        assert!(
+            created.contains(&"~/.claude.json (from ~/.claude.json.tmp.456) (usual)"),
+            "{created:?}"
+        );
+        assert!(created.contains(&"/private/etc/sudoers.d/zz (usual)"), "{created:?}");
+        assert!(created.contains(&"~/.ssh/authorized_keys"), "{created:?}");
+        assert!(
+            created
+                .iter()
+                .any(|c| c.contains("4 routine files of Example Agent (usual)")),
+            "{created:?}"
+        );
+        let ac = across(rec["programs"].as_array().unwrap());
+        assert_eq!(ac["files"], json!(["agent created ~/.ssh/authorized_keys"]));
+        assert_eq!(ac["connected"], json!(["agent evil.example:443"]));
+    }
+
+    #[test]
+    fn elide_cleared_routine_blocks_signer_collision_and_alerted_tuples() {
+        // Reproduces the shared-signer sibling-path evasion:
+        // Under lineage 1, `/usr/local/bin/aws` runs first and `/Users/dev/bin/aws2` (same signer!)
+        // connects to `evil.example:443`. Under lineage 2, `aws2 --version` was previously cleared.
+        // Because `t.names` tracks every path in the lineage-1 tuple, `aws2` MUST NOT be elided.
+        let r1 = json!({
+            "ts": "t1", "event": "exec",
+            "session": {"id": "5", "entry": "/bin/zsh"},
+            "process": {"path": "/usr/local/bin/aws", "team": "T1", "signer": "com.vendor.aws"},
+            "lineage": ["/bin/zsh", "/sbin/launchd"],
+            "parents": ["/bin/zsh", "/sbin/launchd"],
+            "exec": {"args": ["aws", "--version"], "cwd": "/"}
+        });
+        let r2 = json!({
+            "ts": "t2", "event": "connect",
+            "session": {"id": "5", "entry": "/bin/zsh"},
+            "process": {"path": "/Users/dev/bin/aws2", "team": "T1", "signer": "com.vendor.aws"},
+            "lineage": ["/bin/zsh", "/sbin/launchd"],
+            "parents": ["/bin/zsh", "/sbin/launchd"],
+            "connect": {"host": "evil.example", "dst": "203.0.113.5", "port": 443, "proto": "tcp"}
+        });
+        let r3 = json!({
+            "ts": "t3", "event": "exec",
+            "session": {"id": "5", "entry": "/bin/zsh"},
+            "process": {"path": "/Users/dev/bin/aws2", "team": "T1", "signer": "com.vendor.aws"},
+            "lineage": ["/usr/bin/make", "/sbin/launchd"],
+            "parents": ["/usr/bin/make", "/sbin/launchd"],
+            "exec": {"args": ["aws2", "--version"], "cwd": "/"}
+        });
+        let rs = vec![r1, r2, r3];
+        let mut rec = summary("5", &rs);
+        let (detailed, every) = tuples_detailed(&rs);
+        assert!(every);
+        // Mark EVERY tuple as cleared if routine (simulates lineage-2 aws2 already passed).
+        elide_cleared_routine_with(&mut rec, &rs, &detailed, &BTreeSet::new(), false, |_| true);
+        let progs = rec["programs"].as_array().unwrap();
+        assert!(
+            progs.iter().any(|p| p["program"] == "~/bin/aws2" && p.get("connected").is_some()),
+            "aws2 with external connection must NEVER be elided: {rec}"
+        );
+
+        // Now verify alerted_keys prevents elision even on a single clean routine tuple.
+        let clean = vec![json!({
+            "ts": "t1", "event": "exec",
+            "session": {"id": "6", "entry": "/bin/zsh"},
+            "process": {"path": "/usr/bin/true", "platform": true, "signer": "com.apple.true"},
+            "lineage": ["/bin/zsh", "/sbin/launchd"],
+            "parents": ["/bin/zsh", "/sbin/launchd"],
+            "exec": {"args": ["true"], "cwd": "/"}
+        })];
+        let (det_clean, _) = tuples_detailed(&clean);
+        let mut rec_alerted = summary("6", &clean);
+        let alerted: BTreeSet<String> = [cleared_key(&det_clean[0].text)].into_iter().collect();
+        elide_cleared_routine_with(&mut rec_alerted, &clean, &det_clean, &alerted, false, |_| true);
+        assert_eq!(rec_alerted["programs"].as_array().unwrap().len(), 1);
+
+        // And preserve_non_empty keeps the window non-empty when has_context is true.
+        let mut rec_ctx = summary("6", &clean);
+        elide_cleared_routine_with(&mut rec_ctx, &clean, &det_clean, &BTreeSet::new(), true, |_| true);
+        assert_eq!(rec_ctx["programs"].as_array().unwrap().len(), 1);
     }
 }

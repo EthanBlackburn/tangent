@@ -23,6 +23,90 @@ pub const AFTER_BYTES: usize = 1300;
 /// Where macOS keeps its own programs: the sealed system volume, which
 /// nothing a person or their programs run can write to.
 pub const SYSTEM: [&str; 2] = ["/System/", "/usr/libexec/"];
+/// Sealed Apple system daemon roots eligible for [`quiet_service`].
+/// Deliberately excludes `/usr/sbin/` and `/usr/bin/` where admin and
+/// network CLIs live (`sysadminctl`, `dseditgroup`, `systemsetup`, `tcpdump`).
+pub const SYSTEM_SEALED: [&str; 3] = ["/System/", "/usr/libexec/", "/Library/Apple/"];
+/// Apple's own AS numbers, where every unhosted address belongs to Apple.
+pub const APPLE_OWN_ASNS: [u64; 2] = [714, 6185];
+/// Apple-owned infrastructure domain suffixes (excluding user-content/storage
+/// domains such as iCloud/CloudKit) eligible for [`quiet_service`] and baseline
+/// normalization on Apple platform binaries when paired with a verified Apple ASN.
+pub const APPLE_OWN_DOMAINS: &[&str] = &[
+    ".apple.com",
+    ".cdn-apple.com",
+    ".mzstatic.com",
+    ".apple-dns.net",
+    ".aaplimg.com",
+    ".itunes.com",
+];
+/// Apple-signed binaries under [`SYSTEM_SEALED`] that are NEVER silenced by
+/// [`quiet_service`] (e.g., firewall/plist/network/auth utilities).
+const QUIET_EXCLUDED: &[&str] = &[
+    "plistbuddy",
+    "socketfilterfw",
+    "sshd-session",
+    "sshd-keygen-wrapper",
+    "sftp-server",
+    "security",
+    "sqlite3",
+    "base64",
+    "launchctl",
+    "xpcservice",
+    "installer",
+    "pkgutil",
+    "codesign",
+    "spctl",
+    "open",
+    "osascript",
+    "wish",
+];
+
+/// Whether `host` is an Apple-owned infrastructure domain in [`APPLE_OWN_DOMAINS`].
+pub fn is_apple_domain(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    APPLE_OWN_DOMAINS
+        .iter()
+        .any(|sfx| h == sfx[1..] || h.ends_with(sfx))
+}
+
+/// Whether `dst` is a parsed loopback IP address (`127.0.0.0/8` or `::1`).
+/// Only call on verified destination IPs (`connect.dst`), never untrusted SNI/DNS names.
+pub fn is_loopback_ip(dst: &str) -> bool {
+    let clean = dst.trim_matches(|c| c == '[' || c == ']');
+    clean
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether `host` is a literal loopback address or `"localhost"` (used only for
+/// already-rendered summary strings in `format_connected`).
+pub fn is_loopback_host(host: &str) -> bool {
+    is_loopback_ip(host) || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Whether a `connect` record's verified destination IP belongs to an unhosted
+/// Apple-owned ASN (and, if a hostname/SNI is present, matches [`APPLE_OWN_DOMAINS`]).
+pub fn is_verified_apple_connect(r: &Value) -> bool {
+    let Some(ip) = r.pointer("/_facts/ips/connect.dst") else {
+        return false;
+    };
+    let listed = ip.get("hosting").is_some() || ip["vpn"] == true || ip["tor"] == true;
+    if listed {
+        return false;
+    }
+    let is_apple_asn = ip
+        .get("asn")
+        .and_then(Value::as_u64)
+        .is_some_and(|asn| APPLE_OWN_ASNS.contains(&asn));
+    if !is_apple_asn {
+        return false;
+    }
+    match s(r, "/connect/host") {
+        Some(host) => is_apple_domain(host),
+        None => true,
+    }
+}
 /// What launchd starts each of its jobs through: its arguments name the job,
 /// and it becomes the job's program.
 pub const XPCPROXY: &str = "/usr/libexec/xpcproxy";
@@ -71,11 +155,14 @@ pub const RUNTIMES: [&str; 3] = ["node", "bun", "deno"];
 
 /// Whether the program at `path` runs the code it is handed, so that its
 /// own identity says nothing of what it does: [`RUNS_CODE`] and
-/// [`RUNTIMES`], by the name before any version.
+/// [`RUNTIMES`], by the lowercased name (both exact and before any version).
 pub fn runs_code(path: &str) -> bool {
-    let base = path.rsplit('/').next().unwrap_or(path);
-    let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    RUNS_CODE.contains(&name) || RUNTIMES.contains(&name)
+    let base = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let trimmed = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNS_CODE.contains(&base.as_str())
+        || RUNTIMES.contains(&base.as_str())
+        || RUNS_CODE.contains(&trimmed)
+        || RUNTIMES.contains(&trimmed)
 }
 
 /// A program's command lines past this many bytes are shown with the ones
@@ -411,8 +498,6 @@ pub fn shown(line: &str) -> Value {
 pub fn idle_service(records: &[Value]) -> bool {
     records.iter().all(|r| {
         let path = s(r, "/process/path").unwrap_or("");
-        let base = path.rsplit('/').next().unwrap_or(path);
-        let name = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
         let bare = match r.pointer("/exec/args") {
             Some(Value::Array(args)) => {
                 args.len() <= 1
@@ -436,11 +521,112 @@ pub fn idle_service(records: &[Value]) -> bool {
             && SYSTEM.iter().any(|dir| path.starts_with(dir))
             && r.get("parents") == Some(&json!(["/sbin/launchd"]))
             && (bare || path == XPCPROXY)
-            && !RUNS_CODE.contains(&name)
+            && !runs_code(path)
             && !facts
             && r.pointer("/exec/env").is_none()
             && r.get("detail").is_none()
             && r.pointer("/process/tty").is_none()
+    })
+}
+
+/// Whether a `connect` record targets only verified Apple infrastructure
+/// (unhosted Apple ASN 714/6185, plus Apple infrastructure domain if a host is
+/// present) or a verified loopback destination IP (`connect.dst`).
+/// Never trusts attacker-controlled `connect.host` / SNI alone.
+fn apple_or_loopback_connect(r: &Value) -> bool {
+    if s(r, "/connect/dst").is_some_and(is_loopback_ip) {
+        return true;
+    }
+    is_verified_apple_connect(r)
+}
+
+/// Whether `r`'s `exec` arguments are bare (matching [`idle_service`]):
+/// no arguments, `xpcproxy`, or Spotlight's fixed `mdworker_shared` arguments.
+fn bare_daemon_exec(r: &Value, path: &str) -> bool {
+    if path == XPCPROXY {
+        return true;
+    }
+    match r.pointer("/exec/args").and_then(Value::as_array) {
+        None => true,
+        Some(a) if a.len() <= 1 => true,
+        Some(a) if path == SPOTLIGHT_WORKER => a
+            .iter()
+            .skip(1)
+            .map(|v| v.as_str().unwrap_or(""))
+            .eq(SPOTLIGHT_WORKER_ARGS),
+        Some(_) => false,
+    }
+}
+
+/// Whether a `connect` record's `process.command` has no extra arguments
+/// (absent, empty, or just the binary path/basename itself).
+fn bare_daemon_command(r: &Value, path: &str) -> bool {
+    match s(r, "/process/command") {
+        None | Some("") => true,
+        Some(cmd) => {
+            let trimmed = cmd.trim();
+            let base = path.rsplit('/').next().unwrap_or(path);
+            trimmed == path || trimmed == base
+        }
+    }
+}
+
+/// A window of launchd-spawned Apple platform system daemons that touched no
+/// watched or home file, set no steering variable, passed no non-bare
+/// arguments, ran no code-runner or excluded utility, had no terminal, and at
+/// most connected to verified Apple infrastructure or loopback IPs.
+///
+/// Callers must only silence a window with this when the session has no prior
+/// memory (`so_far`, `alerted`, `reviewed`, or active agent turn).
+pub fn quiet_service(records: &[Value]) -> bool {
+    if records.is_empty() {
+        return false;
+    }
+    records.iter().all(|r| {
+        let event = s(r, "/event").unwrap_or("");
+        if event != "exec" && event != "connect" {
+            return false;
+        }
+        let path = s(r, "/process/path").unwrap_or("");
+        if r.pointer("/process/platform") != Some(&json!(true))
+            || !SYSTEM_SEALED.iter().any(|dir| path.starts_with(dir))
+            || r.get("parents") != Some(&json!(["/sbin/launchd"]))
+        {
+            return false;
+        }
+        let base = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+        let trimmed = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        if runs_code(path)
+            || QUIET_EXCLUDED.contains(&base.as_str())
+            || QUIET_EXCLUDED.contains(&trimmed)
+        {
+            return false;
+        }
+        // Only `ips` (on connect) may appear in `_facts`; any file group,
+        // `unlisted`, `unsigned`, `scratch_program`, or `steering_env` fails.
+        let bad_facts = match r.get("_facts") {
+            Some(Value::Object(facts)) => facts.iter().any(|(k, v)| {
+                if k == "ips" && event == "connect" {
+                    return false;
+                }
+                !(v.is_null() || v == &json!(false) || v == &json!([]))
+            }),
+            Some(_) => true,
+            None => false,
+        };
+        if bad_facts
+            || r.pointer("/exec/env").is_some()
+            || r.get("detail").is_some()
+            || r.pointer("/process/tty").is_some()
+            || r.get("file").is_some()
+        {
+            return false;
+        }
+        if event == "exec" {
+            bare_daemon_exec(r, path)
+        } else {
+            bare_daemon_command(r, path) && apple_or_loopback_connect(r)
+        }
     })
 }
 
@@ -1469,6 +1655,202 @@ fn steering_env(r: &Value) -> &Value {
     r.pointer("/exec/env").unwrap_or(&Value::Null)
 }
 
+/// Whether `path` is an Apple compiler or linker whose single-invocation flag
+/// lists (e.g. `clang -cc1` or `ld`) can run to 15+ KB of target features and
+/// object paths.
+fn is_compiler_or_linker(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        base,
+        "clang" | "clang++" | "ld" | "ld-prime" | "swift-frontend"
+    )
+}
+
+/// Single long command-line threshold for Apple platform compilers/linkers
+/// that only started (`only_started`).
+const COMPILER_LINE_MAX: usize = 1_200;
+
+/// Whether a compiler/linker flag token itself (with inline value) is a routine
+/// build-path or target-feature flag.
+fn is_collapsible_build_flag(arg: &str) -> bool {
+    arg.starts_with("-I")
+        || arg.starts_with("-L")
+        || arg.starts_with("-F")
+        || arg.starts_with("-D")
+        || arg.starts_with("-Wl,-rpath")
+        || arg.starts_with("-target-feature")
+}
+
+/// Whether a positional token (NOT immediately preceded by an uncollapsed flag)
+/// is a routine build object/archive/stub input.
+fn is_collapsible_build_object(arg: &str) -> bool {
+    !arg.starts_with('-')
+        && (arg.ends_with(".o")
+            || arg.ends_with(".a")
+            || arg.ends_with(".tbd")
+            || arg.ends_with(".swiftmodule")
+            || arg.ends_with(".pcm"))
+}
+
+/// Whether a flag takes the immediately following non-flag token as a routine
+/// build path or framework/feature name. Every entry here strictly consumes 1
+/// argument (never boolean flags such as `-search_paths_first`).
+fn is_collapsible_build_pair(arg: &str) -> bool {
+    matches!(
+        arg,
+        "-I" | "-L"
+            | "-F"
+            | "-isystem"
+            | "-iquote"
+            | "-iframework"
+            | "-framework"
+            | "-weak_framework"
+            | "-target-feature"
+            | "-filelist"
+            | "-rpath"
+    )
+}
+
+/// Trim a single giant Apple compiler/linker command line by argument class:
+/// preserves the binary, ALL `-o <target>` / `-o<target>` outputs, source files,
+/// and security-relevant flags + their values (`-fplugin*`, `-Xclang`, `-load`,
+/// `-force_load`, `-shared`, etc.), while collapsing repetitive
+/// `-I`/`-L`/`-F`/`-D`/`.o`/`.a` build-path arguments.
+fn trim_compiler_line(line: &str) -> String {
+    if line.len() <= COMPILER_LINE_MAX {
+        return line.to_string();
+    }
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    if tokens.len() < 8 {
+        return line.to_string();
+    }
+    let mut kept: Vec<&str> = Vec::with_capacity(tokens.len().min(64));
+    let mut dropped = 0usize;
+    let mut prev_was_kept_flag = false;
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if i == 0 {
+            kept.push(tok);
+            prev_was_kept_flag = false;
+            i += 1;
+            continue;
+        }
+        // Always keep every `-o <target>` and `-o<target>` verbatim.
+        if tok == "-o" {
+            kept.push(tok);
+            if i + 1 < tokens.len() {
+                kept.push(tokens[i + 1]);
+                i += 2;
+            } else {
+                i += 1;
+            }
+            prev_was_kept_flag = false;
+            continue;
+        }
+        if tok.starts_with("-o") && tok.len() > 2 {
+            kept.push(tok);
+            prev_was_kept_flag = false;
+            i += 1;
+            continue;
+        }
+        if is_collapsible_build_pair(tok)
+            && i + 1 < tokens.len()
+            && !tokens[i + 1].starts_with('-')
+        {
+            dropped += 2;
+            prev_was_kept_flag = false;
+            i += 2;
+            continue;
+        }
+        if is_collapsible_build_flag(tok) {
+            dropped += 1;
+            prev_was_kept_flag = false;
+            i += 1;
+            continue;
+        }
+        // Only drop positional .o/.a/.pcm inputs when NOT immediately following a
+        // kept flag (e.g. `-Xclang /tmp/x.o` or `-force_load /tmp/x.a` stays).
+        if !prev_was_kept_flag && is_collapsible_build_object(tok) {
+            dropped += 1;
+            i += 1;
+            continue;
+        }
+        prev_was_kept_flag = tok.starts_with('-');
+        kept.push(tok);
+        i += 1;
+    }
+    if dropped < 6 {
+        return line.to_string();
+    }
+    format!("{} … ({dropped} build args)", kept.join(" "))
+}
+
+/// True macOS/IANA dynamic/ephemeral port floor (`net.inet.ip.portrange.first`).
+/// Ports below this (e.g., 3000 dev server, 2375 Docker, 9050 Tor, 9222 DevTools)
+/// are well-known or registered service ports and are NEVER collapsed or normalized.
+pub const EPHEMERAL_PORT_MIN: u16 = 49152;
+
+/// Minimum distinct ephemeral loopback ports (`>= 49152`) on one program before
+/// collapsing them into a single summary entry.
+const EPHEMERAL_LOOPBACK_MIN: usize = 4;
+
+/// Parse `host:port<suffix>` when `host` is loopback and `port >= 49152`.
+/// Returns `(host, suffix)` (where `suffix` includes any ` (quic)` and owner).
+fn ephemeral_loopback(entry: &str) -> Option<(&str, &str)> {
+    let (host_port, suffix) = match entry.find(' ') {
+        Some(i) => (&entry[..i], &entry[i..]),
+        None => (entry, ""),
+    };
+    let (host, port_s) = host_port.rsplit_once(':')?;
+    if !is_loopback_host(host) {
+        return None;
+    }
+    let port: u16 = port_s.parse().ok()?;
+    (port >= EPHEMERAL_PORT_MIN).then_some((host, suffix))
+}
+
+/// Collapse `>= EPHEMERAL_LOOPBACK_MIN` distinct ephemeral loopback ports
+/// (`>= 49152`) for the same `(host, suffix)` into one concise line, leaving
+/// registered/well-known ports (`< 49152`) and every non-loopback connection
+/// untouched.
+fn format_connected(mut to: Vec<(String, usize)>) -> Vec<Value> {
+    let mut ephem_groups: BTreeMap<(String, String), (usize, usize)> = BTreeMap::new();
+    for (c, n) in &to {
+        if let Some((host, suffix)) = ephemeral_loopback(c) {
+            let e = ephem_groups
+                .entry((host.to_string(), suffix.to_string()))
+                .or_insert((0, 0));
+            e.0 += 1;
+            e.1 += *n;
+        }
+    }
+    let mut collapsed: Vec<(String, usize)> = Vec::new();
+    for (c, n) in to.drain(..) {
+        if let Some((host, suffix)) = ephemeral_loopback(&c) {
+            let key = (host.to_string(), suffix.to_string());
+            if ephem_groups
+                .get(&key)
+                .is_some_and(|(ports, _)| *ports >= EPHEMERAL_LOOPBACK_MIN)
+            {
+                continue;
+            }
+        }
+        collapsed.push((c, n));
+    }
+    for ((host, suffix), (ports, total)) in ephem_groups {
+        if ports >= EPHEMERAL_LOOPBACK_MIN {
+            let label = format!("{host}:<ephemeral>{suffix} ({ports} ports)");
+            collapsed.push((label, total));
+        }
+    }
+    collapsed.sort_by_key(|c| std::cmp::Reverse(c.1));
+    collapsed
+        .into_iter()
+        .map(|(c, n)| json!(if n > 1 { format!("{c} ×{n}") } else { c }))
+        .collect()
+}
+
 /// One session's records, in the order they came, into its summary.
 pub fn summary(id: &str, records: &[Value]) -> Value {
     let first = &records[0];
@@ -1551,7 +1933,7 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
     let shown: Vec<Value> = programs
         .into_iter()
         .enumerate()
-        .map(|(i, ((who, _), p))| {
+        .map(|(i, ((who, _), mut p))| {
             let only_started = !p.telling();
             let mut m = Map::new();
             // its number in the record, from 1: what the judge's answer
@@ -1561,7 +1943,22 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
             m.extend(p.about);
             m.insert("events".into(), json!(p.events));
             if !p.ran.is_empty() {
-                let runs_code = m.get("path").and_then(Value::as_str).is_none_or(runs_code);
+                let path = m.get("path").and_then(Value::as_str);
+                let runs_code = path.is_none_or(runs_code);
+                let platform_compiler = m.get("platform") == Some(&json!(true))
+                    && only_started
+                    && path.is_some_and(is_compiler_or_linker);
+                if platform_compiler {
+                    for r in &mut p.ran {
+                        if r.line.len() > COMPILER_LINE_MAX {
+                            let trimmed = trim_compiler_line(&r.line);
+                            if trimmed != r.line {
+                                r.line = trimmed;
+                                r.args = None;
+                            }
+                        }
+                    }
+                }
                 let lines = lines(p.ran, only_started && !runs_code, &mut again);
                 m.insert("ran".into(), Value::Array(lines));
             } else if let Some(earlier) = p.earlier {
@@ -1606,13 +2003,7 @@ pub fn summary(id: &str, records: &[Value]) -> Value {
                 m.insert("other".into(), Value::Array(p.other));
             }
             if !p.connected.is_empty() {
-                let mut to = p.connected;
-                to.sort_by_key(|c| std::cmp::Reverse(c.1));
-                let lines: Vec<Value> = to
-                    .into_iter()
-                    .map(|(c, n)| json!(if n > 1 { format!("{c} ×{n}") } else { c }))
-                    .collect();
-                m.insert("connected".into(), Value::Array(lines));
+                m.insert("connected".into(), Value::Array(format_connected(p.connected)));
             }
             Value::Object(m)
         })
