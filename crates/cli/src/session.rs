@@ -22,7 +22,7 @@ mod summary;
 const BACK: u64 = 3600;
 
 /// When a window's first record can be from, by its name: the `macos`
-/// plugin names a window by the five minutes it is, or by the time of the
+/// plugin names a window by the half minute it is, or by the time of the
 /// prompt whose turn it is a piece of, and either is its start to the
 /// minute.
 fn began(window: &str) -> Option<String> {
@@ -107,7 +107,7 @@ mod tests {
     /// A window's name says when it began, for both kinds of window.
     #[test]
     fn a_window_s_name_is_when_it_began() {
-        assert_eq!(began("2026-11-03T21:25").as_deref(), Some("2026-11-03T21:25:00Z"));
+        assert_eq!(began("2026-11-03T21:25:30").as_deref(), Some("2026-11-03T21:25:00Z"));
         assert_eq!(began("2026-11-03T21:27:41Z+004").as_deref(), Some("2026-11-03T21:27:00Z"));
         assert_eq!(began("7"), None);
         assert_eq!(began("2026-11-03 21:25:00"), None);
